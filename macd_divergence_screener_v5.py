@@ -292,6 +292,9 @@ MOVER_MIN_CHG_PCT = 5.0
 MOVER_VOL_MULT    = 2.0
 MOVER_RANGE_MULT  = 1.5
 MOVER_EDGE_PCT    = 2.0     # within this % of a 7-day boundary = "at the edge"
+# BUILDING tags for quiet coins; measured odds in docs/superpowers/specs/2026-12-14-building-tag-design.md
+MOVER_BUILD_MULT  = 1.3     # 3-day volume vs 20-day average
+MOVER_BUILD_POS   = 70      # place in the 20-day range, 0-100, for BUILDING AT HIGHS
 
 # Thin band (opt-in, /movers?thin=1). Pairs between this and the volume floor
 # are measured too, but listed separately and held to a stricter test: volume
@@ -1333,6 +1336,12 @@ def analyse_mover(df, live_price):
     base_vol = notional[-(MOVER_LOOKBACK_D + 1):-1]
     avg_vol  = float(base_vol.mean()) if len(base_vol) else 0.0
     vol_mult = (float(notional[-1]) / avg_vol) if avg_vol > 0 else None
+    # Unlike vol_mult, both windows end on the last completed day.
+    avg20     = float(notional[-MOVER_LOOKBACK_D:].mean())
+    vol3_mult = (float(notional[-3:].mean()) / avg20) if avg20 > 0 else None
+
+    hi20, lo20 = float(high[-MOVER_LOOKBACK_D:].max()), float(low[-MOVER_LOOKBACK_D:].min())
+    pos20 = ((last_close - lo20) / (hi20 - lo20) * 100) if hi20 > lo20 else 50.0
 
     win  = df.iloc[-MOVER_RANGE_D:]
     r_hi = float(win["high"].max())
@@ -1345,6 +1354,8 @@ def analyse_mover(df, live_price):
         "chg_live_pct": round((live_price / last_close - 1) * 100, 2) if last_close else 0.0,
         "range_mult":   round(range_mult, 2) if range_mult is not None else None,
         "vol_mult":     round(vol_mult, 2) if vol_mult is not None else None,
+        "vol3_mult":    round(vol3_mult, 2) if vol3_mult is not None else None,
+        "pos_in_20d":   round(float(np.clip(pos20, 0, 100)), 1),
         "pdh":  px(float(high[-1])), "pdl": px(float(low[-1])),
         "r_hi": px(r_hi),            "r_lo": px(r_lo),
         "pos_in_range": round(float(np.clip(pos, 0, 100)), 1),
@@ -1363,6 +1374,11 @@ def classify_mover(m, thin=False):
 
     thin=True is the stricter test for the low-liquidity band: volume spike
     AND range expansion, where a liquid pair needs any one trigger.
+
+    A liquid pair that does NOT qualify may end its flags with one BUILDING
+    tag: "BUILDING AT HIGHS" when 3-day volume is MOVER_BUILD_MULT x its 20-day
+    average and the close is in the top of its 20-day range (MOVER_BUILD_POS),
+    "BUILDING" on the volume alone. qualifies still means "is a mover".
     """
     vm  = m.get("vol_mult") or 0.0
     rm  = m.get("range_mult") or 0.0
@@ -1390,6 +1406,9 @@ def classify_mover(m, thin=False):
     else:
         qualifies = (vm >= MOVER_VOL_MULT or rm >= MOVER_RANGE_MULT
                      or chg >= MOVER_MIN_CHG_PCT)
+    if not thin and not qualifies and (m.get("vol3_mult") or 0) >= MOVER_BUILD_MULT:
+        flags.append("BUILDING AT HIGHS" if (m.get("pos_in_20d") or 0) >= MOVER_BUILD_POS
+                     else "BUILDING")
 
     # Distance to the NEARER 7-day boundary. Already through one → 0 → full marks.
     edge = min([d for d in (hi_d, lo_d) if d is not None] or [99.0])
@@ -1398,6 +1417,10 @@ def classify_mover(m, thin=False):
     score += float(np.clip(1.0 - max(edge, 0.0) / 6.0, 0, 1)) * 20  # near a level
     score += float(np.clip(chg / 12.0, 0, 1)) * 15                  # size of the move
     return qualifies, flags, int(max(0, min(100, round(score))))
+
+
+def is_building(flags):
+    return any(f.startswith("BUILDING") for f in flags)
 
 
 def save_movers():
@@ -3178,7 +3201,8 @@ def movers_route():
 
         q = queue.Queue()
         counter = {"n": 0, "analysed": 0, "vol_reject": 0, "no_data": 0,
-                   "quiet": 0, "errors": 0, "thin_analysed": 0, "thin_quiet": 0}
+                   "quiet": 0, "errors": 0, "thin_analysed": 0, "thin_quiet": 0,
+                   "building": 0}
         clock = threading.Lock()
 
         def scan_pair(sym):
@@ -3222,14 +3246,18 @@ def movers_route():
 
                 qualifies, flags, score = classify_mover(m, thin=(tier == "thin"))
                 if not qualifies:
+                    building = is_building(flags)
                     with clock:
-                        counter["thin_quiet" if tier == "thin" else "quiet"] += 1
-                    return
+                        counter["building" if building
+                                else "thin_quiet" if tier == "thin" else "quiet"] += 1
+                    if not building:
+                        return
 
                 m.update({
                     "pair": sym, "base": base,
                     "direction": "UP" if m["chg_1d_pct"] >= 0 else "DOWN",
                     "flags": flags, "score": score,
+                    "building": is_building(flags),
                     "weekly_volume": round(wk_vol, 2),
                     "daily_volume": round(wk_vol / 7.0, 2),
                     "tier": tier,
@@ -3271,6 +3299,7 @@ def movers_route():
                     "thin": thin, "thin_floor": thin_floor if thin else None,
                     "thin_analysed": c["thin_analysed"],
                     "thin_quiet": c["thin_quiet"],
+                    "building": c["building"],
                     "complete": done.is_set() and q.empty()}
             with _lock:
                 _movers_state["rows"] = rows
@@ -3295,7 +3324,7 @@ def movers_route():
         finally:
             meta = persist()
 
-        yield sse("done", {"hits": len(rows), "meta": meta})
+        yield sse("done", {"hits": sum(not r["building"] for r in rows), "meta": meta})
 
     return Response(generate(), mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

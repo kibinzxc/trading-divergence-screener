@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import macd_divergence_screener_v5 as m  # noqa: E402
-from tests.helpers import RESIST, zigzag_df  # noqa: E402
+from tests.helpers import RESIST, RESIST_BREAK, SUPPORT, zigzag_df  # noqa: E402
 
 
 class Lines(unittest.TestCase):
@@ -42,6 +42,70 @@ class Lines(unittest.TestCase):
         self.assertEqual(m.fit_lines(df, [10, 32, 54], upper=True, min_touches=3), [])
         df["atr"] = float("nan")
         self.assertEqual(m.fit_lines(df, [10, 32, 54], upper=True, min_touches=3), [])
+
+
+def kinds(df, **kw):
+    return [(p["kind"], p["side"], p["state"]) for p in m.detect_patterns(df, **kw)]
+
+
+def one(df, kind):
+    got = [p for p in m.detect_patterns(df) if p["kind"] == kind]
+    assert len(got) == 1, got
+    return got[0]
+
+
+class Diagonals(unittest.TestCase):
+    def test_resistance_at_the_line(self):
+        p = one(zigzag_df(RESIST), "resistance")
+        self.assertEqual((p["side"], p["state"], p["anchors"]), ("bearish", "at the line", (10, 32)))
+        self.assertEqual([b for b, _ in p["touches"]], [10, 32, 54])
+        self.assertEqual(p["captured_bar"], 70)
+        self.assertGreater(p["stop_ref"], p["break_level"])                     # a short's stop is above the line
+
+    def test_resistance_broke_out(self):
+        p = one(zigzag_df(RESIST_BREAK), "resistance")
+        self.assertEqual((p["side"], p["state"], p["anchors"]), ("bullish", "broke out", (10, 32)))
+        self.assertLess(p["stop_ref"], zigzag_df(RESIST_BREAK)["low"].iloc[63])  # under the last swing low
+
+    def test_support_at_the_line(self):
+        p = one(zigzag_df(SUPPORT), "support")
+        self.assertEqual((p["side"], p["state"]), ("bullish", "at the line"))
+        self.assertEqual([b for b, _ in p["touches"]], [8, 30, 52])
+
+    def test_far_from_the_line_is_not_reported(self):
+        self.assertNotIn("resistance", [k for k, _, _ in kinds(zigzag_df(RESIST[:-1]))])     # ends at the swing low, 63
+
+    def test_stop_is_never_closer_than_half_an_atr(self):
+        for pts in (RESIST, RESIST_BREAK, SUPPORT):
+            df = zigzag_df(pts)
+            for p in m.detect_patterns(df):
+                if p["stop_ref"] is None:                                       # a forming triangle has no stop
+                    continue
+                self.assertGreaterEqual(abs(df["close"].iloc[-1] - p["stop_ref"]), 0.5 - 1e-9)
+
+    def test_anchors_do_not_move_as_candles_arrive(self):                  # no repaint
+        df = zigzag_df(RESIST_BREAK)
+        seen = {p["anchors"] for i in range(60, len(df)) for p in m.detect_patterns(df.iloc[:i + 1]) if p["kind"] == "resistance"}
+        self.assertEqual(seen, {(10, 32)})
+
+    def test_same_candles_same_answer_with_or_without_given_pivots(self):
+        df = zigzag_df(RESIST_BREAK)
+        hi, lo = m.swing_points(df, 5)
+        fhi, flo = m.swing_points(df, 2)
+        piv = {"hi": hi, "lo": lo, "fhi": fhi, "flo": flo}
+        for i in (40, 59, 60, 70, 73):
+            self.assertEqual(m.detect_patterns(df.iloc[:i + 1], pivots=piv), m.detect_patterns(df.iloc[:i + 1]), i)
+
+    def test_a_broken_line_is_dead(self):                                  # Review Focus 4
+        df = zigzag_df(RESIST_BREAK + [(80, 108), (95, 95.0)])                  # breaks, runs, comes back to the old line (94.7 at bar 95)
+        self.assertNotIn("resistance", [k for k, _, _ in kinds(df)])
+
+    def test_tied_highs_make_no_line(self):                                # Review Focus 3
+        df = zigzag_df([(0, 100), (80, 100)])                                   # dead flat: every high equal
+        self.assertEqual(m.detect_patterns(df), [])
+
+    def test_short_frame(self):                                            # Review Focus 1
+        self.assertEqual(m.detect_patterns(zigzag_df(RESIST).iloc[:12]), [])
 
 
 if __name__ == "__main__":

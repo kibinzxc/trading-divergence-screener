@@ -630,6 +630,61 @@ def fit_lines(df, pivots, upper, min_touches, rules=PATTERN, first=0):
     return out
 
 
+def detect_patterns(df, rules=PATTERN, pivots=None):
+    """Patterns standing on the last candle of df (completed candles, with an 'atr' column).
+    Only the last rules['lookback'] candles are searched. `pivots` is an optional
+    {"hi": [...], "lo": [...], "fhi": [...], "flo": [...]} of swing points already found on a
+    LONGER frame that df is a prefix of (5/5 highs and lows, 2/2 highs and lows); only those
+    confirmed by df's last candle are used, so the result is identical to pivots=None."""
+    n, lb = len(df), rules["pivot"]
+    first = max(0, n - rules["lookback"])
+    if pivots is None:
+        s = max(0, first - lb)                      # lb bars before the window, so its first pivots are found too
+        hi, lo = swing_points(df.iloc[s:], lb)
+        pivots = {"hi": [p + s for p in hi], "lo": [p + s for p in lo]}
+    hi, lo = ([p for p in pivots[k] if first <= p <= n - 1 - lb] for k in ("hi", "lo"))
+    return [d for d in (_diagonal(df, hi, lo, True, rules, first),
+                        _diagonal(df, lo, hi, False, rules, first)) if d]
+
+
+def _diagonal(df, piv, opp, upper, rules, first):
+    """Falling resistance through the highs `piv` (upper) or rising support
+    through the lows, at the line or just broken on df's last candle, else
+    None. `opp` are the swing points on the other side, for a breakout stop."""
+    s, last = (1 if upper else -1), len(df) - 1
+    line = next((l for l in fit_lines(df, piv, upper, rules["min_touches"], rules, first)
+                 if -s * l["slope"] > 0 and l["touches"][-1] - l["touches"][0] >= rules["min_span"]), None)
+    atr = df["atr"].values
+    a = float(atr[last]) if line else 0.0
+    if not (np.isfinite(a) and a > 0):
+        return None
+    t, close = line["touches"], df["close"].values
+    ext = df["low" if upper else "high"].values         # the side a breakout stop sits under (over)
+    level = line_at(line, last)
+    after = np.arange(t[-1] + 1, last + 1)
+    broke = after[s * (close[after] - line_at(line, after)) > rules["touch_atr"] * atr[after]]
+    if len(broke):
+        j = int(broke[0])
+        if j <= last - rules["break_bars"]:             # broke long ago: the line is dead
+            return None
+        bull, state = upper, "broke out"
+        p = max((q for q in opp if q < j), default=None)
+        ref = ext[p] if p is not None else (ext[t[-1]:j].min() if upper else ext[t[-1]:j].max())
+        stop = ref - s * rules["stop_atr"] * a
+    elif abs(close[last] - level) <= rules["near_atr"] * a:
+        bull, state = not upper, "at the line"
+        stop = level + s * rules["near_atr"] * a
+    else:
+        return None
+    risk = rules["min_risk_atr"] * a
+    stop = min(stop, close[last] - risk) if bull else max(stop, close[last] + risk)
+    vals = df["high" if upper else "low"].values
+    return {"kind": "resistance" if upper else "support", "side": "bullish" if bull else "bearish",
+            "state": state, "sub": None, "lines": [(t[0], line["pa"], last, float(level))],
+            "anchors": (line["a"], line["b"]), "touches": [(b, float(vals[b])) for b in t],
+            "pole": None, "break_level": float(level), "stop_ref": float(stop), "captured_bar": last}
+
+
 def px(v):
     """Round a price to a sensible number of places for its magnitude.
 

@@ -644,7 +644,24 @@ def detect_patterns(df, rules=PATTERN, pivots=None):
         pivots = {"hi": [p + s for p in hi], "lo": [p + s for p in lo]}
     hi, lo = ([p for p in pivots[k] if first <= p <= n - 1 - lb] for k in ("hi", "lo"))
     return [d for d in (_diagonal(df, hi, lo, True, rules, first),
-                        _diagonal(df, lo, hi, False, rules, first)) if d]
+                        _diagonal(df, lo, hi, False, rules, first),
+                        _triangle(df, hi, lo, rules, first)) if d]
+
+
+def _break_bar(close, atr, line, upper, rules):
+    """First candle after the line's last touch that closed beyond it (above an
+    upper line, below a lower one) by more than touch_atr x ATR, else None. A
+    candle whose ATR is not a positive finite number is never a break."""
+    after = np.arange(line["touches"][-1] + 1, len(close))
+    tol = rules["touch_atr"] * atr[after]
+    broke = after[(tol > 0) & ((1 if upper else -1) * (close[after] - line_at(line, after)) > tol)]   # tol > 0 is False for NaN too
+    return int(broke[0]) if len(broke) else None
+
+
+def _min_risk(stop, close, a, bull, rules):
+    """Push a stop out to at least min_risk_atr x ATR from the close."""
+    risk = rules["min_risk_atr"] * a
+    return min(stop, close - risk) if bull else max(stop, close + risk)
 
 
 def _diagonal(df, piv, opp, upper, rules, first):
@@ -665,11 +682,8 @@ def _diagonal(df, piv, opp, upper, rules, first):
     ext = df["low" if upper else "high"].values         # the side a breakout stop sits under (over)
     for line in lines:
         t, level = line["touches"], line_at(line, last)
-        after = np.arange(t[-1] + 1, last + 1)
-        tol = rules["touch_atr"] * atr[after]
-        broke = after[(tol > 0) & (s * (close[after] - line_at(line, after)) > tol)]   # tol > 0 is False for NaN too
-        if len(broke):
-            j = int(broke[0])
+        j = _break_bar(close, atr, line, upper, rules)
+        if j is not None:
             if j <= last - rules["break_bars"]:         # broke long ago: the line is dead
                 continue
             bull, state = upper, "broke out"
@@ -683,13 +697,75 @@ def _diagonal(df, piv, opp, upper, rules, first):
             break
     else:
         return None
-    risk = rules["min_risk_atr"] * a
-    stop = min(stop, close[last] - risk) if bull else max(stop, close[last] + risk)
+    stop = _min_risk(stop, close[last], a, bull, rules)
     vals = df["high" if upper else "low"].values
     return {"kind": "resistance" if upper else "support", "side": "bullish" if bull else "bearish",
             "state": state, "sub": None, "lines": [(t[0], line["pa"], last, float(level))],
             "anchors": (line["a"], line["b"]), "touches": [(b, float(vals[b])) for b in t],
             "pole": None, "break_level": float(level), "stop_ref": float(stop), "captured_bar": last}
+
+
+def _triangle(df, hi, lo, rules, first):
+    """A triangle between a falling-or-flat upper line through the highs `hi`
+    and a rising-or-flat lower line through the lows `lo`, forming or just
+    broken on df's last candle, else None. Two lines sloping the same way (a
+    wedge) or both flat are not a triangle. Shown only while the last candle
+    is tri_window of the way from the earliest touch to the apex. Among the
+    reportable pairs the best is kept: most touches, longest span, most
+    recent last touch."""
+    need = rules["tri_min_touches"]
+    if len(hi) < 2 or len(lo) < 2 or len(hi) + len(lo) < need:
+        return None
+    last = len(df) - 1
+    close, atr = df["close"].values, df["atr"].values
+    a = float(atr[last])
+    if not (np.isfinite(a) and a > 0):
+        return None
+    flat = rules["flat_atr"] * a                        # slopes are compared in ATR per candle
+    ups = [l for l in fit_lines(df, hi, True, 2, rules, first) if l["slope"] <= flat]
+    downs = [l for l in fit_lines(df, lo, False, 2, rules, first) if l["slope"] >= -flat] if ups else []
+    w0, w1 = rules["tri_window"]
+    best, best_key = None, None
+    for u in ups:
+        for d in downs:                                 # sorted by touches, so the rest have fewer
+            tu, td = u["touches"], d["touches"]
+            if len(tu) + len(td) < need:
+                break
+            if abs(u["slope"]) <= flat and abs(d["slope"]) <= flat:
+                continue
+            top, bot = line_at(u, last), line_at(d, last)
+            apex = last + (top - bot) / (d["slope"] - u["slope"])   # slopes differ: not both flat
+            t0 = min(tu[0], td[0])
+            if apex <= last or not w0 <= (last - t0) / (apex - t0) <= w1:
+                continue
+            key = (len(tu) + len(td), max(tu[-1], td[-1]) - t0, max(tu[-1], td[-1]))
+            if best_key is not None and key <= best_key:
+                continue
+            ju, jd = _break_bar(close, atr, u, True, rules), _break_bar(close, atr, d, False, rules)
+            j = min((x for x in (ju, jd) if x is not None), default=None)
+            if j is None:
+                if not bot <= close[last] <= top:
+                    continue
+                side, state, level, stop = None, "forming", (float(top), float(bot)), None
+            elif j <= last - rules["break_bars"]:       # broke long ago: the pattern is dead
+                continue
+            else:
+                bull = j == ju
+                level, opp = (top, bot) if bull else (bot, top)
+                stop = _min_risk(opp - (1 if bull else -1) * rules["stop_atr"] * a, close[last], a, bull, rules)
+                side, state, level, stop = ("bullish" if bull else "bearish"), "broke out", float(level), float(stop)
+            best_key = key
+            best = (u, d, side, state, level, stop)
+    if best is None:
+        return None
+    u, d, side, state, level, stop = best
+    sub = "ASCENDING" if abs(u["slope"]) <= flat else "DESCENDING" if abs(d["slope"]) <= flat else "SYMMETRICAL"
+    high, low = df["high"].values, df["low"].values
+    return {"kind": "triangle", "side": side, "state": state, "sub": sub,
+            "lines": [(l["touches"][0], l["pa"], last, float(line_at(l, last))) for l in (u, d)],
+            "anchors": (u["a"], u["b"], d["a"], d["b"]),
+            "touches": sorted([(b, float(high[b])) for b in u["touches"]] + [(b, float(low[b])) for b in d["touches"]]),
+            "pole": None, "break_level": level, "stop_ref": stop, "captured_bar": last}
 
 
 def px(v):

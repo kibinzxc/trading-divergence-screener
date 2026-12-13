@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import macd_divergence_screener_v5 as m  # noqa: E402
-from tests.helpers import RESIST, RESIST_BREAK, SUPPORT, zigzag_df  # noqa: E402
+from tests.helpers import RESIST, RESIST_BREAK, SUPPORT, TRIANGLE, zigzag_df  # noqa: E402
 
 
 class Lines(unittest.TestCase):
@@ -121,6 +121,37 @@ class Diagonals(unittest.TestCase):
 
     def test_short_frame(self):                                            # Review Focus 1
         self.assertEqual(m.detect_patterns(zigzag_df(RESIST).iloc[:12]), [])
+
+
+class Triangles(unittest.TestCase):
+    def test_symmetrical_triangle_forming(self):
+        p = one(zigzag_df(TRIANGLE), "triangle")
+        self.assertEqual((p["side"], p["state"], p["sub"]), (None, "forming", "SYMMETRICAL"))
+        self.assertEqual([b for b, _ in p["touches"]], [15, 25, 35, 45, 55])
+        up, down = p["break_level"]
+        self.assertGreater(up, down)
+        self.assertIsNone(p["stop_ref"])
+
+    def test_break_takes_the_side_of_the_break(self):
+        p = one(zigzag_df(TRIANGLE + [(64, 102)]), "triangle")
+        self.assertEqual((p["side"], p["state"]), ("bullish", "broke out"))
+        self.assertLess(p["stop_ref"], p["break_level"])
+
+    def test_flat_top_is_ascending(self):
+        pts = [(0, 90), (15, 104), (25, 94), (35, 104), (45, 97), (55, 104), (61, 101.5)]
+        self.assertEqual(one(zigzag_df(pts), "triangle")["sub"], "ASCENDING")
+
+    def test_a_wedge_is_not_a_triangle(self):
+        pts = [(0, 90), (15, 104), (25, 98), (35, 107), (45, 102), (55, 110), (61, 107.5)]    # both lines rising, converging
+        self.assertNotIn("triangle", [k for k, _, _ in kinds(zigzag_df(pts))])
+        wide = {**m.PATTERN, "tri_window": (0, 1)}                                       # its 27% progress is not what rules it out
+        self.assertNotIn("triangle", [k for k, _, _ in kinds(zigzag_df(pts), rules=wide)])
+
+    def test_too_early_and_too_late_are_not_reported(self):
+        df = zigzag_df(TRIANGLE)
+        self.assertNotIn("triangle", [k for k, _, _ in kinds(df.iloc[:41])])     # under half way: too few touches too
+        late = zigzag_df(TRIANGLE[:-1] + [(62, 98.6), (70, 98.5)])               # still inside (98.3 to 98.7), past 90% of the way
+        self.assertNotIn("triangle", [k for k, _, _ in kinds(late)])
 
 
 if __name__ == "__main__":

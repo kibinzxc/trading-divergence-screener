@@ -73,6 +73,11 @@ serves both the API and a browser dashboard.
   signal (Yes beats Not yet beats No, 4H wins a tie); the brighter timeframe
   shows which. The `4H+1H`, `4H only` and `1H only` filters pick rows by
   which timeframes diverge.
+- **Both sides on one coin**: a coin with a long and a short row is tagged
+  `BOTH SIDES`. On the same timeframe the newer completed signal replaces the
+  older one, which answers No (its MACD has crossed back the other way); a
+  forming or stopped signal never replaces anything. On different timeframes
+  both stay as separate trades.
 - **The opened row**: click a row (or focus it and press Enter or Space). Top
   to bottom: the answer strip (the answer, its reason, a tick / dots / cross
   chip per check and an "In plain words" line saying what to do); the chart
@@ -107,10 +112,11 @@ serves both the API and a browser dashboard.
   what waits on it, and up to three cards (the Yes rows, highest score first;
   failing that the two closest Not yet rows; failing that the three newest
   signals and why each is a No). A card opens its row in the table.
-- **A seven-column table**: Coin (with two tags and +N), Side and TF, Grade,
-  Answer (with the first sentence of the reason), Entry, Stop, 7d OI. No rows
-  are folded under "Show N that did not pass, newest first" until you unfold
-  them or pick the All filter. The scan controls (exchange, volume floor,
+- **An eight-column table**: Coin (with two tags and +N), Side and TF, Signal
+  (how long ago the signal bar closed, and its PHT time; click to sort newest
+  first), Grade, Answer (with the first sentence of the reason), Entry, Stop,
+  7d OI. No rows are listed by default under the All filter; the button under
+  the table folds them away. The scan controls (exchange, volume floor,
   strictness, max pairs, speed, specific coins) are in the closed
   "Scan settings" panel next to the Run Scan button. The answer pill reads
   Yes, Yes (early), Not yet or No. On a screen narrower than 640px each row
@@ -153,6 +159,30 @@ serves both the API and a browser dashboard.
   ATR20), whether or not the coin diverges. Each row lists the prior-day and
   7-day levels. An opt-in thin band adds coins from $20M a week up to the
   volume floor, held to volume spike and range expansion together.
+
+  The **Building** filter lists coins that are not movers yet but have what
+  comes before a mover day more often than for other quiet coins. A main-list
+  coin (at or above the default $70M a week) that is not a mover is
+  tagged `BUILDING` when its last 3 completed days' traded value is at 1.3x+
+  its 20-day average (`MOVER_BUILD_MULT`), or `BUILDING AT HIGHS` when its last
+  close is also in the top 30% of its 20-day range (`MOVER_BUILD_POS`). Thin
+  coins are never tagged. All, Top 4 and the other filters still list movers
+  only, and the header reads "N movers, M building". The tags also show on
+  divergence rows as context and never change the answer. Measured with
+  `--backtest-building --pairs 150` on 2026-12-14 (150 Binance perps, public
+  daily data, split at 2026-03-14; earlier 70% of quiet days / later 30%):
+
+  | Flag on day D | Mover on D+1 | Strong mover on D+1 |
+  |---|---|---|
+  | Any quiet coin | 28% / 22% | 2.5% / 2.6% |
+  | `BUILDING` (either tag) | 36% / 37% | 7.9% / 7.1% |
+  | `BUILDING AT HIGHS` | 42% / 45% | 12.1% / 12.6% |
+
+  So most `BUILDING` coins and more than half of `BUILDING AT HIGHS` coins are
+  not movers the next day, and the direction is unknown: a 5% up day was about
+  as likely as a 5% down day. These tags carry no entry, stop or target.
+  Limits: only coins liquid today (survivorship), Binance only, the scan's
+  thin-coin filters are not replayed.
 - **News calendar** (`/calendar`): the scheduled macro prints that actually
   move crypto perps — US CPI/PCE/PPI, the jobs report, FOMC and Powell, GDP,
   retail sales, ISM, plus the BoJ/ECB/BoE rate decisions — on a two-week grid
@@ -241,6 +271,17 @@ floor, the 4H ATR% range and the spread / OI thin-coin filters (the pairs are
 today's most liquid). A saved run is in
 `docs/superpowers/backtests/`.
 
+```bash
+python macd_divergence_screener_v5.py --backtest-building --pairs 150
+```
+
+Re-measures the Movers tab's `BUILDING` tags: for every quiet day (passes the
+$70M / 7-day volume gate, not a mover) it checks whether the next day was a
+mover, with the same movers rules the live scan uses, on completed daily bars
+only. It prints all quiet days, `BUILDING` (either tag) and `BUILDING AT
+HIGHS`, earlier 70% of quiet days next to the later 30%. Binance and Bybit only
+(OKX's candle volume is in contracts). Direction is not measured.
+
 ## API
 
 The scan endpoint streams progress via SSE (`log`, `progress`, `result`,
@@ -252,8 +293,8 @@ without re-scanning.
 | `/` | GET | Dashboard UI |
 | `/scan` | GET (SSE) | Run the 4H + 1H divergence scan |
 | `/signals` | GET | Last cached `/scan` result (`rows`, `meta`, `ts`) |
-| `/movers` | GET (SSE) | Run the daily movers scan; `thin=1` adds the low-liquidity band |
-| `/mover_signals` | GET | Last cached `/movers` result (`rows`, `meta`, `ts`) |
+| `/movers` | GET (SSE) | Run the daily movers scan; `thin=1` adds the low-liquidity band. Also returns non-mover rows marked `building: true`; `meta.building` counts them |
+| `/mover_signals` | GET | Last cached `/movers` result (`rows`, `meta`, `ts`), including the non-mover rows marked `building: true` (counted in `meta.building`) |
 | `/universe` | GET | Size of the tradable universe at a given volume floor (no scan) |
 | `/chart` | GET | PNG of one row of the last scan, drawn from candles fetched now (`pair`, `side`, `tf`; `view=now` or `signal`; `w=narrow`; `refresh=1`) |
 | `/chart_facts` | GET | JSON from the same candles: as-of time, last price, change since the signal in % and R, high / low, stop touched and when, best R, open-candle flag |

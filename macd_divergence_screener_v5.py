@@ -292,6 +292,9 @@ MOVER_MIN_CHG_PCT = 5.0
 MOVER_VOL_MULT    = 2.0
 MOVER_RANGE_MULT  = 1.5
 MOVER_EDGE_PCT    = 2.0     # within this % of a 7-day boundary = "at the edge"
+# BUILDING tags for quiet coins; measured odds in the README's Movers table, re-run with --backtest-building
+MOVER_BUILD_MULT  = 1.3     # 3-day volume vs 20-day average
+MOVER_BUILD_POS   = 70      # place in the 20-day range, 0-100, for BUILDING AT HIGHS
 
 # Thin band (opt-in, /movers?thin=1). Pairs between this and the volume floor
 # are measured too, but listed separately and held to a stricter test: volume
@@ -914,7 +917,8 @@ def entry_verdict(sig, blocker=None):
     """Is this setup enterable as of the scan? A CHECKLIST, not a prediction.
 
     First matching rule wins (spec "Good to enter?"):
-      skip   stop hit · already ran 1R+ · grade C · signal bar past the fresh
+      skip   stop hit · already ran 1R+ · replaced by a newer opposite signal
+             on the same timeframe (set by build_rows) · grade C · signal bar past the fresh
              window with price moved away from the signal
       wait   signal bar past the fresh window but price still at the entry
              (watch only, never a Yes) · counter trend below grade A ·
@@ -938,6 +942,11 @@ def entry_verdict(sig, blocker=None):
     if st == "ran":
         return out("skip", f"No. Price already moved {sig['r_reached']:g}x the risk toward the "
                            "target. The move has happened; entering now is chasing it.")
+    rep = sig.get("replaced_by")
+    if rep:
+        return out("skip", f"No. Replaced by the newer {'long' if rep['side'] == 'bullish' else 'short'} "
+                           f"divergence on {cfg['label']} (signal {rep['signal_time']} PHT): MACD has "
+                           "crossed back the other way, so the momentum this setup needs is gone.")
     if sig["grade"] == "C":
         return out("skip", f"No. Weak setup: grade C, score {sig['score']} of 100.")
     if not sig["fresh"]:
@@ -1327,6 +1336,12 @@ def analyse_mover(df, live_price):
     base_vol = notional[-(MOVER_LOOKBACK_D + 1):-1]
     avg_vol  = float(base_vol.mean()) if len(base_vol) else 0.0
     vol_mult = (float(notional[-1]) / avg_vol) if avg_vol > 0 else None
+    # Unlike vol_mult, both windows end on the last completed day.
+    avg20     = float(notional[-MOVER_LOOKBACK_D:].mean())
+    vol3_mult = (float(notional[-3:].mean()) / avg20) if avg20 > 0 else None
+
+    hi20, lo20 = float(high[-MOVER_LOOKBACK_D:].max()), float(low[-MOVER_LOOKBACK_D:].min())
+    pos20 = ((last_close - lo20) / (hi20 - lo20) * 100) if hi20 > lo20 else 50.0
 
     win  = df.iloc[-MOVER_RANGE_D:]
     r_hi = float(win["high"].max())
@@ -1339,6 +1354,8 @@ def analyse_mover(df, live_price):
         "chg_live_pct": round((live_price / last_close - 1) * 100, 2) if last_close else 0.0,
         "range_mult":   round(range_mult, 2) if range_mult is not None else None,
         "vol_mult":     round(vol_mult, 2) if vol_mult is not None else None,
+        "vol3_mult":    round(vol3_mult, 2) if vol3_mult is not None else None,
+        "pos_in_20d":   round(float(np.clip(pos20, 0, 100)), 1),
         "pdh":  px(float(high[-1])), "pdl": px(float(low[-1])),
         "r_hi": px(r_hi),            "r_lo": px(r_lo),
         "pos_in_range": round(float(np.clip(pos, 0, 100)), 1),
@@ -1348,7 +1365,7 @@ def analyse_mover(df, live_price):
     }
 
 
-def classify_mover(m, thin=False):
+def classify_mover(m, thin=False, building_ok=True):
     """(qualifies, flags, score) for one analysed pair.
 
     The score ranks how UNUSUAL the day was and how close price sits to a
@@ -1357,6 +1374,13 @@ def classify_mover(m, thin=False):
 
     thin=True is the stricter test for the low-liquidity band: volume spike
     AND range expansion, where a liquid pair needs any one trigger.
+
+    A liquid pair that does NOT qualify may end its flags with one BUILDING
+    tag: "BUILDING AT HIGHS" when 3-day volume is MOVER_BUILD_MULT x its 20-day
+    average and the close is in the top of its 20-day range (MOVER_BUILD_POS),
+    "BUILDING" on the volume alone. qualifies still means "is a mover".
+    building_ok=False (a coin below DEFAULT_MIN_WEEKLY_VOL, where the odds were
+    never measured) leaves the BUILDING tag off and changes nothing else.
     """
     vm  = m.get("vol_mult") or 0.0
     rm  = m.get("range_mult") or 0.0
@@ -1384,6 +1408,9 @@ def classify_mover(m, thin=False):
     else:
         qualifies = (vm >= MOVER_VOL_MULT or rm >= MOVER_RANGE_MULT
                      or chg >= MOVER_MIN_CHG_PCT)
+    if building_ok and not thin and not qualifies and (m.get("vol3_mult") or 0) >= MOVER_BUILD_MULT:
+        flags.append("BUILDING AT HIGHS" if (m.get("pos_in_20d") or 0) >= MOVER_BUILD_POS
+                     else "BUILDING")
 
     # Distance to the NEARER 7-day boundary. Already through one → 0 → full marks.
     edge = min([d for d in (hi_d, lo_d) if d is not None] or [99.0])
@@ -1392,6 +1419,10 @@ def classify_mover(m, thin=False):
     score += float(np.clip(1.0 - max(edge, 0.0) / 6.0, 0, 1)) * 20  # near a level
     score += float(np.clip(chg / 12.0, 0, 1)) * 15                  # size of the move
     return qualifies, flags, int(max(0, min(100, round(score))))
+
+
+def is_building(flags):
+    return any(f.startswith("BUILDING") for f in flags)
 
 
 def save_movers():
@@ -1964,7 +1995,8 @@ def pair_context(ex, limiter, sym, live_price, fund_day, wk_vol):
             return None, None, "no daily candles", None, None
         mover = analyse_mover(df, live_price)
         if mover is not None:
-            mover["flags"] = classify_mover(mover)[1]
+            mover["flags"] = classify_mover(
+                mover, building_ok=(wk_vol is not None and wk_vol >= DEFAULT_MIN_WEEKLY_VOL))[1]
         hist = fetch_oi_history(ex, limiter, sym, OI_LOOKBACK_D + 4)
         return mover, flow_context(hist, df, live_price, fund_day, wk_vol), None, df, hist
     except Exception as e:
@@ -2022,6 +2054,15 @@ def build_rows(sigs, mover=None, flow=None, context_error=None, blocker=None, ma
             "mover": mover, "flow": flow, "context_error": context_error})
         r["tfs"].append(s["tf"])
         r["signals"][s["tf"]] = s
+    # Both sides on one timeframe: the newer cross reversed the older one's momentum, so the
+    # older is replaced. Not by a forming cross (it can still undo) or a stopped one (that
+    # stop-out is the older side's move resuming).
+    if len(rows) == 2:
+        for tf in set(rows["bullish"]["signals"]) & set(rows["bearish"]["signals"]):
+            old, new = sorted((rows["bullish"]["signals"][tf], rows["bearish"]["signals"][tf]),
+                              key=lambda s: -s["bars_ago"])
+            if old["bars_ago"] > new["bars_ago"] and not new["forming"] and new["status"] != "invalidated":
+                old["replaced_by"] = {"side": new["side"], "signal_time": new["signal_time"]}
     for r in rows.values():
         verdicts = {tf: entry_verdict(r["signals"][tf], blocker)
                     for tf in r["tfs"]}
@@ -2577,6 +2618,94 @@ replayed, and neither are the scan's pair filters: the weekly volume floor, the 
 and the spread / OI thin-coin filters (pairs are the most liquid now). Funding is not replayed.""")
 
 
+def building_replay(df, min_weekly=DEFAULT_MIN_WEEKLY_VOL):
+    """Replay the movers rules on completed daily bars. Day i is classified once,
+    from df.iloc[:i + 1] only. A quiet day (not a mover) that passes the weekly
+    volume gate is kept with its BUILDING tag, if any, and whether day i + 1 was a
+    mover and a strong mover (volume spike and range expansion together)."""
+    close = df["close"].values.astype(float)
+    days = {}
+    for i in range(MOVER_LOOKBACK_D + 1, len(df)):
+        view = df.iloc[:i + 1]
+        a = analyse_mover(view, close[i])
+        q, flags, _ = classify_mover(a)
+        # shortcut: candle volume is read as coins, true on Binance and Bybit only; scale by contractSize to add OKX
+        gate = float((view["volume"] * view["close"]).iloc[-7:].sum()) >= min_weekly
+        days[i] = (q, flags, classify_mover(a, thin=True)[0], gate)
+    return [{"time": df.index[i], "flag": flags[-1] if is_building(flags) else None,
+             "mover1": days[i + 1][0], "strong1": days[i + 1][2]}
+            for i, (q, flags, _, gate) in days.items() if gate and not q and i + 1 in days]
+
+
+def building_stats(records):
+    """Share of records followed by a mover / strong mover day, in %. Below
+    BT_MIN_N only the count is returned."""
+    n = len(records)
+    if n < BT_MIN_N:
+        return {"n": n}
+    return {"n": n, "mover1": round(100 * sum(r["mover1"] for r in records) / n, 1),
+            "strong1": round(100 * sum(r["strong1"] for r in records) / n, 1)}
+
+
+def run_building_backtest(exid="binance", n_pairs=150, symbols=()):
+    """Replay the movers rules day by day on the most liquid pairs and print how
+    often quiet, BUILDING and BUILDING AT HIGHS days are followed by a mover day,
+    earlier 70% of dates next to the later 30%."""
+    if exid == "okx":
+        print("--backtest-building runs on Binance and Bybit only: OKX candle volume is in contracts, not coins.")
+        return
+    ex = make_exchange(exid)
+    mkts = ex.load_markets()
+    limiter = RateLimiter(SPEED["safe"]["rps"][exid])
+    perps = usdt_perps(mkts)
+    if symbols:
+        pairs = [s for s in perps if s.split("/")[0] in symbols]
+        if not pairs:
+            print(f"No matching USDT perps on {exid.upper()}.")
+            return
+    else:
+        tickers = ex.fetch_tickers()
+        pairs = sorted(perps, key=lambda s: usd_volume(tickers.get(s)) or 0, reverse=True)[:n_pairs]
+
+    recs = []
+    for n, sym in enumerate(pairs, 1):
+        df = drop_forming_candle(fetch_df_deep(ex, limiter, sym, "1d", 1000), 1440)
+        got = building_replay(df) if df is not None and len(df) >= MOVER_LOOKBACK_D + 3 else []
+        recs += got
+        # Some tickers have non-ASCII names; a redirected Windows console cannot print them.
+        print(f"[{n}/{len(pairs)}] {sym.encode('ascii', 'replace').decode()}: {len(got)} day(s)")
+    if not recs:
+        print("No quiet days to measure.")
+        return
+
+    cut = pd.Series([r["time"] for r in recs]).quantile(BT_IN_SAMPLE)   # 70% of quiet-day records, not of dates
+
+    def half(rs):
+        s = building_stats(rs)
+        if "mover1" not in s:
+            return f"{s['n']:>7}  insufficient".ljust(50)
+        return f"{s['n']:>7}{s['mover1']:>18.1f}{s['strong1']:>25.1f}"
+
+    cols = f"{'n':>7}{'mover next day %':>18}{'strong mover next day %':>25}"
+    print(f"\nBUILDING, {len(recs)} quiet days on {len(pairs)} pairs ({exid.upper()}), split at {cut:%Y-%m-%d}")
+    print(f"{'':<24}{'earlier 70% of quiet days':<50} | later 30% of quiet days")
+    print(f"{'flag on day D':<24}{cols:<50} | {cols}")
+    for label, keep in (("All quiet days", lambda r: True),
+                        ("BUILDING (either tag)", lambda r: r["flag"] is not None),
+                        ("BUILDING AT HIGHS", lambda r: r["flag"] == "BUILDING AT HIGHS")):
+        g = [r for r in recs if keep(r)]
+        print(f"{label:<24}{half([r for r in g if r['time'] < cut])} | "
+              f"{half([r for r in g if r['time'] >= cut])}")
+    print(f"""
+A quiet day is a completed daily bar that passes the ${DEFAULT_MIN_WEEKLY_VOL / 1e6:.0f}M / 7-day volume gate and is not
+a mover. Mover next day = day D+1 qualifies on the Movers tab rules; strong = volume spike
+and range expansion on D+1 together. BUILDING: 3-day volume >= {MOVER_BUILD_MULT}x the {MOVER_LOOKBACK_D}-day average;
+AT HIGHS: also in the top {100 - MOVER_BUILD_POS}% of the {MOVER_LOOKBACK_D}-day range. Fewer than {BT_MIN_N} -> insufficient.
+
+Known gaps: only coins liquid today (survivorship), the scan's thin-coin filters are not
+replayed, and no direction is measured.""")
+
+
 # ── State persistence ──────────────────────────────────────────────────────────
 def save_state():
     try:
@@ -2641,6 +2770,8 @@ def index():
         "__MOVER_RNG__":   format(MOVER_RANGE_MULT, "g"),
         "__MOVER_EDGE__":  format(MOVER_EDGE_PCT, "g"),
         "__MOVER_THIN_M__": str(int(MOVER_THIN_MIN_WEEKLY_VOL / 1e6)),
+        "__MOVER_BUILD__": format(MOVER_BUILD_MULT, "g"),
+        "__MOVER_BUILD_POS__": format(MOVER_BUILD_POS, "g"),
         "__MAX_AGE_H__": format(MAX_SIGNAL_AGE_H, "g"),
         "__MAX_AGE_D__": format(MAX_SIGNAL_AGE_H / 24, "g"),
         "__OI_VOL__":      format(OI_VOL_RATIO_HIGH, "g"),
@@ -3163,7 +3294,8 @@ def movers_route():
 
         q = queue.Queue()
         counter = {"n": 0, "analysed": 0, "vol_reject": 0, "no_data": 0,
-                   "quiet": 0, "errors": 0, "thin_analysed": 0, "thin_quiet": 0}
+                   "quiet": 0, "errors": 0, "thin_analysed": 0, "thin_quiet": 0,
+                   "building": 0}
         clock = threading.Lock()
 
         def scan_pair(sym):
@@ -3205,16 +3337,22 @@ def movers_route():
                 with clock:
                     counter["thin_analysed" if tier == "thin" else "analysed"] += 1
 
-                qualifies, flags, score = classify_mover(m, thin=(tier == "thin"))
+                qualifies, flags, score = classify_mover(
+                    m, thin=(tier == "thin"),
+                    building_ok=(wk_vol is not None and wk_vol >= DEFAULT_MIN_WEEKLY_VOL))
                 if not qualifies:
+                    building = is_building(flags)
                     with clock:
-                        counter["thin_quiet" if tier == "thin" else "quiet"] += 1
-                    return
+                        counter["building" if building
+                                else "thin_quiet" if tier == "thin" else "quiet"] += 1
+                    if not building:
+                        return
 
                 m.update({
                     "pair": sym, "base": base,
                     "direction": "UP" if m["chg_1d_pct"] >= 0 else "DOWN",
                     "flags": flags, "score": score,
+                    "building": is_building(flags),
                     "weekly_volume": round(wk_vol, 2),
                     "daily_volume": round(wk_vol / 7.0, 2),
                     "tier": tier,
@@ -3256,6 +3394,7 @@ def movers_route():
                     "thin": thin, "thin_floor": thin_floor if thin else None,
                     "thin_analysed": c["thin_analysed"],
                     "thin_quiet": c["thin_quiet"],
+                    "building": c["building"],
                     "complete": done.is_set() and q.empty()}
             with _lock:
                 _movers_state["rows"] = rows
@@ -3280,7 +3419,7 @@ def movers_route():
         finally:
             meta = persist()
 
-        yield sse("done", {"hits": len(rows), "meta": meta})
+        yield sse("done", {"hits": sum(not r["building"] for r in rows), "meta": meta})
 
     return Response(generate(), mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -3313,8 +3452,8 @@ HTML = r"""<!DOCTYPE html>
   --blue:#9DB7DA;--blue-bg:#1C2636;--violet:#B3A6D6;--violet-bg:#252238;--teal:#8CC2C0;--teal-bg:#18292B;
   --sans:'Inter',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,monospace;
 }
-body{background:var(--bg);color:var(--tx);font-family:var(--sans);font-size:15px;line-height:1.55;padding:0 16px 64px}
-.shell{max-width:1020px;margin:0 auto}
+body{background:var(--bg);color:var(--tx);font-family:var(--sans);font-size:15px;line-height:1.55;padding:0 24px 64px}
+.shell{max-width:1440px;margin:0 auto}   /* wide screens get the room; prose stays at 68ch */
 button,select,input{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:4px}
@@ -3452,7 +3591,8 @@ td .sub{display:block;font-size:13px;color:var(--tx3)}
 td.none{color:var(--tx3);cursor:default}
 td.coin{white-space:nowrap}
 td.why{min-width:200px}
-#resT th,#resT td{padding-inline:12px}
+#resT th,#resT td{padding-inline:18px}
+#resT tr.row td{padding-block:16px}
 .tf{font-size:12px;color:var(--tx3);margin-left:6px}
 .tf.on{color:var(--tx2)}
 .tag,.bdg,.thin-badge,.cal-imp{display:inline-block;font-size:12px;color:var(--tx2);border:1px solid var(--line);border-radius:5px;padding:1px 7px;margin:4px 4px 0 0;white-space:nowrap}
@@ -3580,6 +3720,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
 .mv-thin{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--tx2);cursor:pointer;user-select:none}
 .mv-thin input{accent-color:var(--acc)}
 .mv-sep td{background:var(--wait-bg);color:var(--wait);font-size:13px;padding:8px 16px}
+.mv-note td{background:var(--sf2);color:var(--tx2);font-size:13px;padding:8px 16px}
 .thin-badge{color:var(--wait);background:var(--wait-bg);border-color:transparent}
 .mrank{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:5px;background:var(--sf2);font-family:var(--mono);font-size:12px;color:var(--tx2)}
 .mrank.top{background:var(--acc);color:var(--acc-ink);font-weight:600}
@@ -3787,7 +3928,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
           <button class="ftab" data-f="both" onclick="setF(this)" title="Rows that diverge on both 4H and 1H (the same side on each), answering Yes or Not yet.">4H+1H</button>
           <button class="ftab" data-f="h4" onclick="setF(this)" title="Rows that diverge on 4H only, not on 1H, answering Yes or Not yet.">4H only</button>
           <button class="ftab" data-f="h1" onclick="setF(this)" title="Rows that diverge on 1H only, not on 4H, answering Yes or Not yet.">1H only</button>
-          <button class="ftab active" data-f="all" onclick="setF(this)" title="Every divergence listed, including the No rows: ones that already played out, were stopped, or are too old to act on. A signal whose signal bar closed more than __MAX_AGE_H__ hours ago is not listed at all; the audit line under the table counts those. Until you pick this, those are folded under the table.">All</button>
+          <button class="ftab active" data-f="all" onclick="setF(this)" title="Every divergence listed, including the No rows: ones that already played out, were stopped, or are too old to act on. A signal whose signal bar closed more than __MAX_AGE_H__ hours ago is not listed at all; the audit line under the table counts those. The button under the table folds the No rows away.">All</button>
         </div>
       </div>
       <div class="tw">
@@ -3795,8 +3936,9 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
           <thead><tr>
             <th title="The coin, then at most two of its tags and +N for the rest. Open the row for every tag; hover a tag for its definition, or open the Tags page for the full list.">Coin</th>
             <th title="long: a regular bullish divergence. Across two MACD troughs, price makes a lower low while the MACD line makes a higher trough. short: a regular bearish divergence, the mirror on two peaks. Then the timeframes that diverge; the brighter one supplies the answer and the levels.">Side and TF</th>
+            <th class="sortable" data-sort="age" title="When the signal bar of the timeframe that gives the answer closed: how long before the scan, and the time in PHT. forming: the signal bar is the candle still open. Click to sort, newest first.">Signal</th>
             <th title="Grade and quality score 0-100: A is 70 or more, B is 55-69, C is below 55. Pattern points (up to 70) plus context points (higher timeframe, OI with funding, BTC state: 10 each). Context the data cannot check is left out and the score is rescaled to 100 (tag PARTIAL DATA). It describes the setup; it is not a win rate. Run the backtest to see how each grade has done.">Grade</th>
-            <th class="sortable sorted" data-sort="score" title="A checklist, not a prediction. First matching rule wins. No: the stop was hit, price already ran 1R, the grade is C, or more than 12 completed 4H bars (48h) / 12 completed 1H bars (12h) have closed after the signal bar and price has moved away from the signal. Not yet: past that window but price still at the signal with the stop untouched (watch only, it never becomes a Yes), counter trend below grade A, price more than 2% past the signal price, a USD CPI / PCE / PPI / jobs / FOMC / Fed Chair print due within 12h (4H) or 4h (1H) or printed in the last hour, or a signal bar still forming with no lower-timeframe trigger. Otherwise Yes. Under the answer: the first sentence of the reason; open the row for all of it. Default order: Yes, then Not yet, then No; highest score first, No rows newest first. Click to return to it.">Answer</th>
+            <th class="sortable sorted" data-sort="score" title="A checklist, not a prediction. First matching rule wins. No: the stop was hit, price already ran 1R, a newer completed signal on the other side of the same timeframe replaced it, the grade is C, or more than 12 completed 4H bars (48h) / 12 completed 1H bars (12h) have closed after the signal bar and price has moved away from the signal. Not yet: past that window but price still at the signal with the stop untouched (watch only, it never becomes a Yes), counter trend below grade A, price more than 2% past the signal price, a USD CPI / PCE / PPI / jobs / FOMC / Fed Chair print due within 12h (4H) or 4h (1H) or printed in the last hour, or a signal bar still forming with no lower-timeframe trigger. Otherwise Yes. Under the answer: the first sentence of the reason; open the row for all of it. Default order: Yes, then Not yet, then No; highest score first, No rows newest first. Click to return to it.">Answer</th>
             <th title="The entry reference: the signal price (the close of the MACD cross that ends the second wave), or the lower-timeframe trigger price when that fired first. 1R / 2R / 3R are measured from it; open the row to see them.">Entry</th>
             <th title="Beyond price extreme B by 0.25 ATR, and the distance to it from the entry as a percentage. Price trading through it means the divergence has failed.">Stop</th>
             <th class="sortable" data-sort="oi" title="Change in this coin's open interest (in dollars) over the last 7 days. Context only: it never changes the answer or the score. n/a means the exchange has too little OI history for this contract. On OKX it covers all of the coin's contracts, not just this one. Click to sort, biggest build-up first.">7d OI</th>
@@ -3830,6 +3972,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
     <button class="sig-ftab" data-mf="rng" onclick="setMF(this)">Range expansion</button>
     <button class="sig-ftab" data-mf="hi" onclick="setMF(this)">At range high</button>
     <button class="sig-ftab" data-mf="lo" onclick="setMF(this)">At range low</button>
+    <button class="sig-ftab" data-mf="build" onclick="setMF(this)" title="Quiet coins whose 3-day volume is already rising. They have not moved yet and are not movers. No direction, not an entry signal.">Building</button>
   </div>
   <div id="mv-audit" class="audit"></div>
   <div class="tw">
@@ -3981,7 +4124,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
       <div class="rule"><div class="rule-n">03</div><div class="rule-b"><b>Yes (confirmed) and Yes (early).</b> Confirmed means the signal bar has closed and nothing above applies. Early means the signal bar is still forming but the lower timeframe (1H or 15m for 4H, 15m for 1H) has already crossed its MACD and closed beyond its last swing since B. A 4H signal's 15m trigger counts only if it closes within 8 hours of the 4H close.</div></div>
       <div class="rule"><div class="rule-n">04</div><div class="rule-b"><b>Regime changes the bar, it never blocks.</b> BTC 4H is BULL (RSI above 55 and close above its 200 EMA), BEAR (RSI below 45 and close below it) or CHOP (anything else). WITH TREND means the BTC state and the coin's own 200 EMA both agree with the signal. CHOP keeps the normal cutoff, because ranges are where reversals work. Anything else, missing BTC data included, is COUNTER TREND and needs grade A.</div></div>
       <div class="rule"><div class="rule-n">05</div><div class="rule-b"><b>The answer ages.</b> It uses the live price at the moment of the scan. Once the scan is more than an hour old the answers dim and the page asks for a re-run. The brief on top of the Scan page is built from the same rows: BTC's state and the nearest USD print come from the scan, and only the print's countdown keeps running.</div></div>
-      <div class="rule"><div class="rule-n">06</div><div class="rule-b"><b>One row per coin and side.</b> When 4H and 1H diverge the same way the row shows both timeframes and takes its answer, grade and levels from the better one (Yes beats Not yet beats No, 4H wins a tie); the brighter one shows which. Open the row and use its 4H | 1H switch for each timeframe's chart, levels, setup and score; the answer strip on top stays the row's, and the other tab says what that timeframe alone would answer. The chart is not a picture kept from the scan: it is fetched from the exchange when you open the row and has two views. <b>At the signal</b> ends on the signal bar, as the setup stood when it was found. <b>Now</b> runs to the present, with the candle that is still open drawn faded, a line at the current price, and a sentence on what price has done since the signal; if that contradicts a Yes or Not yet from the scan (the stop was hit, or 1R was reached), the row says the answer is out of date. Refresh fetches the candles again. The 4H+1H, 4H only and 1H only filters pick rows by which timeframes diverge.</div></div>
+      <div class="rule"><div class="rule-n">06</div><div class="rule-b"><b>One row per coin and side.</b> When 4H and 1H diverge the same way the row shows both timeframes and takes its answer, grade and levels from the better one (Yes beats Not yet beats No, 4H wins a tie); the brighter one shows which. Open the row and use its 4H | 1H switch for each timeframe's chart, levels, setup and score; the answer strip on top stays the row's, and the other tab says what that timeframe alone would answer. The chart is not a picture kept from the scan: it is fetched from the exchange when you open the row and has two views. <b>At the signal</b> ends on the signal bar, as the setup stood when it was found. <b>Now</b> runs to the present, with the candle that is still open drawn faded, a line at the current price, and a sentence on what price has done since the signal; if that contradicts a Yes or Not yet from the scan (the stop was hit, or 1R was reached), the row says the answer is out of date. Refresh fetches the candles again. The 4H+1H, 4H only and 1H only filters pick rows by which timeframes diverge. A coin with a long and a short row is tagged BOTH SIDES; when the two are on the same timeframe, the newer completed signal replaces the older one, which answers No (its MACD has crossed back the other way). The Signal column says when each row's signal bar closed; click it to sort newest first.</div></div>
     </div>
   </div>
 
@@ -3989,7 +4132,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
     <div class="dash-sec-ttl">Context tags &mdash; what else is true about this coin</div>
     <div class="rules">
       <div class="rule"><div class="rule-n">01</div><div class="rule-b"><b>Movers and OI-flow tags never change the answer.</b> They are fetched only for coins that already have a divergence, and they are yours to weigh. The grade does use some of the same data: the higher timeframe's MACD and the change in open interest into B are score components.</div></div>
-      <div class="rule"><div class="rule-n">02</div><div class="rule-b"><b>Movers tags describe the last completed day.</b> VOLUME SPIKE and RANGE EXPANSION are measured against the coin's own 20-day baseline, BIG MOVE is a 5%+ day, and the range tags say price is at or through its 7-day high or low. A bearish divergence AT RANGE HIGH is the textbook fade; the same divergence mid-range is weaker.</div></div>
+      <div class="rule"><div class="rule-n">02</div><div class="rule-b"><b>Movers tags describe the last completed day.</b> VOLUME SPIKE and RANGE EXPANSION are measured against the coin's own 20-day baseline, BIG MOVE is a 5%+ day, and the range tags say price is at or through its 7-day high or low. A bearish divergence AT RANGE HIGH is the textbook fade; the same divergence mid-range is weaker. BUILDING and BUILDING AT HIGHS mark coins that have not moved yet but have what comes before a mover day more often than for other quiet coins: volume already rising (3-day volume at __MOVER_BUILD__x+ the 20-day average) and, for AT HIGHS, price near its 20-day high. In the backtest a little over a third of BUILDING coins and a little under half of AT HIGHS coins were movers the next day; neither tag gives a direction, and neither is ever an entry signal.</div></div>
       <div class="rule"><div class="rule-n">03</div><div class="rule-b"><b>OI tags describe 7-day positioning.</b> Price and open interest together give the quadrant: NEW LONGS, NEW SHORTS, SHORT COVERING, CAPITULATION. Funding refines it: SPOT-LED is the healthy version of new longs, CROWDED LONGS is leverage arriving late, SQUEEZE FUEL is shorts crowded and paying. No OI tag means open interest moved less than 5% or the contract is too new to judge.</div></div>
       <div class="rule"><div class="rule-n">04</div><div class="rule-b"><b>HIGH OI/VOL is a crowding warning, not a direction.</b> Open interest above about 1.5x average daily volume means positions cannot exit without moving the price. Size down.</div></div>
     </div>
@@ -4102,6 +4245,7 @@ function tag(k, txt){ return '<span class="tag' + (FAM[k] ? ' t-' + FAM[k] : '')
 /* Every tag of a row, pattern tags first. The Coin cell shows two; the opened row shows all. */
 function rowTags(r){      /* [name in TIP, text shown] */
   var t = (primary(r).tags || []).map(function(f){ return [f, f]; });
+  if(otherSide(r)) t.unshift(['BOTH SIDES', 'BOTH SIDES']);   /* first, so the Coin cell always shows it */
   (r.venue_tags || []).forEach(function(f){ t.push([f.indexOf('ALSO ON') === 0 ? 'ALSO ON' : f, f]); });
   if(r.macro) t.push(['MACRO', calEsc(r.macro)]);
   ((r.mover || {}).flags || []).forEach(function(f){ t.push([f, f]); });
@@ -4151,6 +4295,7 @@ document.querySelectorAll('.nav-btn').forEach(function(b){
 });
 
 var TH = {chg:__MOVER_CHG__, vol:__MOVER_VOL__, rng:__MOVER_RNG__, edge:__MOVER_EDGE__, thinM:__MOVER_THIN_M__,
+          build:__MOVER_BUILD__, buildPos:__MOVER_BUILD_POS__,
           oiVol:__OI_VOL__, fundSpot:__FUND_SPOT__, fundCrowd:__FUND_CROWD__, fundSqueeze:__FUND_SQUEEZE__};
 var TIP = {
   'NEW LONGS':       'Price up + OI up: new money opening longs. A real trend if funding is not rich.',
@@ -4168,6 +4313,8 @@ var TIP = {
   'ABOVE 7D HIGH':   'Price has traded through the 7-day high.',
   'AT RANGE LOW':    'Within ' + TH.edge + '% of the 7-day low.',
   'BELOW 7D LOW':    'Price has traded through the 7-day low.',
+  'BUILDING':        'Not a mover yet, and no direction: the last 3 days\' traded value is at ' + TH.build + 'x+ this coin\'s own 20-day average, which comes before a mover day more often than for other quiet coins. In the backtest 36-37% were movers the next day (any quiet coin: 22-28%), so most were not. Context only: no direction, not an entry signal.',
+  'BUILDING AT HIGHS': 'Not a mover yet, and no direction: volume is building (3-day traded value at ' + TH.build + 'x+ the 20-day average) and price is in the top ' + (100 - TH.buildPos) + '% of its 20-day range, which comes before a mover day more often than for other quiet coins. In the backtest 42-45% were movers the next day (any quiet coin: 22-28%), so more than half were not. Context only: no direction, not an entry signal.',
   'TRIPLE':          'The trough before A also diverges from A: three troughs in a row, price lower each time, MACD higher each time.',
   'W-PATTERN':       'The bump between A and B is at least half the MACD range of the leg: a clear W (M for bearish).',
   'LTF TRIGGER':     'The lower timeframe (1H for a 4H signal, 15m for a 1H signal) has crossed its MACD and closed beyond its last swing since B.',
@@ -4180,6 +4327,7 @@ var TIP = {
   'CHOP':            'BTC 4H is neither BULL nor BEAR: RSI between 45 and 55, or RSI and the 200 EMA disagree. A reversal keeps the normal cutoff (grade B is enough for Yes); the BTC score points are not earned.',
   'PARTIAL DATA':    'Some score context could not be checked (higher timeframe, open interest or funding, or BTC). It is left out and the score is what was earned out of what could be checked, scaled to 100. In practice it is the open interest change into B: unreadable when price extreme B falls on the first bar of wave B (there is no interval to measure), when the exchange has no hourly OI history that far back, or when the venue reports no funding.',
   'NOT ON BINANCE':  'All-exchanges scan only. Binance does not list this coin, so its data comes from whichever of OKX / Bybit trades more of it (the venue is Data from on the Market card of the opened row).',
+  'BOTH SIDES':      'This coin has a long and a short divergence in the same scan. On the same timeframe the newer completed signal replaces the older one, which answers No. On different timeframes (say a 4H short and a 1H long) both stay: separate trades, often a bounce inside a bigger move. Open the row to see the other side.',
   'ALSO ON':         'All-exchanges scan only. The same divergence, same side and timeframe, also fires on the named venue(s) within one bar of this one. Confirmation only: it adds no points. A venue that could not be fetched is simply not named.'
 };
 function tip(k){ return TIP[k] ? ' title="' + TIP[k] + '"' : ''; }
@@ -4191,10 +4339,11 @@ var TAG_GROUPS = [
   ['Regime (sets how high the grade must be)', '', ['WITH TREND','CHOP','COUNTER TREND']],
   ['Score', 'caution', ['PARTIAL DATA']],
   ['Exchanges (All scan only, e.g. ALSO ON OKX, BYBIT)', 'caution', ['NOT ON BINANCE','ALSO ON']],
+  ['Direction', 'caution', ['BOTH SIDES']],
   ['Calendar (shown with the print and its countdown, e.g. MACRO BOJ Policy Rate in 6h)', 'caution', ['MACRO']],
   ['Open interest: 7-day positioning', 'flow', ['7d OI','NEW LONGS','NEW SHORTS','SHORT COVERING','CAPITULATION']],
   ['Open interest: funding and crowding', 'flow', ['SPOT-LED','CROWDED LONGS','SQUEEZE FUEL','HIGH OI/VOL']],
-  ['Daily movers (the last completed day)', 'mover', ['VOLUME SPIKE','RANGE EXPANSION','BIG MOVE','AT RANGE HIGH','ABOVE 7D HIGH','AT RANGE LOW','BELOW 7D LOW']]
+  ['Daily movers (the last completed day) and quiet coins with volume building', 'mover', ['VOLUME SPIKE','RANGE EXPANSION','BIG MOVE','AT RANGE HIGH','ABOVE 7D HIGH','AT RANGE LOW','BELOW 7D LOW','BUILDING','BUILDING AT HIGHS']]
 ];
 var FAM = {};
 TAG_GROUPS.forEach(function(g){ g[2].forEach(function(k){ FAM[k] = g[1]; }); });
@@ -4219,12 +4368,21 @@ function fmtPct(v){
 var _mf = 'all', _mrows = [], mes = null;
 
 function mMatches(r, f){
+  if(f === 'build') return !!r.building;
+  if(r.building) return false;        /* not movers: only the Building tab lists them */
   var fl = r.flags || [];
   if(f === 'vol') return fl.indexOf('VOLUME SPIKE') >= 0;
   if(f === 'rng') return fl.indexOf('RANGE EXPANSION') >= 0;
   if(f === 'hi')  return fl.indexOf('AT RANGE HIGH') >= 0 || fl.indexOf('ABOVE 7D HIGH') >= 0;
   if(f === 'lo')  return fl.indexOf('AT RANGE LOW') >= 0 || fl.indexOf('BELOW 7D LOW') >= 0;
   return true;
+}
+/* Pure: the rows a filter shows, in order, core and thin together (Top 4 is cut in renderMovers). */
+function mvPick(rows, f){
+  var hi = function(r){ return (r.flags || []).indexOf('BUILDING AT HIGHS') >= 0 ? 1 : 0; };
+  return rows.filter(function(r){ return mMatches(r, f); }).sort(f === 'build'
+    ? function(a, b){ return hi(b) - hi(a) || (b.vol3_mult || 0) - (a.vol3_mult || 0); }
+    : function(a, b){ return b.score - a.score; });
 }
 function setMF(btn){
   document.querySelectorAll('.sig-ftab[data-mf]').forEach(function(b){ b.classList.remove('active'); });
@@ -4239,6 +4397,7 @@ function moversAudit(m){
   if(!m || !m.dispatched) return '';
   var bits = [m.analysed + ' of ' + m.dispatched + ' pairs measured',
               (m.quiet || 0) + ' unremarkable (no trigger hit)'];
+  if(m.building)        bits.push(m.building + ' building (not movers yet)');
   if(m.vol_rejected)    bits.push(m.vol_rejected + ' below the volume floor');
   if(m.no_data)         bits.push(m.no_data + ' had too little daily history');
   if(m.errors)          bits.push(m.errors + ' errored');
@@ -4258,15 +4417,17 @@ function mvRow(r, i, thin){
                      fmtVol(r.daily_volume) + '/day</span>' : '';
   var tr = document.createElement('tr');
   tr.innerHTML =
-    '<td><span class="mrank' + (!thin && i < 4 ? ' top' : '') + '">' + (i + 1) + '</span></td>' +
+    '<td><span class="mrank' + (!thin && !r.building && i < 4 ? ' top' : '') + '">' + (i + 1) + '</span></td>' +
     '<td><b>' + r.base + '</b><span class="sub num">' + fmtPx(r.current_price) + '</span>' + badge + '</td>' +
     '<td>' + qcell(r.score) + '</td>' +
     '<td class="num"><span class="' + hit(Math.abs(r.chg_1d_pct || 0) >= TH.chg, r.chg_1d_pct >= 0 ? 'up' : 'dn') + '">' + fmtPct(r.chg_1d_pct) + '</span>' +
       '<span class="sub">today ' + fmtPct(r.chg_live_pct) + '</span></td>' +
-    '<td class="num ' + hit((r.vol_mult || 0) >= TH.vol, 'lo') + '">' + fmtX(r.vol_mult) + '</td>' +
+    '<td class="num ' + hit((r.vol_mult || 0) >= TH.vol, 'lo') + '">' + fmtX(r.vol_mult) +
+      (r.building && r.vol3_mult != null ? '<span class="sub">3-day ' + r.vol3_mult + 'x</span>' : '') + '</td>' +
     '<td class="num ' + hit((r.range_mult || 0) >= TH.rng, 'lo') + '">' + fmtX(r.range_mult) + '</td>' +
     '<td><div class="mpos"><i style="left:' + r.pos_in_range + '%"></i></div>' +
-      '<span class="sub num">' + r.pos_in_range + '% of range</span></td>' +
+      '<span class="sub num">' + r.pos_in_range + '% of range</span>' +
+      (r.building && r.pos_in_20d != null ? '<span class="sub num">20-day ' + r.pos_in_20d + '%</span>' : '') + '</td>' +
     '<td><div class="mlv"><small>PDH</small> ' + fmtPx(r.pdh) + '</div><div class="mlv"><small>PDL</small> ' + fmtPx(r.pdl) + '</div>' +
       '<div class="mlv"><small>7D</small> ' + fmtPx(r.r_lo) + ' &ndash; ' + fmtPx(r.r_hi) + '</div></td>' +
     '<td>' + flags + '</td>';
@@ -4275,8 +4436,7 @@ function mvRow(r, i, thin){
 /* Thin rows never share a ranking with the main list: a $3M/day coin with a
    whale print would otherwise top it on score alone. Top 4 is main-list only. */
 function renderMovers(){
-  var rows = _mrows.slice().sort(function(a, b){ return b.score - a.score; })
-                   .filter(function(r){ return mMatches(r, _mf); });
+  var rows = mvPick(_mrows, _mf);
   var core = rows.filter(function(r){ return r.tier !== 'thin'; });
   var thin = _mf === 'top' ? [] : rows.filter(function(r){ return r.tier === 'thin'; });
   if(_mf === 'top') core = core.slice(0, 4);
@@ -4285,11 +4445,22 @@ function renderMovers(){
     document.getElementById('mvT').style.display = 'none';
     var e = document.getElementById('mvEmpty');
     e.style.display = '';
-    e.textContent = _mrows.length ? 'No pairs match this filter.' : 'No movers scan yet - hit Scan Movers.';
+    var nb = mvBuilding();
+    e.textContent = !_mrows.length ? 'No movers scan yet - hit Scan Movers.'
+      : _mf !== 'build' && nb ? 'No movers match. ' + nb + ' coin(s) are under the Building tab.'
+      : 'No pairs match this filter.';
     return;
   }
   document.getElementById('mvEmpty').style.display = 'none';
   document.getElementById('mvT').style.display = 'table';
+  if(_mf === 'build'){
+    var note = document.createElement('tr');
+    note.className = 'mv-note';
+    note.innerHTML = '<td colspan="9">NOT MOVED YET &middot; 3-day volume at ' + TH.build + 'x+ the 20-day average. ' +
+      'In the backtest 36-37% were movers the next day (any quiet coin: 22-28%); at highs (top ' + (100 - TH.buildPos) +
+      '% of the 20-day range) 42-45%. No direction. Not an entry signal. The 7D column gives the levels to watch.</td>';
+    tb.appendChild(note);
+  }
   core.forEach(function(r, i){ tb.appendChild(mvRow(r, i, false)); });
   if(thin.length){
     var sep = document.createElement('tr');
@@ -4300,6 +4471,8 @@ function renderMovers(){
     thin.forEach(function(r, i){ tb.appendChild(mvRow(r, i, true)); });
   }
 }
+function mvBuilding(){ return _mrows.filter(function(r){ return r.building; }).length; }
+function mvCount(n){ var b = mvBuilding(); return n + ' movers' + (b ? ', ' + b + ' building' : ''); }
 function mvThinPref(){
   try { localStorage.setItem('mvThin', document.getElementById('mvThin').checked ? '1' : '0'); } catch(x){}
 }
@@ -4310,7 +4483,7 @@ function loadMovers(){
     if(d.ts){
       var ma = Math.round((Date.now() - new Date(d.ts)) / 60000);
       document.getElementById('mv-sub').textContent =
-        _mrows.length + ' movers on ' + (m.exchange || '').toUpperCase() +
+        mvCount(_mrows.length - mvBuilding()) + ' on ' + (m.exchange || '').toUpperCase() +
         ' · last completed daily bar vs its ' + (m.lookback_d || 20) +
         '-day baseline · scanned ' + ma + ' min ago';
       if(m.exchange) document.getElementById('mvExchange').value = m.exchange;
@@ -4356,7 +4529,7 @@ function startMovers(){
     var m = d.meta || {};
     document.getElementById('mv-audit').innerHTML = moversAudit(m);
     document.getElementById('mv-sub').textContent =
-      d.hits + ' movers on ' + (m.exchange || '').toUpperCase() +
+      mvCount(d.hits) + ' on ' + (m.exchange || '').toUpperCase() +
       ' · last completed daily bar vs its ' + (m.lookback_d || 20) + '-day baseline · just now';
   });
   mes.addEventListener('error', function(e){
@@ -4544,6 +4717,7 @@ function unprefixed(t){ return t.replace(/^(No|Not yet|Yes[^.]*)\.\s*/, ''); }
    '' = passed, 'w' = waiting on it, 'x' = failed. The answer itself comes from the scan. */
 function checks(r){
   var p = primary(r), tf = primaryTf(r), cfg = TFM[tf] || {}, a = [], lim = cfg.fresh_h * 60 / cfg.minutes;
+  if(p.replaced_by) a.push(['x', 'Replaced by the newer ' + (p.replaced_by.side === 'bullish' ? 'long' : 'short') + ' on ' + tfLabel(tf)]);
   a.push(p.forming ? (p.trigger_first ? ['', 'Signal bar still forming, lower timeframe already triggered']
                                       : ['w', 'Signal bar still forming, no lower-timeframe trigger yet'])
        : p.fresh ? ['', 'Fresh: ' + p.bars_ago + ' of ' + lim + ' bars used']
@@ -4863,9 +5037,10 @@ function tfSwitch(r, tf){
 }
 function detailRow(r){
   var tf = shownTf(r), s = r.signals[tf], ptf = primaryTf(r), own = (r.verdicts || {})[tf];
-  return '<tr class="det"><td colspan="7"><div class="detw">' + tfSwitch(r, tf) + verdictStrip(r) +
+  return '<tr class="det"><td colspan="8"><div class="detw">' + tfSwitch(r, tf) + verdictStrip(r) +
     (r.tfs.length > 1 ? plain('Both ' + r.tfs.map(tfLabel).join(' and ') + ' show the same ' + r.side + ' divergence. The answer above comes from ' +
                               tfLabel(ptf) + ', the better of the two; the switch shows each one\'s chart, levels and score.') : '') +
+    bothSides(r) +
     (tf !== ptf && own ? '<p class="alone">On ' + tfLabel(tf) + ' alone this would be: <b>' + (own.verdict === 'enter' && s.forming ? 'Yes (early)' : ANS[own.verdict]) +
                          '</b>. ' + unprefixed(reasonOf(own)) + '</p>' : '') +
     chartBlock(r, tf) + contextCards(r, tf) +
@@ -4873,12 +5048,23 @@ function detailRow(r){
     '<div class="three">' + setupCard(r, s, tf) + scoreCard(s, tf) + tagsCard(r) + '</div>' + words(r.side === 'bullish') +
     '</div></td></tr>';
 }
-var openKey = null, showNo = false;
+/* The same coin's row on the other side, if the scan has one. */
+function otherSide(r){ return pendR.filter(function(x){ return x.pair === r.pair && x.side !== r.side; })[0]; }
+function bothSides(r){
+  var o = otherSide(r); if(!o) return '';
+  return plain('This coin also has a ' + (o.side === 'bullish' ? 'long' : 'short') + ' divergence on ' + o.tfs.map(tfLabel).join(' and ') +
+    ', signal ' + primary(o).signal_time + ' PHT. On the same timeframe the newer completed one replaces the older (that one answers No); ' +
+    'on different timeframes they are separate trades, so check which one you are taking.');
+}
+var openKey = null, showNo = true;    /* No rows show until folded away */
 function buildRow(r){
   var p = primary(r), k = rowKey(r), tags = tagChips(r), more = tags.length - 2;
   return '<tr class="row" data-k="' + k + '" tabindex="0" aria-expanded="' + (openKey === k) + '">' +
     '<td class="coin"><b>' + r.base + '</b><span class="sub">' + tags.slice(0, 2).join('') + (more > 0 ? '<span class="tag">+' + more + '</span>' : '') + '</span></td>' +
-    '<td>' + sideHtml(r) + '</td><td>' + gradeCell(p) + '</td><td class="why">' + evCell(r) + '</td>' +
+    '<td>' + sideHtml(r) + '</td>' +
+    '<td class="num" data-l="Signal">' + (p.forming ? 'forming' : b2t(p.bars_ago, primaryTf(r)) +
+      '<span class="sub">' + String(p.signal_time).replace(/ \d{4},/, ',') + '</span>') + '</td>' +
+    '<td>' + gradeCell(p) + '</td><td class="why">' + evCell(r) + '</td>' +
     '<td class="num" data-l="Entry">' + fmtPx(p.entry_ref_price) + '</td>' +
     '<td class="num" data-l="Stop">' + fmtPx(p.stop_price) + '<span class="sub">risk ' + p.risk_pct + '%</span></td>' +
     '<td class="num ' + (oiVal(r) > 0 ? 'oi-up' : oiVal(r) < 0 ? 'oi-dn' : '') + '" data-l="7d OI">' + oiCell(r) + '</td></tr>';
@@ -4891,6 +5077,7 @@ function renderAll(results){
   var rows = results.filter(function(d){ return matches(d, af); });
   rows.sort(function(a, b){
     if(sortKey === 'oi'){ var x = oiVal(a), y = oiVal(b); return (y == null ? -1e9 : y) - (x == null ? -1e9 : x); }
+    if(sortKey === 'age') return (ageMin(a) - ageMin(b)) || (b.score - a.score);
     return (EV_RANK[verdict(a)] - EV_RANK[verdict(b)]) ||
            (verdict(a) === 'skip' ? ageMin(a) - ageMin(b) : 0) ||   /* played-out rows: newest first */
            (b.score - a.score);
@@ -4901,7 +5088,7 @@ function renderAll(results){
     h += buildRow(r);
     if(openKey === rowKey(r)) h += detailRow(r);
   });
-  if(!h) h = '<tr><td class="none" colspan="7">' + (!results.length ? 'No divergences found.'
+  if(!h) h = '<tr><td class="none" colspan="8">' + (!results.length ? 'No divergences found.'
     : af === 'all' ? 'No setup passes or is waiting right now.' : 'No setup matches this filter.') + '</td></tr>';
   document.getElementById('resB').innerHTML = h;
   document.getElementById('resWrap').style.display = '';
@@ -5376,15 +5563,19 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="MACD wave divergence screener")
     ap.add_argument("--backtest", action="store_true",
                     help="replay the stored history and print win rates instead of starting the dashboard")
+    ap.add_argument("--backtest-building", action="store_true",
+                    help="measure how often BUILDING coins become movers the next day")
     ap.add_argument("--exchange", default="binance", choices=sorted(ALLOWED_EXCHANGES))
-    ap.add_argument("--pairs", type=int, default=30, help="backtest the N most liquid pairs")
+    ap.add_argument("--pairs", type=int, default=30,
+                    help="backtest the N most liquid pairs (the BUILDING numbers in the docs used 150)")
     ap.add_argument("--symbols", default="", help="backtest exactly these, e.g. BTC,ETH")
     ap.add_argument("--strictness", default="balanced", choices=sorted(STRICTNESS))
     args = ap.parse_args()
-    if args.backtest:
-        run_backtest(args.exchange, args.pairs,
-                     {s.strip().upper() for s in args.symbols.split(",") if s.strip()},
-                     args.strictness)
+    symbols = {s.strip().upper() for s in args.symbols.split(",") if s.strip()}
+    if args.backtest_building:
+        run_building_backtest(args.exchange, args.pairs, symbols)
+    elif args.backtest:
+        run_backtest(args.exchange, args.pairs, symbols, args.strictness)
     else:
         load_dotenv()     # JBLANKED_API_KEY from .env, if there is one
         load_state()      # restore the last scan so the dashboard isn't amnesiac

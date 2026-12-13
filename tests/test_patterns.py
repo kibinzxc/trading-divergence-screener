@@ -281,5 +281,57 @@ class PatternChart(unittest.TestCase):
         self.assertAlmostEqual(ends[0][1], ends[1][1])
 
 
+def padded(points, pad):
+    """The fixture after `pad` quiet bars, so the replay (which starts at MIN_HISTORY - 1) reaches it."""
+    return [(0, points[0][1])] + [(b + pad, p) for b, p in points]
+
+
+class PatternReplay(unittest.TestCase):
+    def frame(self, points, tail, **kw):
+        pts = padded(points, 300)
+        return zigzag_df(pts + [(pts[-1][0] + 60, tail)], **kw)          # 60 more bars so trades resolve
+
+    def test_each_pattern_state_is_recorded_once(self):
+        recs = m.pattern_replay(self.frame(RESIST_BREAK, 125), "4h")
+        got = [(r["kind"], r["side"], r["state"]) for r in recs]
+        self.assertEqual(got.count(("resistance", "bullish", "broke out")), 1)
+        self.assertLessEqual(got.count(("resistance", "bearish", "at the line")), 1)
+
+    def test_breakout_that_runs_wins_2r(self):
+        r = [r for r in m.pattern_replay(self.frame(RESIST_BREAK, 125), "4h") if r["state"] == "broke out"][0]
+        self.assertGreater(r["r2"], 1.5)                                   # 2R less the fee
+        self.assertEqual(r["bar"], 300 + 71)                               # first close beyond the line
+
+    def test_breakout_that_fails_loses_1r(self):
+        r = [r for r in m.pattern_replay(self.frame(RESIST_BREAK, 90), "4h") if r["state"] == "broke out"][0]
+        self.assertLess(r["r2"], -1.0)                                     # -1R and the fee
+
+    def test_forming_triangle_has_a_resolution_and_no_trade(self):
+        r = [r for r in m.pattern_replay(self.frame(TRIANGLE, 110), "4h") if r["kind"] == "triangle" and r["state"] == "forming"][0]
+        self.assertEqual((r["r1"], r["r2"], r["resolved"]), (None, None, "up"))
+
+    def test_replay_sees_no_future(self):
+        a = self.frame(RESIST_BREAK, 125)
+        b = self.frame(RESIST_BREAK, 90)
+        first = lambda df: [(r["kind"], r["state"], r["bar"]) for r in m.pattern_replay(df, "4h") if r["bar"] <= 373]
+        self.assertEqual(first(a), first(b))                               # identical up to bar 373, different after
+
+    def test_unresolved_trades_are_left_out_of_the_stats(self):            # Review Focus 5
+        recs = [{"r1": 1.0, "r2": 2.0}] * 20 + [{"r1": -1.0, "r2": -1.0}] * 20 + [{"r1": None, "r2": None}] * 9
+        s = m.pattern_stats(recs)
+        self.assertEqual((s["n"], s["win2"], s["exp2"]), (40, 50.0, 0.5))
+        self.assertEqual(m.pattern_stats(recs[:29]), {"n": 29})
+
+    def test_baseline_enters_both_ways_every_20_bars(self):
+        df = self.frame(RESIST_BREAK, 125)
+        recs = m.baseline_replay(df, "4h")
+        self.assertEqual({r["kind"] for r in recs}, {"baseline"})
+        self.assertEqual(sum(r["side"] == "bullish" for r in recs), sum(r["side"] == "bearish" for r in recs))
+
+    def test_sample_file_name_is_ascii(self):                              # Review Focus 6
+        name = m.sample_name({"kind": "flag", "state": "broke out"}, 3, "币安人生/USDT:USDT", "4h")
+        self.assertTrue(name.isascii() and name.endswith("_4h.png") and " " not in name, name)
+
+
 if __name__ == "__main__":
     unittest.main()

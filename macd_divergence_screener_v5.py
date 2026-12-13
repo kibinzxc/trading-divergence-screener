@@ -118,7 +118,7 @@ complete one is how you end up trusting an empty table.
 from flask import Flask, Response, jsonify, request
 from concurrent.futures import ThreadPoolExecutor
 import ccxt, pandas as pd, numpy as np, json, time, threading, queue, datetime, os, io
-import re, statistics, urllib.request, urllib.error, math
+import re, statistics, urllib.request, urllib.error, math, random
 from matplotlib.figure import Figure   # no pyplot: Figure alone is safe across Flask threads
 from matplotlib.ticker import FuncFormatter
 
@@ -3088,6 +3088,200 @@ AT HIGHS: also in the top {100 - MOVER_BUILD_POS}% of the {MOVER_LOOKBACK_D}-day
 
 Known gaps: only coins liquid today (survivorship), the scan's thin-coin filters are not
 replayed, and no direction is measured.""")
+
+
+def resolution(df, i, pat, max_bars):
+    """For a forming pattern captured at bar i: the first close within max_bars beyond a line
+    (extended at its slope) by more than touch_atr x ATR. "up", "down" or "neither"."""
+    close, atr = df["close"].values, df["atr"].values
+    (a1, p1, b1, q1), (a2, p2, b2, q2) = pat["lines"]          # upper line, then lower
+    for j in range(i + 1, min(i + max_bars + 1, len(df))):
+        tol = PATTERN["touch_atr"] * atr[j]
+        if close[j] - (p1 + (q1 - p1) / (b1 - a1) * (j - a1)) > tol:
+            return "up"
+        if (p2 + (q2 - p2) / (b2 - a2) * (j - a2)) - close[j] > tol:
+            return "down"
+    return "neither"
+
+
+def pattern_replay(df, tf, rules=PATTERN):
+    """Replay bar by bar from MIN_HISTORY - 1 to BT_TIME_EXIT[tf] bars before the end.
+    One record per pattern, the first bar it appears in a state."""
+    hi, lo = swing_points(df, rules["pivot"])
+    fhi, flo = swing_points(df, rules["flag_pivot"])
+    piv = {"hi": hi, "lo": lo, "fhi": fhi, "flo": flo}   # whole frame: the detector uses only those confirmed by bar i
+    close, wait = df["close"].values, BT_TIME_EXIT[tf]
+    seen, recs = {}, []                                  # (kind, side, state) -> [(anchors, touch bars)]
+    for i in range(MIN_HISTORY - 1, len(df) - wait):
+        for p in detect_patterns(df.iloc[:i + 1], rules, piv):
+            key, bars = (p["kind"], p["side"], p["state"]), {b for b, _ in p["touches"]}
+            if any(anc == p["anchors"] or bars & tb for anc, tb in seen.get(key, ())):
+                continue                                 # the same structure, already recorded
+            seen.setdefault(key, []).append((p["anchors"], bars))
+            res = {n: None for n in (1, 2)}
+            if p["side"]:
+                k = 1 if p["side"] == "bullish" else -1
+                entry = float(close[i]) * (1 + k * BT_SLIP)
+                res = {n: trade_result(df, i, p["side"], entry, p["stop_ref"], n, wait) for n in (1, 2)}
+            recs.append({"kind": p["kind"], "side": p["side"], "state": p["state"], "sub": p["sub"],
+                         "tf": tf, "bar": i, "time": df.index[i], "r1": res[1] and res[1]["r"],
+                         "r2": res[2] and res[2]["r"],
+                         "resolved": resolution(df, i, p, wait) if p["state"] == "forming" else None, "pat": p})
+    return recs
+
+
+def baseline_replay(df, tf, every=20):
+    """The same trade test entered long and short on every 20th replayed bar with a 1 x ATR stop."""
+    close, atr, wait = df["close"].values, df["atr"].values, BT_TIME_EXIT[tf]
+    recs = []
+    for i in range(MIN_HISTORY - 1, len(df) - wait, every):
+        for side, k in (("bullish", 1), ("bearish", -1)):
+            entry, stop = float(close[i]) * (1 + k * BT_SLIP), float(close[i] - k * atr[i])
+            res = {n: trade_result(df, i, side, entry, stop, n, wait) for n in (1, 2)}
+            recs.append({"kind": "baseline", "state": "every 20th bar", "side": side, "tf": tf,
+                         "time": df.index[i], "r1": res[1] and res[1]["r"], "r2": res[2] and res[2]["r"]})
+    return recs
+
+
+def pattern_stats(records):
+    """{"n"} below BT_MIN_N resolved trades, else n, win1, win2 (% of trades above zero),
+    exp1, exp2 (mean R), over records whose r2 is not None."""
+    ts = [r for r in records if r["r2"] is not None]
+    if len(ts) < BT_MIN_N:
+        return {"n": len(ts)}
+    r1, r2 = [t["r1"] for t in ts], [t["r2"] for t in ts]
+    return {"n": len(ts), "win1": round(100 * sum(r > 0 for r in r1) / len(ts), 1),
+            "win2": round(100 * sum(r > 0 for r in r2) / len(ts), 1),
+            "exp1": round(statistics.mean(r1), 2), "exp2": round(statistics.mean(r2), 2)}
+
+
+def sample_name(rec, n, pair, tf):
+    """File name of a sample chart, ASCII only (some bases are not), no spaces."""
+    base = pair.split("/")[0].encode("ascii", "replace").decode().replace("?", "_")
+    return f"{rec['kind']}_{rec['state']}_{n}_{base}_{tf}.png".replace(" ", "-")
+
+
+def pattern_label(r):
+    """A table row's name in plain words, e.g. "bull flag, broke out"."""
+    if r["kind"] == "baseline":
+        return f"random entry, {'long' if r['side'] == 'bullish' else 'short'}"
+    if r["kind"] == "flag":
+        return f"{'bull' if r['side'] == 'bullish' else 'bear'} flag, {r['state']}"
+    name = f"{str(r['sub']).lower()} triangle" if r["kind"] == "triangle" else f"{r['kind']} line"
+    return f"{name}, {r['state']}" + (f", {'long' if r['side'] == 'bullish' else 'short'}" if r["side"] else "")
+
+
+def run_pattern_backtest(exid="binance", n_pairs=150, symbols=(), samples=0, skip=0, out_dir="pattern_samples"):
+    """Replay the pattern rules bar by bar on the most liquid pairs and print, per
+    pattern and state, the trade results next to a random-entry baseline, earlier
+    70% of records beside the later 30%. samples > 0 also writes example charts."""
+    ex = make_exchange(exid)
+    mkts = ex.load_markets()
+    limiter = RateLimiter(SPEED["safe"]["rps"][exid])
+    perps = usdt_perps(mkts)
+    if symbols:
+        pairs = [s for s in perps if s.split("/")[0] in symbols]
+        if not pairs:
+            print(f"No matching USDT perps on {exid.upper()}.")
+            return
+    else:
+        tickers = ex.fetch_tickers()
+        pairs = sorted(perps, key=lambda s: usd_volume(tickers.get(s)) or 0, reverse=True)[skip:skip + n_pairs]
+
+    recs, base, frames = [], [], {}
+    for n, sym in enumerate(pairs, 1):
+        got = 0
+        for tf, minutes in (("4h", 240), ("1h", 60)):
+            df = drop_forming_candle(fetch_df_deep(ex, limiter, sym, tf, BT_BARS), minutes)
+            if df is None or len(df) < 80:
+                continue
+            df = with_indicators(df).iloc[-BT_BARS:]     # Binance pages give ~2000 bars; ATR settled on all of them
+            rs = pattern_replay(df, tf)
+            for r in rs:
+                r["pair"] = sym
+            recs += rs
+            base += baseline_replay(df, tf)
+            got += len(rs)
+            if samples:
+                frames[sym, tf] = df                   # shortcut: every frame is kept; ~50 MB at 150 pairs
+        print(f"[{n}/{len(pairs)}] {sym.encode('ascii', 'replace').decode()}: {got} pattern(s)")
+
+    def half(rs):
+        s = pattern_stats(rs)
+        if "exp2" not in s:
+            return f"{s['n']:>5}  insufficient".ljust(40)
+        return f"{s['n']:>5}{s['win1']:>8.1f}{s['win2']:>8.1f}{s['exp1']:>+9.2f}{s['exp2']:>+9.2f}".ljust(40)
+
+    def shares(rs):
+        if len(rs) < BT_MIN_N:
+            return f"{len(rs):>5}  insufficient".ljust(29)
+        return f"{len(rs):>5}" + "".join(f"{100 * sum(r['resolved'] == w for r in rs) / len(rs):>8.1f}"
+                                         for w in ("up", "down", "neither"))
+
+    cols = f"{'n':>5}{'win1R%':>8}{'win2R%':>8}{'avg1R':>9}{'avg2R':>9}"
+    rcols = f"{'n':>5}{'up %':>8}{'down %':>8}{'neither':>8}"
+    print(f"\nCHART PATTERNS, {len(recs)} patterns on {len(pairs)} pairs ({exid.upper()})")
+    for tf in ("4h", "1h"):
+        ps, bs = [r for r in recs if r["tf"] == tf], [r for r in base if r["tf"] == tf]
+        times = [r["time"] for r in ps] or [r["time"] for r in bs]
+        if not times:
+            continue
+        cut = pd.Series(times).quantile(BT_IN_SAMPLE)    # 70% of pattern records, not of dates
+        early = lambda g: [r for r in g if r["time"] < cut]
+        late = lambda g: [r for r in g if r["time"] >= cut]
+        groups = {}
+        for r in ps:
+            groups.setdefault((r["kind"], r["sub"] or "", r["state"], r["side"] or ""), []).append(r)
+        print(f"\n{TF_CFG[tf]['label']}, split at {cut:%Y-%m-%d %H:%M}")
+        print(f"{'':<42}{'earlier 70% of patterns':<40} | later 30% of patterns")
+        print(f"{'pattern, state':<42}{cols:<40} | {cols}")
+        for side in ("bullish", "bearish"):
+            g = [r for r in bs if r["side"] == side]
+            print(f"{pattern_label(g[0]) if g else '':<42}{half(early(g))} | {half(late(g))}")
+        for key in sorted(groups):
+            g = groups[key]
+            if g[0]["side"] is None:
+                print(f"{pattern_label(g[0]):<42}{'no trade: see where it went below':<40} | ")
+            else:
+                print(f"{pattern_label(g[0]):<42}{half(early(g))} | {half(late(g))}")
+        forming = [k for k in sorted(groups) if k[2] == "forming"]
+        if forming:
+            print(f"\n{'forming: where price went next':<42}{rcols:<40} | {rcols}")
+            for key in forming:
+                g = groups[key]
+                print(f"{pattern_label(g[0]):<42}{shares(early(g)):<40} | {shares(late(g))}")
+    print(f"""
+Each row is one pattern in one state. A pattern is counted once, on the first candle it
+appears in that state (the same lines seen again on later candles are not counted again).
+n = trades that finished. win1R% / win2R% = share of trades that ended above zero, and
+avg1R / avg2R = average result in R (R = the distance from entry to stop), when taking profit
+at 1 x or 2 x that distance. Entry: the close of the candle the pattern appears on, {BT_SLIP:.2%}
+slippage against the trade; stop: the pattern's own stop; fees {BT_FEE:.2%} of price round trip,
+in R; a trade still open {BT_TIME_EXIT['4h']} candles (4H) / {BT_TIME_EXIT['1h']} candles (1H) later is closed at that
+candle's close. A candle touching both the stop and the target counts as the stop. Fewer than
+{BT_MIN_N} finished trades -> insufficient.
+Random entry rows: the same trade test entered long and short on every 20th candle with a stop
+1 ATR away. A pattern is worth having only if it beats the random entry on the same side, and
+not merely zero: a row near the random entry's numbers is a coin toss.
+Forming rows (triangles and flags not yet broken) also show where price went next: up = a close
+above the upper line by {PATTERN['touch_atr']} ATR, down = below the lower line, within the same {BT_TIME_EXIT['4h']} / {BT_TIME_EXIT['1h']}
+candles; neither = it did not break out either way in time. A forming triangle has no side, so no trade.
+Earlier / later: records split at the date 70% of each timeframe's patterns had appeared.
+
+Known gaps: only coins liquid today (survivorship); the scan's thin-coin and volume filters
+are not replayed; the pattern rule numbers are untuned starting values.""")
+
+    if samples:
+        os.makedirs(out_dir, exist_ok=True)
+        rng, kinds = random.Random(7), {}
+        for r in recs:
+            kinds.setdefault((r["kind"], r["state"]), []).append(r)
+        for key in sorted(kinds):
+            for n, r in enumerate(rng.sample(kinds[key], min(samples, len(kinds[key]))), 1):
+                png = render_pattern(frames[r["pair"], r["tf"]], r["pat"], r["pair"].split("/")[0], r["tf"])
+                with open(os.path.join(out_dir, sample_name(r, n, r["pair"], r["tf"])), "wb") as f:
+                    f.write(png)
+        print(f"\nSample charts written to {out_dir}/.")
 
 
 # ── State persistence ──────────────────────────────────────────────────────────
@@ -6121,6 +6315,12 @@ if __name__ == "__main__":
                     help="replay the stored history and print win rates instead of starting the dashboard")
     ap.add_argument("--backtest-building", action="store_true",
                     help="measure how often BUILDING coins become movers the next day")
+    ap.add_argument("--backtest-patterns", action="store_true",
+                    help="replay the chart-pattern rules and print what followed each pattern")
+    ap.add_argument("--samples", type=int, default=0,
+                    help="with --backtest-patterns: write up to N example charts per pattern and state")
+    ap.add_argument("--skip", type=int, default=0,
+                    help="with --backtest-patterns: skip the N most liquid pairs first")
     ap.add_argument("--exchange", default="binance", choices=sorted(ALLOWED_EXCHANGES))
     ap.add_argument("--pairs", type=int, default=30,
                     help="backtest the N most liquid pairs (the BUILDING numbers in the docs used 150)")
@@ -6128,7 +6328,9 @@ if __name__ == "__main__":
     ap.add_argument("--strictness", default="balanced", choices=sorted(STRICTNESS))
     args = ap.parse_args()
     symbols = {s.strip().upper() for s in args.symbols.split(",") if s.strip()}
-    if args.backtest_building:
+    if args.backtest_patterns:
+        run_pattern_backtest(args.exchange, args.pairs, symbols, args.samples, args.skip)
+    elif args.backtest_building:
         run_building_backtest(args.exchange, args.pairs, symbols)
     elif args.backtest:
         run_backtest(args.exchange, args.pairs, symbols, args.strictness)

@@ -282,6 +282,22 @@ only. It prints all quiet days, `BUILDING` (either tag) and `BUILDING AT
 HIGHS`, earlier 70% of quiet days next to the later 30%. Binance and Bybit only
 (OKX's candle volume is in contracts). Direction is not measured.
 
+```bash
+python macd_divergence_screener_v5.py --backtest-patterns --pairs 150
+python macd_divergence_screener_v5.py --backtest-patterns --pairs 150 --skip 150   # the next 150 by volume
+python macd_divergence_screener_v5.py --backtest-patterns --symbols BTC,ETH,SOL --samples 2
+```
+
+Replays the chart-pattern rules (diagonal support / resistance, triangles,
+flags) bar by bar on 1500 bars of 4H and of 1H and prints, per pattern and
+state, the win rate and average R at 1R and 2R next to a random-entry baseline
+(long and short every 20th bar), earlier 70% of patterns beside the later 30%,
+and for patterns still forming where price went next. `--pairs` sets how many
+of the most liquid pairs, `--skip` skips that many first, `--samples N` also
+writes up to N example charts per pattern and state to `pattern_samples/`. The
+pattern rule numbers (`PATTERN`) are untuned starting values until its results
+are in.
+
 ## API
 
 The scan endpoint streams progress via SSE (`log`, `progress`, `result`,

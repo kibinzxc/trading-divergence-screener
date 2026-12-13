@@ -638,7 +638,7 @@ def detect_patterns(df, rules=PATTERN, pivots=None):
     confirmed by df's last candle are used, so the result is identical to pivots=None."""
     n, lb, fl = len(df), rules["pivot"], rules["flag_pivot"]
     first = max(0, n - rules["lookback"])
-    since = max(first, n - 1 - rules["flag_bars"][1])   # no flag's pole end is older than this
+    since = max(first, n - rules["flag_bars"][1] - rules["break_bars"])   # no live flag's pole end is older than this
     if pivots is None:
         s = max(0, first - lb)                      # lb bars before the window, so its first pivots are found too
         hi, lo = swing_points(df.iloc[s:], lb)
@@ -790,23 +790,27 @@ def _flags(df, fhi, flo, rules):
     ends on a swing high, a bear pole on a swing low. Poles are tried newest
     first and the first one whose flag passes every rule and is forming or
     just broken out is reported, so a dead or failed flag does not hide an
-    older live one. The cheap rules (length, pole size, give-back, volume)
-    run before any line is fitted. A bear flag is the same picture upside
-    down."""
-    last = len(df) - 1
+    older live one. A breakout is judged on its break candle: the flag's
+    length runs to it and its volume to the candle before it, so a break on
+    the last allowed candle or on heavy volume stays reported. "Down or
+    flat" allows flat_atr x ATR per candle, as for triangles. The cheap rules
+    (length, pole size, give-back, volume) run before any line is fitted. A
+    bear flag is the same picture upside down."""
+    last, bb = len(df) - 1, rules["break_bars"]
     f0, f1 = rules["flag_bars"]
-    if not any(f0 <= last - h <= f1 for h in fhi + flo):
+    if not any(f0 <= last - h <= f1 + bb - 1 for h in fhi + flo):
         return []                                       # no pole can end here: skip reading the columns
     high, low, close, atr, vol = (df[k].values for k in ("high", "low", "close", "atr", "volume"))
     a = float(atr[last])
     if not (np.isfinite(a) and a > 0):
         return []
+    flat = rules["flat_atr"] * a
     out = []
     for bull, ends, opp in ((True, fhi, flo), (False, flo, fhi)):
         s = 1 if bull else -1
         top, bot = (high, low) if bull else (low, high)
         for h in sorted(ends, reverse=True):
-            if not f0 <= last - h <= f1:
+            if not f0 <= last - h <= f1 + bb - 1:       # a live break is at most bb - 1 candles old
                 continue
             w = max(0, h - rules["pole_bars"])
             p0 = w + int(np.argmin(bot[w:h + 1]) if bull else np.argmax(bot[w:h + 1]))
@@ -816,16 +820,20 @@ def _flags(df, fhi, flo, rules):
             far = bot[h:].min() if bull else bot[h:].max()                      # the flag's lowest low (highest high)
             if not s * (top[h] - far) <= rules["flag_retrace"] * height:
                 continue
-            if not vol[h + 1:].mean() < vol[p0:h + 1].mean():
+            # means[k]: mean volume over candles h+1..h+1+k; checked first at every candle the flag can be judged
+            # on (the last, or the candle before a live break)
+            means = np.cumsum(vol[h + 1:]) / np.arange(1, last - h + 1)
+            pole_vol = vol[p0:h + 1].mean()
+            if not (means[-bb - 1:] < pole_vol).any():
                 continue
             # the edge is broken to go with the pole, the base kills the flag; the base is fitted only for a usable edge
             edges = fit_lines(df, ends, bull, 2, rules, h)
-            bases = fit_lines(df, opp, not bull, 2, rules, h) if edges and s * edges[0]["slope"] <= 0 else []
+            bases = fit_lines(df, opp, not bull, 2, rules, h) if edges and s * edges[0]["slope"] <= flat else []
             if not bases:
                 continue
             edge, base = edges[0], bases[0]
             e, b = edge["slope"], base["slope"]
-            if s * b > 0 or abs(e - b) > rules["flag_parallel"] * max(abs(e), abs(b), rules["flat_atr"] * a):
+            if s * b > flat or abs(e - b) > rules["flag_parallel"] * max(abs(e), abs(b), flat):
                 continue
             if _break_bar(close, atr, base, not bull, rules) is not None:
                 continue
@@ -833,11 +841,13 @@ def _flags(df, fhi, flo, rules):
             if j is None:
                 if s * (close[last] - level) > 0 or s * (close[last] - line_at(base, last)) < 0:
                     continue
-                state = "forming"
-            elif j <= last - rules["break_bars"]:       # broke out long ago: the flag is dead
+                state, at, flag_vol = "forming", last, means[-1]
+            elif j <= last - bb:                        # broke out long ago: the flag is dead
                 continue
             else:
-                state = "broke out"
+                state, at, flag_vol = "broke out", j, means[j - h - 2]
+            if not (f0 <= at - h <= f1 and flag_vol < pole_vol):
+                continue
             stop = _min_risk(far - s * rules["stop_atr"] * a, close[last], a, bull, rules)
             u, d = (edge, base) if bull else (base, edge)
             out.append({"kind": "flag", "side": "bullish" if bull else "bearish", "state": state, "sub": None,

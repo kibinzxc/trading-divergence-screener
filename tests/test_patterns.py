@@ -209,6 +209,24 @@ class Flags(unittest.TestCase):
         for why, (df, loose) in relaxed.items():
             self.assertIn("flag", [k for k, _, _ in kinds(df, rules={**m.PATTERN, **loose})], why)
 
+    def test_a_break_on_the_30th_candle_stays_reported(self):
+        # breaks the top (113.7 at bar 70) on the 30th candle after the pole; bar 72 is 32 candles after it
+        p = one(flag_df(FLAG + [(69, 113.5), (70, 117), (72, 118)]), "flag")
+        self.assertEqual((p["state"], p["captured_bar"]), ("broke out", 72))
+
+    def test_a_breakout_on_heavy_volume_is_still_reported(self):
+        df = flag_df(FLAG_BREAK)
+        df.iloc[69:, df.columns.get_loc("volume")] = 50.0                      # the break candle and the one after
+        self.assertEqual(one(df, "flag")["state"], "broke out")
+
+    def test_down_or_flat_allows_flat_atr(self):
+        def tilted(t):                                  # FLAG with the flag (from the pole high on) tilted up t a candle
+            return flag_df([(b, p + t * max(0, b - 40)) for b, p in FLAG])
+        p = one(tilted(0.18), "flag")                                           # both lines rise 0.03 a candle
+        self.assertEqual((p["side"], p["state"]), ("bullish", "forming"))
+        self.assertNotIn("flag", [k for k, _, _ in kinds(tilted(0.45))])        # both rise 0.3 a candle
+        self.assertIn("flag", [k for k, _, _ in kinds(tilted(0.45), rules={**m.PATTERN, "flat_atr": 0.5})])
+
     def test_same_candles_same_answer_with_or_without_given_pivots(self):
         df = flag_df(FLAG_BREAK)
         hi, lo = m.swing_points(df, 5)

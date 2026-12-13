@@ -3803,6 +3803,13 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
 .rule-n{font-family:var(--mono);font-size:12px;color:var(--tx3);flex-shrink:0;width:22px;padding-top:3px}
 .rule-k{flex-shrink:0;width:170px}
 .rule-b{font-size:14px;color:var(--tx2)}
+/* Tags page: an example chart right of the text; the text keeps its 68ch measure */
+#tagsBody .rules{max-width:1120px}
+#tagsBody .rule-b{max-width:68ch}
+.rule-s{flex:0 0 320px;margin-left:auto}
+.rule-s svg{display:block;width:100%;height:auto;background:var(--sf2);border-radius:5px}
+.rule-s text{font-family:var(--sans);font-size:12px}
+.rule-cap{font-size:12px;color:var(--tx3);margin-top:4px}
 /* Phone: each scan row stacks (coin and tags, then side / grade / answer, then entry / stop / 7d OI with
    their labels) and the two sortable headers stay as a sort bar. Nothing on any page scrolls the body sideways. */
 @media (max-width:640px){
@@ -3825,6 +3832,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
   .cal-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .rule{flex-wrap:wrap}
   .rule-b{flex:1 1 240px}
+  .rule-s{flex:1 1 100%;max-width:400px;margin-left:0}
   .learn-panels{grid-template-columns:1fr}
   .cal-out{margin-left:0!important}
 }
@@ -4348,10 +4356,168 @@ var TAG_GROUPS = [
 var FAM = {};
 TAG_GROUPS.forEach(function(g){ g[2].forEach(function(k){ FAM[k] = g[1]; }); });
 FAM['ALSO ON'] = 'venue';     /* a confirmation, unlike its group-mate NOT ON BINANCE */
+
+/* ── Tags page samples: fixed made-up numbers that meet the tag's real thresholds (TH) ── */
+/* Mover tags: p = waypoints [day, close] for 24 daily candles; vols are traded value (volume x close,
+   analyse_mover's notional), quiet except the last `hot` days; f = the facts the tag tests.
+   Divergence tags: price over MACD, marks = the troughs. OI tags: 7 daily price and OI points. */
+var SAMPLES = {
+  'VOLUME SPIKE':    {p: [[0,100],[9,104],[17,99],[23,102]], hot: [2.6], f: ['vol_mult'],
+                      alt: 'Daily candles over daily volume: the last volume bar is far above the 20-day average and the ' + TH.vol + 'x line'},
+  'RANGE EXPANSION': {p: [[0,101],[10,98],[18,102],[23,100]], wide: 0.02, f: ['range_mult'],
+                      alt: 'Daily candles: the last one spans a far wider high-to-low range than the days before it'},
+  'BIG MOVE':        {p: [[0,99],[10,102],[22,100],[23,107]], f: ['chg_pct'],
+                      alt: 'Daily candles: the last close is far above the close of the day before'},
+  'AT RANGE HIGH':   {p: [[0,96],[10,99],[16,98],[21,104],[22,102.5],[23,103.4]], f: ['to_r_hi_pct'],
+                      alt: 'Daily candles: the last close sits just under the highest high of the last 7 days'},
+  'ABOVE 7D HIGH':   {p: [[0,98],[12,101],[17,99],[22,101],[23,104]], top: 1, f: ['to_r_hi_pct'],
+                      alt: 'Daily candles: the last one closes on its high, above every high of the 6 days before'},
+  'AT RANGE LOW':    {p: [[0,104],[10,101],[16,102],[21,96],[22,97.5],[23,96.6]], f: ['to_r_lo_pct'],
+                      alt: 'Daily candles: the last close sits just above the lowest low of the last 7 days'},
+  'BELOW 7D LOW':    {p: [[0,102],[12,99],[17,101],[22,99],[23,96]], bottom: 1, f: ['to_r_lo_pct'],
+                      alt: 'Daily candles: the last one closes on its low, below every low of the 6 days before'},
+  'BUILDING':        {p: [[0,100],[5,106],[11,96],[17,103],[20,99],[23,100.5]], hot: [1.6,1.75,1.9], f: ['vol3_mult','pos_in_20d'],
+                      alt: 'Daily candles in the middle of their 20-day range, with the last three volume bars above the average'},
+  'BUILDING AT HIGHS': {p: [[0,100],[5,97],[10,104],[14,100],[20,105],[23,107]], hot: [1.6,1.75,1.9], f: ['vol3_mult','pos_in_20d'],
+                      alt: 'Daily candles near the top of their 20-day range, with the last three volume bars above the average'},
+  'TRIPLE':          {price: [9.6,9,8.5,8,8.6,9,8.4,7.9,7.4,8,8.4,7.8,7.2,6.8,7.4,7.9],
+                      macd: [-1,-1.8,-2.5,-3,-2.2,-1.5,-1.9,-2.1,-2.2,-1.5,-1,-1.2,-1.3,-1.4,-0.9,-0.5], marks: [3,8,13],
+                      alt: 'Price over MACD: three price lows, each lower, against three MACD lows, each higher, ringed and joined'},
+  'W-PATTERN':       {price: [9.4,9,8.6,8.2,8,8.5,8.9,8.7,8.2,7.8,7.5,7.3,7.2,7.6,8,8.2],
+                      macd: [-1.2,-1.8,-2.4,-2.8,-3,-2,-0.8,-0.4,-0.8,-1.3,-1.6,-1.75,-1.8,-1.3,-0.8,-0.5], marks: [4,12],
+                      alt: 'Price over MACD: a lower price low against a higher MACD low, with a tall MACD bump between them, a W'},
+  'ZERO-LINE CROSS': {price: [9.4,9,8.6,8.2,7.9,8.4,8.7,8.3,7.9,7.6,7.4,7.8,8.2,8.6,8.9,9.1],
+                      macd: [-0.8,-1.4,-2,-2.5,-2.8,-2,-1.3,-1.5,-1.7,-1.8,-1.9,-1.2,-0.5,0.2,0.8,1.2], marks: [4,10],
+                      alt: 'Price over MACD: a lower price low against a higher MACD low, then the MACD line rises through zero'},
+  'NEW LONGS':       {price: [100,101,99.5,102,103.5,103,105], oi: [50,51,53,52,55,57,58], alt: 'Seven days of price rising over open interest rising'},
+  'NEW SHORTS':      {price: [105,104,104.5,102,101,101.5,99], oi: [50,51,53,52,55,57,58], alt: 'Seven days of price falling over open interest rising'},
+  'SHORT COVERING':  {price: [100,101,99.5,102,103.5,103,105], oi: [58,57,55,56,53,51,50], alt: 'Seven days of price rising over open interest falling'},
+  'CAPITULATION':    {price: [105,104,104.5,102,101,101.5,99], oi: [58,57,55,56,53,51,50], alt: 'Seven days of price falling over open interest falling'}
+};
+var TAG_SAMPLES = Object.keys(SAMPLES);
+function mean(a){ return a.reduce(function(s, x){ return s + x; }, 0) / a.length; }
+/* The numbers analyse_mover measures, computed the same way (live price = the last close). */
+function moverFacts(cs, v){
+  var n = cs.length, last = cs[n - 1].c;
+  var tr = cs.map(function(k, i){ return i ? Math.max(k.h - k.l, Math.abs(k.h - cs[i - 1].c), Math.abs(k.l - cs[i - 1].c)) : 0; });
+  var hi = function(a){ return Math.max.apply(null, a.map(function(k){ return k.h; })); };
+  var lo = function(a){ return Math.min.apply(null, a.map(function(k){ return k.l; })); };
+  var m = {avg_prev: mean(v.slice(-21, -1)), avg20: mean(v.slice(-20)),
+           hi20: hi(cs.slice(-20)), lo20: lo(cs.slice(-20)), r_hi: hi(cs.slice(-7)), r_lo: lo(cs.slice(-7))};
+  m.vol_mult = v[n - 1] / m.avg_prev;
+  m.vol3_mult = mean(v.slice(-3)) / m.avg20;
+  m.range_mult = tr[n - 1] / mean(tr.slice(-21, -1));
+  m.chg_pct = Math.abs(last / cs[n - 2].c - 1) * 100;
+  m.pos_in_20d = (last - m.lo20) / (m.hi20 - m.lo20) * 100;
+  m.to_r_hi_pct = (m.r_hi - last) / last * 100;
+  m.to_r_lo_pct = (last - m.r_lo) / last * 100;
+  return m;
+}
+function tagSampleData(k){
+  var s = SAMPLES[k];
+  if(!s) return null;
+  if(!s.p) return s;
+  var cs = [], vols = [];
+  for(var i = 0, j = 0; i < 24; i++){
+    while(s.p[j + 1][0] < i) j++;
+    var a = s.p[j], b = s.p[j + 1], at = i === a[0] || i === b[0];
+    var c = (a[1] + (b[1] - a[1]) * (i - a[0]) / (b[0] - a[0])) * (at ? 1 : 1 + 0.008 * Math.sin(i * 2.3));
+    var o = i ? cs[i - 1].c : c * 0.995, w = 0.005 + 0.004 * Math.abs(Math.sin(i * 1.3));
+    cs.push({o: o, h: Math.max(o, c) * (1 + w), l: Math.min(o, c) * (1 - w), c: c});
+    vols.push(1 + 0.15 * Math.sin(i * 1.9) + 0.1 * Math.cos(i * 0.7));
+  }
+  var z = cs[23], hot = s.hot || [];
+  if(s.wide){ z.h *= 1 + s.wide; z.l *= 1 - s.wide; }
+  if(s.top) z.h = z.c;
+  if(s.bottom) z.l = z.c;
+  vols.splice(24 - hot.length, hot.length);
+  vols = vols.concat(hot);
+  var m = moverFacts(cs, vols), facts = {};
+  s.f.forEach(function(x){ facts[x] = Math.round(m[x] * 100) / 100; });
+  return {candles: cs, vols: vols, facts: facts};
+}
+function r1(x){ return Math.round(x * 10) / 10; }
+function svgLine(x1, y1, x2, y2, col, extra){
+  return '<line x1="' + r1(x1) + '" y1="' + r1(y1) + '" x2="' + r1(x2) + '" y2="' + r1(y2) + '" style="stroke:var(--' + col + ')"' + (extra || '') + '/>';
+}
+function svgRing(x, y){ return '<circle cx="' + r1(x) + '" cy="' + r1(y) + '" r="4.5" fill="none" stroke-width="1.6" style="stroke:var(--wait)"/>'; }
+function svgPath(pts, col, extra){ return '<polyline points="' + pts.map(function(p){ return r1(p[0]) + ',' + r1(p[1]); }).join(' ') + '" fill="none" stroke-width="1.5" style="stroke:var(--' + col + ')"' + (extra || '') + '/>'; }
+/* labs: [y, text, colour] in the right margin, nudged apart so none overlap */
+function svgWrap(k, body, labs){
+  labs.sort(function(a, b){ return a[0] - b[0]; });
+  labs.forEach(function(l, i){ l[0] = Math.max(l[0], i ? labs[i - 1][0] + 15 : 8); });
+  for(var i = labs.length - 1; i >= 0; i--) labs[i][0] = Math.min(labs[i][0], i < labs.length - 1 ? labs[i + 1][0] - 15 : 143);
+  return '<svg viewBox="0 0 320 150" role="img" aria-label="' + SAMPLES[k].alt + '">' + body + labs.map(function(l){
+    return '<text x="256" y="' + r1(l[0] + 4) + '" style="fill:var(--' + l[2] + ')">' + l[1] + '</text>'; }).join('') + '</svg>';
+}
+function moverSvg(k, d){
+  var cs = d.candles, v = d.vols, n = cs.length, m = moverFacts(cs, v), f = SAMPLES[k].f[0];
+  var spike = f === 'vol_mult', build = f === 'vol3_mult', slot = 244 / n, bw = slot * 0.6, s = '', labs = [];
+  var hi = Math.max.apply(null, cs.map(function(c){ return c.h; })), lo = Math.min.apply(null, cs.map(function(c){ return c.l; }));
+  var pad = (hi - lo) * 0.08; hi += pad; lo -= pad;
+  var X = function(i){ return 4 + (i + 0.5) * slot; }, Y = function(p){ return 8 + (hi - p) / (hi - lo) * 72; };
+  var avg = spike ? m.avg_prev : m.avg20, thr = spike ? TH.vol : TH.build, hot = spike ? 1 : build ? 3 : 0;
+  var vmax = Math.max(Math.max.apply(null, v), hot ? avg * thr : 0) * 1.1, V = function(x){ return 146 - x / vmax * 54; };
+  var lvl = function(p, x0, txt, col, dash){ s += svgLine(x0, p, 248, p, col, ' stroke-dasharray="' + dash + '"'); labs.push([p, txt, col]); };
+  if(build){
+    var top = m.lo20 + TH.buildPos / 100 * (m.hi20 - m.lo20), x0 = X(n - 20) - bw;
+    s += '<rect x="' + r1(x0) + '" y="' + r1(Y(m.hi20)) + '" width="' + r1(248 - x0) + '" height="' + r1(Y(top) - Y(m.hi20)) + '" style="fill:var(--yes)" opacity="0.13"/>';
+    lvl(Y(m.hi20), x0, '20d high', 'tx2', '2 3');
+    lvl(Y(top), x0, 'top ' + (100 - TH.buildPos) + '%', 'tx2', '2 3');
+    lvl(Y(m.lo20), x0, '20d low', 'tx2', '2 3');
+  }
+  if(f === 'to_r_hi_pct' || f === 'to_r_lo_pct'){
+    lvl(Y(m.r_hi), X(n - 7) - bw, '7d high', 'tx2', '2 3');
+    lvl(Y(m.r_lo), X(n - 7) - bw, '7d low', 'tx2', '2 3');
+  }
+  if(f === 'chg_pct') lvl(Y(cs[n - 2].c), 4, 'prev close', 'tx2', '2 3');
+  cs.forEach(function(c, i){
+    var col = f === 'range_mult' && i === n - 1 ? 'wait' : c.c >= c.o ? 'yes' : 'short';
+    s += svgLine(X(i), Y(c.h), X(i), Y(c.l), col) +
+         '<rect x="' + r1(X(i) - bw / 2) + '" y="' + r1(Y(Math.max(c.o, c.c))) + '" width="' + r1(bw) + '" height="' + r1(Math.max(1, Math.abs(Y(c.o) - Y(c.c)))) + '" style="fill:var(--' + col + ')"/>' +
+         '<rect x="' + r1(X(i) - bw / 2) + '" y="' + r1(V(v[i])) + '" width="' + r1(bw) + '" height="' + r1(146 - V(v[i])) + '" style="fill:var(--' + (i >= n - hot ? 'wait' : 'tx3') + ')"' + (i >= n - hot ? '' : ' opacity="0.5"') + '/>';
+  });
+  if(hot){
+    lvl(V(avg), 4, '20d avg', 'tx2', '5 3');
+    lvl(V(avg * thr), 4, thr + 'x avg', 'wait', '5 3');
+  }
+  if(f === 'range_mult') labs.push([Y((cs[n - 1].h + cs[n - 1].l) / 2), r1(m.range_mult) + 'x ATR', 'wait']);
+  if(f !== 'vol_mult' && f !== 'range_mult') s += svgRing(X(n - 1), Y(cs[n - 1].c));
+  if(f === 'chg_pct') labs.push([Y(cs[n - 1].c), '+' + r1(m.chg_pct) + '%', 'wait']);
+  return svgWrap(k, s, labs);
+}
+/* Two stacked lines (price on top, y 8-66 and 84-142); draw(points, panel index) adds the marks. */
+function twoLines(k, a, b, names, cols, draw){
+  var s = '', labs = [];
+  [a, b].forEach(function(vals, j){
+    var t = j ? 84 : 8, h = 58, hi = Math.max.apply(null, vals), lo = Math.min.apply(null, vals);
+    var pts = vals.map(function(x, i){ return [6 + i * 242 / (vals.length - 1), t + (hi - x) / (hi - lo) * h]; });
+    if(lo < 0 && hi > 0){ var z = t + hi / (hi - lo) * h; s += svgLine(6, z, 248, z, 'tx3', ' stroke-dasharray="2 3"'); labs.push([z, 'zero', 'tx3']); }
+    s += svgPath(pts, cols[j]) + (draw ? draw(pts, j) : '');
+    labs.push([pts[pts.length - 1][1], names[j], cols[j]]);
+  });
+  return svgWrap(k, s, labs);
+}
+function tagSample(k){
+  var d = tagSampleData(k);
+  if(!d) return '';
+  if(d.candles) return moverSvg(k, d);
+  if(d.oi){
+    var dir = function(a){ return a[a.length - 1] >= a[0] ? ['up', 'yes'] : ['down', 'short']; }, p = dir(d.price), o = dir(d.oi);
+    return twoLines(k, d.price, d.oi, ['price ' + p[0], 'OI ' + o[0]], [p[1], o[1]]);
+  }
+  return twoLines(k, d.price, d.macd, ['price', 'MACD'], ['tx2', 'tx2'], function(pts, j){
+    var at = d.marks.map(function(i){ return pts[i]; });
+    return svgPath(at, j ? 'yes' : 'short', ' stroke-dasharray="4 3"') + at.map(function(p){ return svgRing(p[0], p[1]); }).join('');
+  });
+}
+
 document.getElementById('tagsBody').innerHTML = TAG_GROUPS.map(function(g){
   return '<div class="dash-sec"><div class="dash-sec-ttl">' + g[0] + '</div><div class="rules">' +
     g[2].map(function(k){
-      return '<div class="rule"><div class="rule-k">' + tag(k) + '</div><div class="rule-b">' + TIP[k] + '</div></div>';
+      var ex = tagSample(k);
+      return '<div class="rule"><div class="rule-k">' + tag(k) + '</div><div class="rule-b">' + TIP[k] + '</div>' +
+        (ex ? '<div class="rule-s">' + ex + '<div class="rule-cap">Example, made-up data</div></div>' : '') + '</div>';
     }).join('') + '</div></div>';
 }).join('');
 function oiVal(r){ return r.flow && r.flow.oi_chg_pct != null ? r.flow.oi_chg_pct : null; }

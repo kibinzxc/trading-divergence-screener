@@ -605,6 +605,10 @@ class Page(unittest.TestCase):
             self.assertNotIn("usually have", text)
             self.assertNotIn("22-29%", text)
 
+    def test_tags_page_rows_hold_a_sample(self):
+        for want in ("function tagSample(", "var TAG_SAMPLES", ".rule-s", "Example, made-up data"):
+            self.assertIn(want, self.html, want)
+
     def test_chart_enlarges_in_the_page_not_a_new_tab(self):
         for want in ('<dialog id="zoom"', "function zoomChart", 'onclick="return zoomChart(this.href, this.dataset.cap)"', 'id="zoomCap"', "dialog.zoom{margin:auto"):
             self.assertIn(want, self.html, want)
@@ -771,6 +775,40 @@ class PageLogic(unittest.TestCase):
                              env=dict(os.environ, TZ=tz) if tz else None)
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
+
+    def test_every_chart_shaped_tag_has_a_sample_and_no_other(self):
+        want = ['VOLUME SPIKE', 'RANGE EXPANSION', 'BIG MOVE', 'AT RANGE HIGH', 'ABOVE 7D HIGH', 'AT RANGE LOW',
+                'BELOW 7D LOW', 'BUILDING', 'BUILDING AT HIGHS', 'TRIPLE', 'W-PATTERN', 'ZERO-LINE CROSS',
+                'NEW LONGS', 'NEW SHORTS', 'SHORT COVERING', 'CAPITULATION']
+        self.assertEqual(self.js_value("TAG_SAMPLES"), want)
+        svgs = self.js_value("TAG_SAMPLES.map(tagSample)")
+        for k, s in zip(want, svgs):
+            self.assertTrue(s.startswith("<svg") and 'role="img"' in s and "aria-label=" in s, k)
+        self.assertEqual(self.js_value("[tagSample('MACRO'), tagSample('ALSO ON'), tagSample('WITH TREND')]"), ["", "", ""])
+
+    def test_sample_numbers_meet_the_real_thresholds(self):
+        f = self.js_value("{th: TH, b: tagSampleData('BUILDING').facts, bh: tagSampleData('BUILDING AT HIGHS').facts,"
+                          " vs: tagSampleData('VOLUME SPIKE').facts, bm: tagSampleData('BIG MOVE').facts}")
+        self.assertGreaterEqual(f["b"]["vol3_mult"], f["th"]["build"])
+        self.assertLess(f["b"]["pos_in_20d"], f["th"]["buildPos"])
+        self.assertGreaterEqual(f["bh"]["vol3_mult"], f["th"]["build"])
+        self.assertGreaterEqual(f["bh"]["pos_in_20d"], f["th"]["buildPos"])
+        self.assertGreaterEqual(f["vs"]["vol_mult"], f["th"]["vol"])
+        self.assertGreaterEqual(f["bm"]["chg_pct"], f["th"]["chg"])
+
+    def test_the_other_mover_samples_meet_their_rules_too(self):
+        f = self.js_value("(function(){ var o = {}; TAG_SAMPLES.slice(0, 7).forEach(function(k){"
+                          " o[k] = tagSampleData(k).facts; }); return o; })()")
+        th = self.js_value("TH")
+        self.assertGreaterEqual(f["RANGE EXPANSION"]["range_mult"], th["rng"])
+        self.assertTrue(0 < f["AT RANGE HIGH"]["to_r_hi_pct"] <= th["edge"], f["AT RANGE HIGH"])
+        self.assertLessEqual(f["ABOVE 7D HIGH"]["to_r_hi_pct"], 0)
+        self.assertTrue(0 < f["AT RANGE LOW"]["to_r_lo_pct"] <= th["edge"], f["AT RANGE LOW"])
+        self.assertLessEqual(f["BELOW 7D LOW"]["to_r_lo_pct"], 0)
+        # a BUILDING coin is quiet: none of the three mover triggers fires on it
+        for q in self.js_value("['BUILDING', 'BUILDING AT HIGHS'].map(function(k){ var d = tagSampleData(k);"
+                               " return moverFacts(d.candles, d.vols); })"):
+            self.assertTrue(q["vol_mult"] < th["vol"] and q["range_mult"] < th["rng"] and q["chg_pct"] < th["chg"], q)
 
     def test_tag_family_comes_from_the_tags_page_groups(self):
         got = self.js_value("[tag('TRIPLE'), tag('CAPITULATION'), tag('HIGH OI/VOL'), tag('BIG MOVE'), "

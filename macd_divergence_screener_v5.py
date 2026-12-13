@@ -3810,6 +3810,12 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
 .rule-s svg{display:block;width:100%;height:auto;background:var(--sf2);border-radius:5px}
 .rule-s text{font-family:var(--sans);font-size:12px}
 .rule-cap{font-size:12px;color:var(--tx3);margin-top:4px}
+/* Tablet: no room for text and sample side by side, so the sample drops under the text */
+@media (min-width:641px) and (max-width:1000px){
+  #tagsBody .rule{flex-wrap:wrap}
+  #tagsBody .rule-b{flex:1 1 calc(100% - 184px)}
+  .rule-s{margin-left:184px}
+}
 /* Phone: each scan row stacks (coin and tags, then side / grade / answer, then entry / stop / 7d OI with
    their labels) and the two sortable headers stay as a sort bar. Nothing on any page scrolls the body sideways. */
 @media (max-width:640px){
@@ -4380,14 +4386,14 @@ var SAMPLES = {
                       alt: 'Daily candles in the middle of their 20-day range, with the last three volume bars above the average'},
   'BUILDING AT HIGHS': {p: [[0,100],[5,97],[10,104],[14,100],[20,105],[23,107]], hot: [1.6,1.75,1.9], f: ['vol3_mult','pos_in_20d'],
                       alt: 'Daily candles near the top of their 20-day range, with the last three volume bars above the average'},
-  'TRIPLE':          {price: [9.6,9,8.5,8,8.6,9,8.4,7.9,7.4,8,8.4,7.8,7.2,6.8,7.4,7.9],
-                      macd: [-1,-1.8,-2.5,-3,-2.2,-1.5,-1.9,-2.1,-2.2,-1.5,-1,-1.2,-1.3,-1.4,-0.9,-0.5], marks: [3,8,13],
+  'TRIPLE':          {price: [9.6,9,8.5,8,8.5,8.9,9.2,9,8.7,8.3,7.9,7.6,7.4,7.8,8.2,8.5,8.3,8,7.6,7.2,6.95,6.8,7.2,7.6,7.9],
+                      macd: [-1,-1.8,-2.5,-3,-2.4,-1.7,-1.2,-1.1,-1.4,-1.7,-2,-2.15,-2.2,-1.8,-1.3,-1,-1,-1.1,-1.2,-1.3,-1.35,-1.4,-1,-0.6,-0.3], marks: [3,12,21],
                       alt: 'Price over MACD: three price lows, each lower, against three MACD lows, each higher, ringed and joined'},
-  'W-PATTERN':       {price: [9.4,9,8.6,8.2,8,8.5,8.9,8.7,8.2,7.8,7.5,7.3,7.2,7.6,8,8.2],
-                      macd: [-1.2,-1.8,-2.4,-2.8,-3,-2,-0.8,-0.4,-0.8,-1.3,-1.6,-1.75,-1.8,-1.3,-0.8,-0.5], marks: [4,12],
+  'W-PATTERN':       {price: [9.4,9,8.6,8.2,8,8.3,8.7,9,9.1,8.9,8.6,8.2,7.9,7.6,7.4,7.3,7.2,7.5,7.9,8.2,8.4,8.5],
+                      macd: [-1.2,-1.8,-2.4,-2.8,-3,-2.3,-1.4,-0.7,-0.4,-0.5,-0.8,-1.1,-1.4,-1.6,-1.7,-1.78,-1.8,-1.4,-0.9,-0.6,-0.4,-0.3], marks: [4,16],
                       alt: 'Price over MACD: a lower price low against a higher MACD low, with a tall MACD bump between them, a W'},
-  'ZERO-LINE CROSS': {price: [9.4,9,8.6,8.2,7.9,8.4,8.7,8.3,7.9,7.6,7.4,7.8,8.2,8.6,8.9,9.1],
-                      macd: [-0.8,-1.4,-2,-2.5,-2.8,-2,-1.3,-1.5,-1.7,-1.8,-1.9,-1.2,-0.5,0.2,0.8,1.2], marks: [4,10],
+  'ZERO-LINE CROSS': {price: [9.4,9,8.6,8.2,7.9,8.3,8.7,8.9,8.7,8.4,8.1,7.8,7.6,7.5,7.4,7.7,8.1,8.5,8.8,9,9.2,9.3],
+                      macd: [-0.8,-1.4,-2,-2.5,-2.8,-2.2,-1.5,-1.1,-1.2,-1.4,-1.6,-1.7,-1.8,-1.85,-1.9,-1.4,-0.9,-0.4,0.1,0.6,1,1.2], marks: [4,14],
                       alt: 'Price over MACD: a lower price low against a higher MACD low, then the MACD line rises through zero'},
   'NEW LONGS':       {price: [100,101,99.5,102,103.5,103,105], oi: [50,51,53,52,55,57,58], alt: 'Seven days of price rising over open interest rising'},
   'NEW SHORTS':      {price: [105,104,104.5,102,101,101.5,99], oi: [50,51,53,52,55,57,58], alt: 'Seven days of price falling over open interest rising'},

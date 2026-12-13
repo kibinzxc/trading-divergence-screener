@@ -796,6 +796,15 @@ class PageLogic(unittest.TestCase):
         self.assertGreaterEqual(f["vs"]["vol_mult"], f["th"]["vol"])
         self.assertGreaterEqual(f["bm"]["chg_pct"], f["th"]["chg"])
 
+    def test_divergence_samples_meet_the_detector_rules(self):
+        # consecutive troughs 8 to 80 bars apart; price lower and MACD higher at each
+        tags = ['TRIPLE', 'W-PATTERN', 'ZERO-LINE CROSS']
+        for k, d in zip(tags, self.js_value("['TRIPLE', 'W-PATTERN', 'ZERO-LINE CROSS'].map(tagSampleData)")):
+            m = d["marks"]
+            self.assertTrue(all(8 <= b - a <= 80 for a, b in zip(m, m[1:])), (k, m))
+            self.assertTrue(all(d["price"][b] < d["price"][a] and d["macd"][b] > d["macd"][a]
+                                for a, b in zip(m, m[1:])), k)
+
     def test_the_other_mover_samples_meet_their_rules_too(self):
         f = self.js_value("(function(){ var o = {}; TAG_SAMPLES.slice(0, 7).forEach(function(k){"
                           " o[k] = tagSampleData(k).facts; }); return o; })()")

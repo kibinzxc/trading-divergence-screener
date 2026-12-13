@@ -340,6 +340,27 @@ class PatternReplay(unittest.TestCase):
         self.assertEqual({r["kind"] for r in recs}, {"baseline"})
         self.assertEqual(sum(r["side"] == "bullish" for r in recs), sum(r["side"] == "bearish" for r in recs))
 
+    def test_a_pattern_stop_closer_than_half_a_percent_is_moved_out(self):
+        # RESIST_BREAK lifted to ~3000: the stop under the swing low (~2999.05) is 0.13% from the entry
+        # (~3004.4); moved out to 0.5% (~2989.4), the dip to 2994.8 at bar 380 no longer stops it
+        pts = [(b, p + 2900) for b, p in padded(RESIST_BREAK, 300) + [(380, 95), (390, 140), (433, 140)]]
+        r = [r for r in m.pattern_replay(zigzag_df(pts), "4h") if r["state"] == "broke out" and r["bar"] == 371][0]
+        self.assertGreater(r["pat"]["stop_ref"], 2994.8)                   # the original stop was reached
+        self.assertGreater(r["r2"], 1.5)                                   # 2R less the fee, not -1R
+
+    def test_a_baseline_stop_closer_than_half_a_percent_is_moved_out(self):
+        # ATR 0.1 at price 100: the 1 ATR stop (99.9) is 0.15% away; the dip to 99.77 reaches it, not 99.55
+        df = zigzag_df([(0, 100), (299, 100), (302, 99.9), (310, 103), (340, 103)])
+        df["atr"] = 0.1
+        r = [r for r in m.baseline_replay(df, "4h") if r["side"] == "bullish"][0]
+        self.assertGreater(r["r2"], 1.5)
+
+    def test_a_stop_already_half_a_percent_away_is_unchanged(self):
+        self.assertEqual(m.min_risk_stop(100.0, 98.0, 1), 98.0)
+        self.assertEqual(m.min_risk_stop(100.0, 102.0, -1), 102.0)
+        self.assertAlmostEqual(m.min_risk_stop(100.0, 99.9, 1), 99.5)
+        self.assertAlmostEqual(m.min_risk_stop(100.0, 100.1, -1), 100.5)
+
     def test_sample_file_name_is_ascii(self):                              # Review Focus 6
         name = m.sample_name({"kind": "flag", "state": "broke out"}, 3, "币安人生/USDT:USDT", "4h")
         self.assertTrue(name.isascii() and name.endswith("_4h.png") and " " not in name, name)

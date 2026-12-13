@@ -2819,6 +2819,7 @@ BT_SLIP, BT_FEE = 0.0005, 0.001          # slippage against the entry; round-tri
 BT_TIME_EXIT = {"4h": 30, "1h": 48}      # bars after entry, then out at the close
 BT_IN_SAMPLE = 0.7                       # first 70% of each frame's replayed bars
 BT_MIN_N = 30                            # fewer trades than this is "insufficient"
+BT_MIN_RISK = 0.005                      # R is never smaller than this share of the entry price
 
 
 def trade_result(df, i, side, entry, stop, target, max_bars):
@@ -2827,7 +2828,7 @@ def trade_result(df, i, side, entry, stop, target, max_bars):
     the close max_bars later marked to market. The round-trip fee is taken off
     in R. None when the history ends before any of the three."""
     k = 1 if side == "bullish" else -1
-    risk = max((entry - stop) * k, entry * 0.005)
+    risk = max((entry - stop) * k, entry * BT_MIN_RISK)
     hi, lo, cl = df["high"].values, df["low"].values, df["close"].values
     mae = 0.0
     for j in range(i + 1, min(i + max_bars + 1, len(df))):
@@ -3094,13 +3095,19 @@ Known gaps: only coins liquid today (survivorship), the scan's thin-coin filters
 replayed, and no direction is measured.""")
 
 
-def resolution(df, i, pat, max_bars):
+def min_risk_stop(entry, stop, k):
+    """The stop moved out, if needed, to BT_MIN_RISK of the entry away (k = 1 long, -1 short),
+    so the stop a replayed trade exits at is the one its R is measured from."""
+    return min(stop, entry * (1 - BT_MIN_RISK)) if k > 0 else max(stop, entry * (1 + BT_MIN_RISK))
+
+
+def resolution(df, i, pat, max_bars, rules=PATTERN):
     """For a forming pattern captured at bar i: the first close within max_bars beyond a line
     (extended at its slope) by more than touch_atr x ATR. "up", "down" or "neither"."""
     close, atr = df["close"].values, df["atr"].values
     (a1, p1, b1, q1), (a2, p2, b2, q2) = pat["lines"]          # upper line, then lower
     for j in range(i + 1, min(i + max_bars + 1, len(df))):
-        tol = PATTERN["touch_atr"] * atr[j]
+        tol = rules["touch_atr"] * atr[j]
         if close[j] - (p1 + (q1 - p1) / (b1 - a1) * (j - a1)) > tol:
             return "up"
         if (p2 + (q2 - p2) / (b2 - a2) * (j - a2)) - close[j] > tol:
@@ -3126,11 +3133,12 @@ def pattern_replay(df, tf, rules=PATTERN):
             if p["side"]:
                 k = 1 if p["side"] == "bullish" else -1
                 entry = float(close[i]) * (1 + k * BT_SLIP)
-                res = {n: trade_result(df, i, p["side"], entry, p["stop_ref"], n, wait) for n in (1, 2)}
+                stop = min_risk_stop(entry, p["stop_ref"], k)
+                res = {n: trade_result(df, i, p["side"], entry, stop, n, wait) for n in (1, 2)}
             recs.append({"kind": p["kind"], "side": p["side"], "state": p["state"], "sub": p["sub"],
                          "tf": tf, "bar": i, "time": df.index[i], "r1": res[1] and res[1]["r"],
                          "r2": res[2] and res[2]["r"],
-                         "resolved": resolution(df, i, p, wait) if p["state"] == "forming" else None, "pat": p})
+                         "resolved": resolution(df, i, p, wait, rules) if p["state"] == "forming" else None, "pat": p})
     return recs
 
 
@@ -3140,7 +3148,8 @@ def baseline_replay(df, tf, every=20):
     recs = []
     for i in range(MIN_HISTORY - 1, len(df) - wait, every):
         for side, k in (("bullish", 1), ("bearish", -1)):
-            entry, stop = float(close[i]) * (1 + k * BT_SLIP), float(close[i] - k * atr[i])
+            entry = float(close[i]) * (1 + k * BT_SLIP)
+            stop = min_risk_stop(entry, float(close[i] - k * atr[i]), k)
             res = {n: trade_result(df, i, side, entry, stop, n, wait) for n in (1, 2)}
             recs.append({"kind": "baseline", "state": "every 20th bar", "side": side, "tf": tf,
                          "time": df.index[i], "r1": res[1] and res[1]["r"], "r2": res[2] and res[2]["r"]})
@@ -3258,9 +3267,10 @@ def run_pattern_backtest(exid="binance", n_pairs=150, symbols=(), samples=0, ski
 Each row is one pattern in one state. A pattern is counted once, on the first candle it
 appears in that state (the same lines seen again on later candles are not counted again).
 n = trades that finished. win1R% / win2R% = share of trades that ended above zero, and
-avg1R / avg2R = average result in R (R = the distance from entry to stop), when taking profit
-at 1 x or 2 x that distance. Entry: the close of the candle the pattern appears on, {BT_SLIP:.2%}
-slippage against the trade; stop: the pattern's own stop; fees {BT_FEE:.2%} of price round trip,
+avg1R / avg2R = average result in R (R = the distance from entry to the stop actually used), when
+taking profit at 1 x or 2 x that distance. Entry: the close of the candle the pattern appears on,
+{BT_SLIP:.2%} slippage against the trade; stop: the pattern's own stop, but a stop closer than
+{BT_MIN_RISK:.1%} of price is moved out to {BT_MIN_RISK:.1%}, for patterns and random entries alike; fees {BT_FEE:.2%} of price round trip,
 in R; a trade still open {BT_TIME_EXIT['4h']} candles (4H) / {BT_TIME_EXIT['1h']} candles (1H) later is closed at that
 candle's close. A candle touching both the stop and the target counts as the stop. Fewer than
 {BT_MIN_N} finished trades -> insufficient.
@@ -3270,7 +3280,8 @@ not merely zero: a row near the random entry's numbers is a coin toss.
 Forming rows (triangles and flags not yet broken) also show where price went next: up = a close
 above the upper line by {PATTERN['touch_atr']} ATR, down = below the lower line, within the same {BT_TIME_EXIT['4h']} / {BT_TIME_EXIT['1h']}
 candles; neither = it did not break out either way in time. A forming triangle has no side, so no trade.
-Earlier / later: records split at the date 70% of each timeframe's patterns had appeared.
+Earlier / later: records split at the date 70% of each timeframe's patterns had appeared; the
+random entry rows are split at that same date, so earlier is compared with earlier and later with later.
 
 Known gaps: only coins liquid today (survivorship); the scan's thin-coin and volume filters
 are not replayed; the pattern rule numbers are untuned starting values.""")

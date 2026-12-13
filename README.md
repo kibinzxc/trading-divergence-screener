@@ -296,7 +296,8 @@ and for patterns still forming where price went next. `--pairs` sets how many
 of the most liquid pairs, `--skip` skips that many first, `--samples N` also
 writes up to N example charts per pattern and state to `pattern_samples/`. The
 pattern rule numbers (`PATTERN`) are untuned starting values until its results
-are in.
+are in. `--pairs 150` takes about half an hour (the detector runs on every
+replayed candle, about 4 ms each).
 
 ## API
 

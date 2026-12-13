@@ -30,3 +30,34 @@ def wave_df(lobes, side="bullish", freq="1h", offset=0.0):
 W = [(10, 1, 0), (12, 2.0, 5), (10, 1.2, 0), (12, 1.0, 8), (8, 1, 0)]
 # The same picture after 60 quiet bars: 102 bars, closing cross at bar 94.
 LONG = [(60, 1, 0)] + W[1:]
+
+
+def zigzag_df(points, freq="4h", wick=0.2, volume=1.0):
+    """points: [(bar, price), ...] from bar 0; close runs straight between them.
+
+    open is the previous close, high/low sit `wick` above/below the close, ATR
+    is 1.0 everywhere so every threshold in PATTERN reads directly in price.
+    """
+    bars, prices = zip(*points)
+    n = bars[-1] + 1
+    close = np.interp(np.arange(n), bars, prices)
+    idx = pd.date_range("2026-01-01", periods=n, freq=freq)
+    return pd.DataFrame({"open": np.r_[close[0], close[:-1]], "high": close + wick,
+                         "low": close - wick, "close": close, "volume": volume,
+                         "atr": 1.0}, index=idx)
+
+
+# Pattern fixtures (Tasks 2 to 7). Touch bars are swing points at lb=5.
+RESIST = [(0, 114), (10, 120), (20, 108), (32, 113.4), (42, 103), (54, 106.8), (63, 99.5), (70, 101.9)]   # at the line; touches 10, 32, 54
+RESIST_BREAK = RESIST + [(73, 105)]                                                                     # broke out
+SUPPORT = [(0, 97), (8, 95), (18, 104), (30, 99.4), (40, 109), (52, 103.8), (62, 112.5), (71, 107.7)]     # at the line; touches 8, 30, 52
+TRIANGLE = [(0, 90), (15, 104), (25, 94), (35, 102), (45, 96), (55, 100), (61, 98.4)]                     # forming, symmetrical
+FLAG = [(0, 100), (10, 101), (20, 99.5), (30, 100), (40, 118), (45, 113), (50, 116.5), (55, 111.5), (60, 115), (65, 110), (68, 113)]  # forming
+FLAG_BREAK = FLAG + [(71, 117)]
+
+
+def flag_volume(n):
+    """3.0 on bars 30..40 (the pole), 1.0 elsewhere."""
+    v = np.ones(n)
+    v[30:41] = 3.0
+    return v

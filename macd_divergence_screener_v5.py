@@ -305,6 +305,19 @@ MOVER_BUILD_POS   = 70      # place in the 20-day range, 0-100, for BUILDING AT 
 # back) do not go away — the band is labelled so size can come down with it.
 MOVER_THIN_MIN_WEEKLY_VOL = 20_000_000   # ≈ $3M/day
 
+# ── Chart patterns ────────────────────────────────────────────────────────────
+# Straight lines through swing points (diagonal trendlines, triangles, flags).
+# Every distance is in ATRs so one set of numbers fits a $0.01 coin and BTC.
+PATTERN = {
+    "pivot": 5, "flag_pivot": 2,          # closed candles each side of a swing point
+    "touch_atr": 0.3,                     # a swing point this close to a line touches it; also the break margin
+    "near_atr": 0.5,                      # last close this close to a line = "at the line"
+    "lookback": 150, "min_touches": 3, "min_span": 30, "break_bars": 3,
+    "tri_min_touches": 5, "tri_window": (0.5, 0.9), "flat_atr": 0.05,
+    "pole_atr": 3.0, "pole_bars": 10, "flag_bars": (5, 30), "flag_retrace": 0.5, "flag_parallel": 0.25,
+    "stop_atr": 0.25, "min_risk_atr": 0.5,
+}
+
 
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                           "scan_state.json")
@@ -562,6 +575,59 @@ def detect_wave_divergence(df, side, preset):
             break
     return out
 
+
+# ── Chart patterns: swing points and lines ────────────────────────────────────
+def swing_points(df, lb):
+    """(swing-high bars from df['high'], swing-low bars from df['low']).
+
+    Same non-repainting pivots as the divergence scan: each needs lb closed
+    bars on both sides, so the newest possible swing point is lb bars old.
+    """
+    return (find_pivots(df["high"].values, lb, lb)[0],
+            find_pivots(df["low"].values, lb, lb)[1])
+
+
+def line_at(line, bar):
+    """Price of a fitted line at a bar position (may be past the last bar)."""
+    return line["pa"] + line["slope"] * (bar - line["a"])
+
+
+def fit_lines(df, pivots, upper, min_touches, rules=PATTERN, first=0):
+    """Every clean line through two of `pivots` (bar positions >= first) with at
+    least min_touches touching pivots.
+
+    upper=True draws through highs: a pivot touches when its high is within
+    touch_atr x ATR of the line, and the line is clean when no close between
+    its first and last touch sits above it by more than that. upper=False is
+    the mirror through lows. A bar whose ATR is not a positive finite number
+    can neither touch nor pass the clean check, so a dead frame gives nothing.
+
+    Each line is {"a", "b", "pa", "pb", "slope", "touches"}; a and b are its
+    two EARLIEST touches, so a line found again from a later pivot pair is
+    not returned twice. Sorted best first: most touches, longest span, most
+    recent last touch.
+    """
+    s = 1 if upper else -1
+    vals = (df["high"] if upper else df["low"]).values
+    close, atr = df["close"].values, df["atr"].values
+    ok = np.isfinite(atr) & (atr > 0)
+    tol = rules["touch_atr"] * np.where(ok, atr, 0.0)
+    piv = sorted(p for p in pivots if p >= first)
+    out = []
+    for i, a in enumerate(piv):
+        for b in piv[i + 1:]:
+            line = {"a": a, "b": b, "pa": float(vals[a]), "pb": float(vals[b]),
+                    "slope": float((vals[b] - vals[a]) / (b - a))}
+            touches = [p for p in piv if ok[p] and abs(vals[p] - line_at(line, p)) <= tol[p]]
+            if len(touches) < min_touches or touches[:2] != [a, b]:
+                continue
+            span = np.arange(touches[0], touches[-1] + 1)
+            if not ok[span].all() or (s * (close[span] - line_at(line, span)) > tol[span]).any():
+                continue
+            line["touches"] = touches
+            out.append(line)
+    out.sort(key=lambda l: (-len(l["touches"]), -(l["touches"][-1] - l["touches"][0]), -l["touches"][-1]))
+    return out
 
 
 def px(v):

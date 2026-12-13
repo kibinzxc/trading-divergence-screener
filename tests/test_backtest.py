@@ -178,5 +178,46 @@ class Tuning(unittest.TestCase):
         self.assertIn("70 / 55", why)
 
 
+def building_frame():
+    """40 flat days at 100 on 1M coins a day; days 30-32 trade 1.8M (not a 2x spike);
+    day 34 is a strong mover: closes 108 on 4M coins with a 99-109 bar."""
+    idx = pd.date_range("2026-01-01", periods=40, freq="D")
+    df = pd.DataFrame({"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+                       "volume": 1e6}, index=idx)
+    df.iloc[30:33, df.columns.get_loc("volume")] = 1.8e6
+    df.iloc[34] = [100.0, 109.0, 99.0, 108.0, 4e6]
+    df.iloc[35:, df.columns.get_loc("close")] = 108.0
+    df.iloc[35:, df.columns.get_loc("high")] = 109.0
+    df.iloc[35:, df.columns.get_loc("low")] = 107.0
+    return df
+
+
+class BuildingReplay(unittest.TestCase):
+    def test_flags_the_days_volume_builds_and_scores_the_next_day(self):
+        df = building_frame()
+        recs = {df.index.get_loc(r["time"]): r for r in m.building_replay(df)}
+        self.assertEqual([i for i in range(28, 34) if recs[i]["flag"]], [31, 32, 33])
+        self.assertEqual((recs[33]["flag"], recs[33]["mover1"], recs[33]["strong1"]), ("BUILDING", True, True))
+        self.assertEqual((recs[32]["mover1"], recs[32]["strong1"]), (False, False))
+        self.assertNotIn(34, recs)                     # a mover day is not a quiet day
+        self.assertNotIn(39, recs)                     # no next day to score
+
+    def test_a_day_is_judged_without_the_days_after_it(self):
+        df = building_frame()
+        whole = {r["time"]: r for r in m.building_replay(df)}
+        for r in m.building_replay(df.iloc[:35]):
+            self.assertEqual(r, whole[r["time"]])
+
+    def test_days_under_the_weekly_volume_gate_are_skipped(self):
+        self.assertEqual(m.building_replay(building_frame(), min_weekly=1e12), [])
+
+
+class BuildingStats(unittest.TestCase):
+    def test_percentages_and_the_minimum_sample(self):
+        recs = [{"mover1": i < 12, "strong1": i < 3} for i in range(30)]
+        self.assertEqual(m.building_stats(recs), {"n": 30, "mover1": 40.0, "strong1": 10.0})
+        self.assertEqual(m.building_stats(recs[:29]), {"n": 29})
+
+
 if __name__ == "__main__":
     unittest.main()

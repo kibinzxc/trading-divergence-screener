@@ -589,6 +589,22 @@ class Page(unittest.TestCase):
             for k in re.findall(r"'([^']+)'", line.split(", [", 1)[-1]):
                 self.assertIn("'" + k + "':", tip, k)
 
+    def test_building_filter_and_tags(self):
+        for want in ('data-mf="build"', "function mvPick", "'BUILDING':", "'BUILDING AT HIGHS':"):
+            self.assertIn(want, self.html, want)
+        groups = re.search(r"var TAG_GROUPS = \[(.*?)\n\];", self.html, re.S).group(1)
+        mover_line = [l for l in groups.splitlines() if "'mover'" in l][0]
+        self.assertIn("'BUILDING','BUILDING AT HIGHS'", mover_line)
+        tip = re.search(r"var TIP = \{(.*?)\n\};", self.html, re.S).group(1)
+        for line in [l for l in tip.splitlines() if "'BUILDING" in l]:
+            self.assertIn("not an entry signal", line)
+        # the backtest measured how often a BUILDING coin moves, not how many movers were building
+        readme = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md"),
+                      encoding="utf-8").read()
+        for text in (self.html, readme):
+            self.assertNotIn("usually have", text)
+            self.assertNotIn("22-29%", text)
+
     def test_chart_enlarges_in_the_page_not_a_new_tab(self):
         for want in ('<dialog id="zoom"', "function zoomChart", 'onclick="return zoomChart(this.href, this.dataset.cap)"', 'id="zoomCap"', "dialog.zoom{margin:auto"):
             self.assertIn(want, self.html, want)
@@ -716,7 +732,9 @@ STUB = """
 var P = new Proxy(function(){}, {get: function(){ return P; }, apply: function(){ return P; }, set: function(){ return true; }});
 var els = {};
 var document = {getElementById: function(id){ return els[id] || (els[id] = {style: {}, dataset: {}, classList: P,
-                  addEventListener: function(){}, setAttribute: function(){}, querySelectorAll: function(){ return []; }}); },
+                  addEventListener: function(){}, setAttribute: function(){}, querySelectorAll: function(){ return []; },
+                  appendChild: function(){}}); },
+                createElement: function(){ return {style: {}}; },
                 querySelectorAll: function(){ return []; }, querySelector: function(){ return P; }, addEventListener: function(){}};
 var location = {hash: ''}, fetch = P, matchMedia = function(){ return {matches: false}; };
 globalThis.setInterval = function(){};
@@ -824,6 +842,46 @@ class PageLogic(unittest.TestCase):
         say = self.js_value("whatToDo(row('EEE', 'wait', 'Not yet. Watch only: old', {fresh: false, bars_ago: 14}))")
         self.assertIn("past its fresh window", say)
         self.assertIn("will not turn into a Yes", say)
+
+    def test_building_rows_have_their_own_tab(self):
+        rows = ("[{base:'MOV', score:80, flags:['VOLUME SPIKE']},"            # saved before this change
+                " {base:'B1', score:10, building:true, vol3_mult:1.9, flags:['BUILDING']},"
+                " {base:'B2', score:30, building:true, vol3_mult:1.4, flags:['BUILDING AT HIGHS']},"
+                " {base:'B3', score:20, building:true, vol3_mult:1.5, flags:['AT RANGE HIGH','BUILDING']}]")
+        pick = lambda f: self.js_value("mvPick(" + rows + ", '" + f + "').map(function(r){ return r.base; })")
+        self.assertEqual(pick("all"), ["MOV"])
+        self.assertEqual(pick("top"), ["MOV"])
+        self.assertEqual(pick("hi"), [])                     # B3 is at the range high but is not a mover
+        self.assertEqual(pick("build"), ["B2", "B1", "B3"])  # at highs first, then 3-day volume
+        self.assertEqual(self.js_value("mvPick([{base:'MOV', score:80, flags:[]}], 'build')"), [])
+        self.assertEqual(self.js_value("tag('BUILDING AT HIGHS')").count('t-mover'), 1)
+
+    def test_building_tooltips_lead_with_their_caveat(self):
+        # the opened row's Tags card shows only the first sentence
+        for k in ("BUILDING", "BUILDING AT HIGHS"):
+            first = self.js_value("firstSentence(TIP['" + k + "'])")
+            self.assertIn("no direction", first, k)
+            self.assertNotIn("usually", first, k)
+            self.assertIn("no direction, not an entry signal", self.js_value("TIP['" + k + "']"), k)
+
+    def test_building_rows_show_what_they_are_ranked_by(self):
+        b = self.js_value("mvRow({base:'B1', building:true, vol3_mult:1.62, pos_in_20d:88.5, pos_in_range:40, flags:['BUILDING AT HIGHS']}, 0, false).innerHTML")
+        self.assertIn('<span class="sub">3-day 1.62x</span>', b)
+        self.assertIn('<span class="sub num">20-day 88.5%</span>', b)
+        bare = self.js_value("mvRow({base:'B2', building:true, flags:['BUILDING']}, 0, false).innerHTML")
+        mover = self.js_value("mvRow({base:'M', vol3_mult:1.62, pos_in_20d:88.5, flags:['VOLUME SPIKE']}, 0, false).innerHTML")
+        for h in (bare, mover):
+            self.assertNotIn(">3-day ", h)
+            self.assertNotIn(">20-day ", h)
+
+    def test_empty_filter_points_to_the_building_tab(self):
+        say = lambda rows, f: self.js_value("(_mrows = " + rows + ", _mf = '" + f + "', renderMovers(), els.mvEmpty.textContent)")
+        build = "[{base:'B1', building:true, flags:['BUILDING']}, {base:'B2', building:true, flags:['BUILDING']}]"
+        self.assertEqual(say(build, "all"), "No movers match. 2 coin(s) are under the Building tab.")
+        self.assertEqual(say(build, "hi"), "No movers match. 2 coin(s) are under the Building tab.")
+        self.assertEqual(say("[{base:'M', score:5, flags:['VOLUME SPIKE']}]", "hi"), "No pairs match this filter.")
+        self.assertEqual(say("[{base:'M', score:5, flags:['VOLUME SPIKE']}]", "build"), "No pairs match this filter.")
+        self.assertEqual(say("[]", "all"), "No movers scan yet - hit Scan Movers.")
 
 
 def real_rows():

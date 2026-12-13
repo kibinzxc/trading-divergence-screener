@@ -650,30 +650,37 @@ def detect_patterns(df, rules=PATTERN, pivots=None):
 def _diagonal(df, piv, opp, upper, rules, first):
     """Falling resistance through the highs `piv` (upper) or rising support
     through the lows, at the line or just broken on df's last candle, else
-    None. `opp` are the swing points on the other side, for a breakout stop."""
+    None. The best-ranked such line is reported; a dead or distant line does
+    not hide a live one. `opp` are the swing points on the other side, for a
+    breakout stop. A candle whose ATR is not a positive finite number can be
+    neither a break nor the capture candle."""
     s, last = (1 if upper else -1), len(df) - 1
-    line = next((l for l in fit_lines(df, piv, upper, rules["min_touches"], rules, first)
-                 if -s * l["slope"] > 0 and l["touches"][-1] - l["touches"][0] >= rules["min_span"]), None)
+    lines = [l for l in fit_lines(df, piv, upper, rules["min_touches"], rules, first)
+             if -s * l["slope"] > 0 and l["touches"][-1] - l["touches"][0] >= rules["min_span"]]
     atr = df["atr"].values
-    a = float(atr[last]) if line else 0.0
+    a = float(atr[last]) if lines else 0.0
     if not (np.isfinite(a) and a > 0):
         return None
-    t, close = line["touches"], df["close"].values
+    close = df["close"].values
     ext = df["low" if upper else "high"].values         # the side a breakout stop sits under (over)
-    level = line_at(line, last)
-    after = np.arange(t[-1] + 1, last + 1)
-    broke = after[s * (close[after] - line_at(line, after)) > rules["touch_atr"] * atr[after]]
-    if len(broke):
-        j = int(broke[0])
-        if j <= last - rules["break_bars"]:             # broke long ago: the line is dead
-            return None
-        bull, state = upper, "broke out"
-        p = max((q for q in opp if q < j), default=None)
-        ref = ext[p] if p is not None else (ext[t[-1]:j].min() if upper else ext[t[-1]:j].max())
-        stop = ref - s * rules["stop_atr"] * a
-    elif abs(close[last] - level) <= rules["near_atr"] * a:
-        bull, state = not upper, "at the line"
-        stop = level + s * rules["near_atr"] * a
+    for line in lines:
+        t, level = line["touches"], line_at(line, last)
+        after = np.arange(t[-1] + 1, last + 1)
+        tol = rules["touch_atr"] * atr[after]
+        broke = after[(tol > 0) & (s * (close[after] - line_at(line, after)) > tol)]   # tol > 0 is False for NaN too
+        if len(broke):
+            j = int(broke[0])
+            if j <= last - rules["break_bars"]:         # broke long ago: the line is dead
+                continue
+            bull, state = upper, "broke out"
+            p = max((q for q in opp if q < j), default=None)
+            ref = ext[p] if p is not None else (ext[t[-1]:j].min() if upper else ext[t[-1]:j].max())
+            stop = ref - s * rules["stop_atr"] * a
+            break
+        if abs(close[last] - level) <= rules["near_atr"] * a:
+            bull, state = not upper, "at the line"
+            stop = level + s * rules["near_atr"] * a
+            break
     else:
         return None
     risk = rules["min_risk_atr"] * a

@@ -100,6 +100,21 @@ class Diagonals(unittest.TestCase):
         df = zigzag_df(RESIST_BREAK + [(80, 108), (95, 95.0)])                  # breaks, runs, comes back to the old line (94.7 at bar 95)
         self.assertNotIn("resistance", [k for k, _, _ in kinds(df)])
 
+    def test_a_dead_line_does_not_hide_a_live_one(self):
+        # the old line (10, 32, 54) broke at 71 and ranks first on span; a newer falling
+        # line through 80, 96, 112 is at price now (98.95 at bar 125)
+        df = zigzag_df(RESIST_BREAK + [(80, 110), (88, 102), (96, 106), (104, 98), (112, 102), (118, 96), (125, 98.8)])
+        p = one(df, "resistance")
+        self.assertEqual((p["side"], p["state"], p["anchors"]), ("bearish", "at the line", (80, 96)))
+        self.assertEqual([b for b, _ in p["touches"]], [80, 96, 112])
+
+    def test_a_zero_atr_candle_is_not_a_break(self):
+        # bar 68 closes 0.1 above the line (102.8); with ATR 0 there it must not count as a break
+        df = zigzag_df(RESIST[:6] + [(63, 99.5), (68, 102.9), (70, 102.4)])
+        df.iloc[68, df.columns.get_loc("atr")] = 0.0
+        p = one(df, "resistance")
+        self.assertEqual((p["side"], p["state"]), ("bearish", "at the line"))
+
     def test_tied_highs_make_no_line(self):                                # Review Focus 3
         df = zigzag_df([(0, 100), (80, 100)])                                   # dead flat: every high equal
         self.assertEqual(m.detect_patterns(df), [])

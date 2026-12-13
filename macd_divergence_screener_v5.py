@@ -292,7 +292,7 @@ MOVER_MIN_CHG_PCT = 5.0
 MOVER_VOL_MULT    = 2.0
 MOVER_RANGE_MULT  = 1.5
 MOVER_EDGE_PCT    = 2.0     # within this % of a 7-day boundary = "at the edge"
-# BUILDING tags for quiet coins; measured odds in docs/superpowers/specs/2026-12-14-building-tag-design.md
+# BUILDING tags for quiet coins; measured odds in the README's Movers table, re-run with --backtest-building
 MOVER_BUILD_MULT  = 1.3     # 3-day volume vs 20-day average
 MOVER_BUILD_POS   = 70      # place in the 20-day range, 0-100, for BUILDING AT HIGHS
 
@@ -1365,7 +1365,7 @@ def analyse_mover(df, live_price):
     }
 
 
-def classify_mover(m, thin=False):
+def classify_mover(m, thin=False, building_ok=True):
     """(qualifies, flags, score) for one analysed pair.
 
     The score ranks how UNUSUAL the day was and how close price sits to a
@@ -1379,6 +1379,8 @@ def classify_mover(m, thin=False):
     tag: "BUILDING AT HIGHS" when 3-day volume is MOVER_BUILD_MULT x its 20-day
     average and the close is in the top of its 20-day range (MOVER_BUILD_POS),
     "BUILDING" on the volume alone. qualifies still means "is a mover".
+    building_ok=False (a coin below DEFAULT_MIN_WEEKLY_VOL, where the odds were
+    never measured) leaves the BUILDING tag off and changes nothing else.
     """
     vm  = m.get("vol_mult") or 0.0
     rm  = m.get("range_mult") or 0.0
@@ -1406,7 +1408,7 @@ def classify_mover(m, thin=False):
     else:
         qualifies = (vm >= MOVER_VOL_MULT or rm >= MOVER_RANGE_MULT
                      or chg >= MOVER_MIN_CHG_PCT)
-    if not thin and not qualifies and (m.get("vol3_mult") or 0) >= MOVER_BUILD_MULT:
+    if building_ok and not thin and not qualifies and (m.get("vol3_mult") or 0) >= MOVER_BUILD_MULT:
         flags.append("BUILDING AT HIGHS" if (m.get("pos_in_20d") or 0) >= MOVER_BUILD_POS
                      else "BUILDING")
 
@@ -1993,7 +1995,8 @@ def pair_context(ex, limiter, sym, live_price, fund_day, wk_vol):
             return None, None, "no daily candles", None, None
         mover = analyse_mover(df, live_price)
         if mover is not None:
-            mover["flags"] = classify_mover(mover)[1]
+            mover["flags"] = classify_mover(
+                mover, building_ok=(wk_vol is not None and wk_vol >= DEFAULT_MIN_WEEKLY_VOL))[1]
         hist = fetch_oi_history(ex, limiter, sym, OI_LOOKBACK_D + 4)
         return mover, flow_context(hist, df, live_price, fund_day, wk_vol), None, df, hist
     except Exception as e:
@@ -2675,7 +2678,7 @@ def run_building_backtest(exid="binance", n_pairs=150, symbols=()):
         print("No quiet days to measure.")
         return
 
-    cut = pd.Series([r["time"] for r in recs]).quantile(BT_IN_SAMPLE)
+    cut = pd.Series([r["time"] for r in recs]).quantile(BT_IN_SAMPLE)   # 70% of quiet-day records, not of dates
 
     def half(rs):
         s = building_stats(rs)
@@ -2685,7 +2688,7 @@ def run_building_backtest(exid="binance", n_pairs=150, symbols=()):
 
     cols = f"{'n':>7}{'mover next day %':>18}{'strong mover next day %':>25}"
     print(f"\nBUILDING, {len(recs)} quiet days on {len(pairs)} pairs ({exid.upper()}), split at {cut:%Y-%m-%d}")
-    print(f"{'':<24}{'earlier (first 70% of dates)':<50} | later (last 30%)")
+    print(f"{'':<24}{'earlier 70% of quiet days':<50} | later 30% of quiet days")
     print(f"{'flag on day D':<24}{cols:<50} | {cols}")
     for label, keep in (("All quiet days", lambda r: True),
                         ("BUILDING (either tag)", lambda r: r["flag"] is not None),
@@ -3334,7 +3337,9 @@ def movers_route():
                 with clock:
                     counter["thin_analysed" if tier == "thin" else "analysed"] += 1
 
-                qualifies, flags, score = classify_mover(m, thin=(tier == "thin"))
+                qualifies, flags, score = classify_mover(
+                    m, thin=(tier == "thin"),
+                    building_ok=(wk_vol is not None and wk_vol >= DEFAULT_MIN_WEEKLY_VOL))
                 if not qualifies:
                     building = is_building(flags)
                     with clock:
@@ -4127,7 +4132,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
     <div class="dash-sec-ttl">Context tags &mdash; what else is true about this coin</div>
     <div class="rules">
       <div class="rule"><div class="rule-n">01</div><div class="rule-b"><b>Movers and OI-flow tags never change the answer.</b> They are fetched only for coins that already have a divergence, and they are yours to weigh. The grade does use some of the same data: the higher timeframe's MACD and the change in open interest into B are score components.</div></div>
-      <div class="rule"><div class="rule-n">02</div><div class="rule-b"><b>Movers tags describe the last completed day.</b> VOLUME SPIKE and RANGE EXPANSION are measured against the coin's own 20-day baseline, BIG MOVE is a 5%+ day, and the range tags say price is at or through its 7-day high or low. A bearish divergence AT RANGE HIGH is the textbook fade; the same divergence mid-range is weaker. BUILDING and BUILDING AT HIGHS mark coins that have not moved yet but share what tomorrow's movers usually have: volume already rising (3-day volume at __MOVER_BUILD__x+ the 20-day average) and, for AT HIGHS, price near its 20-day high. In the backtest a little over a third of BUILDING coins and a little under half of AT HIGHS coins were movers the next day; neither tag gives a direction, and neither is ever an entry signal.</div></div>
+      <div class="rule"><div class="rule-n">02</div><div class="rule-b"><b>Movers tags describe the last completed day.</b> VOLUME SPIKE and RANGE EXPANSION are measured against the coin's own 20-day baseline, BIG MOVE is a 5%+ day, and the range tags say price is at or through its 7-day high or low. A bearish divergence AT RANGE HIGH is the textbook fade; the same divergence mid-range is weaker. BUILDING and BUILDING AT HIGHS mark coins that have not moved yet but have what comes before a mover day more often than for other quiet coins: volume already rising (3-day volume at __MOVER_BUILD__x+ the 20-day average) and, for AT HIGHS, price near its 20-day high. In the backtest a little over a third of BUILDING coins and a little under half of AT HIGHS coins were movers the next day; neither tag gives a direction, and neither is ever an entry signal.</div></div>
       <div class="rule"><div class="rule-n">03</div><div class="rule-b"><b>OI tags describe 7-day positioning.</b> Price and open interest together give the quadrant: NEW LONGS, NEW SHORTS, SHORT COVERING, CAPITULATION. Funding refines it: SPOT-LED is the healthy version of new longs, CROWDED LONGS is leverage arriving late, SQUEEZE FUEL is shorts crowded and paying. No OI tag means open interest moved less than 5% or the contract is too new to judge.</div></div>
       <div class="rule"><div class="rule-n">04</div><div class="rule-b"><b>HIGH OI/VOL is a crowding warning, not a direction.</b> Open interest above about 1.5x average daily volume means positions cannot exit without moving the price. Size down.</div></div>
     </div>
@@ -4308,8 +4313,8 @@ var TIP = {
   'ABOVE 7D HIGH':   'Price has traded through the 7-day high.',
   'AT RANGE LOW':    'Within ' + TH.edge + '% of the 7-day low.',
   'BELOW 7D LOW':    'Price has traded through the 7-day low.',
-  'BUILDING':        'Not a mover yet: the last 3 days\' traded value is at ' + TH.build + 'x+ this coin\'s own 20-day average, which tomorrow\'s movers usually have. In the backtest about 36% were movers the next day (any quiet coin: 22-29%), so most were not. Context only: no direction, not an entry signal.',
-  'BUILDING AT HIGHS': 'Not a mover yet: BUILDING, and the close is also in the top ' + (100 - TH.buildPos) + '% of its 20-day range. In the backtest about 43% were movers the next day (any quiet coin: 22-29%), so more than half were not. Context only: no direction, not an entry signal.',
+  'BUILDING':        'Not a mover yet, and no direction: the last 3 days\' traded value is at ' + TH.build + 'x+ this coin\'s own 20-day average, which comes before a mover day more often than for other quiet coins. In the backtest 36-37% were movers the next day (any quiet coin: 22-28%), so most were not. Context only: no direction, not an entry signal.',
+  'BUILDING AT HIGHS': 'Not a mover yet, and no direction: volume is building (3-day traded value at ' + TH.build + 'x+ the 20-day average) and price is in the top ' + (100 - TH.buildPos) + '% of its 20-day range, which comes before a mover day more often than for other quiet coins. In the backtest 42-45% were movers the next day (any quiet coin: 22-28%), so more than half were not. Context only: no direction, not an entry signal.',
   'TRIPLE':          'The trough before A also diverges from A: three troughs in a row, price lower each time, MACD higher each time.',
   'W-PATTERN':       'The bump between A and B is at least half the MACD range of the leg: a clear W (M for bearish).',
   'LTF TRIGGER':     'The lower timeframe (1H for a 4H signal, 15m for a 1H signal) has crossed its MACD and closed beyond its last swing since B.',
@@ -4338,7 +4343,7 @@ var TAG_GROUPS = [
   ['Calendar (shown with the print and its countdown, e.g. MACRO BOJ Policy Rate in 6h)', 'caution', ['MACRO']],
   ['Open interest: 7-day positioning', 'flow', ['7d OI','NEW LONGS','NEW SHORTS','SHORT COVERING','CAPITULATION']],
   ['Open interest: funding and crowding', 'flow', ['SPOT-LED','CROWDED LONGS','SQUEEZE FUEL','HIGH OI/VOL']],
-  ['Daily movers (the last completed day) and coins building toward one', 'mover', ['VOLUME SPIKE','RANGE EXPANSION','BIG MOVE','AT RANGE HIGH','ABOVE 7D HIGH','AT RANGE LOW','BELOW 7D LOW','BUILDING','BUILDING AT HIGHS']]
+  ['Daily movers (the last completed day) and quiet coins with volume building', 'mover', ['VOLUME SPIKE','RANGE EXPANSION','BIG MOVE','AT RANGE HIGH','ABOVE 7D HIGH','AT RANGE LOW','BELOW 7D LOW','BUILDING','BUILDING AT HIGHS']]
 ];
 var FAM = {};
 TAG_GROUPS.forEach(function(g){ g[2].forEach(function(k){ FAM[k] = g[1]; }); });
@@ -4417,10 +4422,12 @@ function mvRow(r, i, thin){
     '<td>' + qcell(r.score) + '</td>' +
     '<td class="num"><span class="' + hit(Math.abs(r.chg_1d_pct || 0) >= TH.chg, r.chg_1d_pct >= 0 ? 'up' : 'dn') + '">' + fmtPct(r.chg_1d_pct) + '</span>' +
       '<span class="sub">today ' + fmtPct(r.chg_live_pct) + '</span></td>' +
-    '<td class="num ' + hit((r.vol_mult || 0) >= TH.vol, 'lo') + '">' + fmtX(r.vol_mult) + '</td>' +
+    '<td class="num ' + hit((r.vol_mult || 0) >= TH.vol, 'lo') + '">' + fmtX(r.vol_mult) +
+      (r.building && r.vol3_mult != null ? '<span class="sub">3-day ' + r.vol3_mult + 'x</span>' : '') + '</td>' +
     '<td class="num ' + hit((r.range_mult || 0) >= TH.rng, 'lo') + '">' + fmtX(r.range_mult) + '</td>' +
     '<td><div class="mpos"><i style="left:' + r.pos_in_range + '%"></i></div>' +
-      '<span class="sub num">' + r.pos_in_range + '% of range</span></td>' +
+      '<span class="sub num">' + r.pos_in_range + '% of range</span>' +
+      (r.building && r.pos_in_20d != null ? '<span class="sub num">20-day ' + r.pos_in_20d + '%</span>' : '') + '</td>' +
     '<td><div class="mlv"><small>PDH</small> ' + fmtPx(r.pdh) + '</div><div class="mlv"><small>PDL</small> ' + fmtPx(r.pdl) + '</div>' +
       '<div class="mlv"><small>7D</small> ' + fmtPx(r.r_lo) + ' &ndash; ' + fmtPx(r.r_hi) + '</div></td>' +
     '<td>' + flags + '</td>';
@@ -4438,7 +4445,10 @@ function renderMovers(){
     document.getElementById('mvT').style.display = 'none';
     var e = document.getElementById('mvEmpty');
     e.style.display = '';
-    e.textContent = _mrows.length ? 'No pairs match this filter.' : 'No movers scan yet - hit Scan Movers.';
+    var nb = mvBuilding();
+    e.textContent = !_mrows.length ? 'No movers scan yet - hit Scan Movers.'
+      : _mf !== 'build' && nb ? 'No movers match. ' + nb + ' coin(s) are under the Building tab.'
+      : 'No pairs match this filter.';
     return;
   }
   document.getElementById('mvEmpty').style.display = 'none';
@@ -4447,8 +4457,8 @@ function renderMovers(){
     var note = document.createElement('tr');
     note.className = 'mv-note';
     note.innerHTML = '<td colspan="9">NOT MOVED YET &middot; 3-day volume at ' + TH.build + 'x+ the 20-day average. ' +
-      'In the backtest about 36% were movers the next day (any quiet coin: 22-29%); at highs (top ' + (100 - TH.buildPos) +
-      '% of the 20-day range) about 43%. No direction. Not an entry signal. The 7D column gives the levels to watch.</td>';
+      'In the backtest 36-37% were movers the next day (any quiet coin: 22-28%); at highs (top ' + (100 - TH.buildPos) +
+      '% of the 20-day range) 42-45%. No direction. Not an entry signal. The 7D column gives the levels to watch.</td>';
     tb.appendChild(note);
   }
   core.forEach(function(r, i){ tb.appendChild(mvRow(r, i, false)); });

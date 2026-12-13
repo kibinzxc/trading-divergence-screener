@@ -160,8 +160,9 @@ serves both the API and a browser dashboard.
   7-day levels. An opt-in thin band adds coins from $20M a week up to the
   volume floor, held to volume spike and range expansion together.
 
-  The **Building** filter lists coins that are not movers yet but share what
-  the next day's movers usually have. A main-list coin that is not a mover is
+  The **Building** filter lists coins that are not movers yet but have what
+  comes before a mover day more often than for other quiet coins. A main-list
+  coin (at or above the default $70M a week) that is not a mover is
   tagged `BUILDING` when its last 3 completed days' traded value is at 1.3x+
   its 20-day average (`MOVER_BUILD_MULT`), or `BUILDING AT HIGHS` when its last
   close is also in the top 30% of its 20-day range (`MOVER_BUILD_POS`). Thin
@@ -169,7 +170,7 @@ serves both the API and a browser dashboard.
   only, and the header reads "N movers, M building". The tags also show on
   divergence rows as context and never change the answer. Measured with
   `--backtest-building --pairs 150` on 2026-12-14 (150 Binance perps, public
-  daily data, split at 2026-03-14; earlier 70% of dates / later 30%):
+  daily data, split at 2026-03-14; earlier 70% of quiet days / later 30%):
 
   | Flag on day D | Mover on D+1 | Strong mover on D+1 |
   |---|---|---|
@@ -278,7 +279,7 @@ Re-measures the Movers tab's `BUILDING` tags: for every quiet day (passes the
 $70M / 7-day volume gate, not a mover) it checks whether the next day was a
 mover, with the same movers rules the live scan uses, on completed daily bars
 only. It prints all quiet days, `BUILDING` (either tag) and `BUILDING AT
-HIGHS`, earlier 70% of dates next to the later 30%. Binance and Bybit only
+HIGHS`, earlier 70% of quiet days next to the later 30%. Binance and Bybit only
 (OKX's candle volume is in contracts). Direction is not measured.
 
 ## API
@@ -292,8 +293,8 @@ without re-scanning.
 | `/` | GET | Dashboard UI |
 | `/scan` | GET (SSE) | Run the 4H + 1H divergence scan |
 | `/signals` | GET | Last cached `/scan` result (`rows`, `meta`, `ts`) |
-| `/movers` | GET (SSE) | Run the daily movers scan; `thin=1` adds the low-liquidity band |
-| `/mover_signals` | GET | Last cached `/movers` result (`rows`, `meta`, `ts`) |
+| `/movers` | GET (SSE) | Run the daily movers scan; `thin=1` adds the low-liquidity band. Also returns non-mover rows marked `building: true`; `meta.building` counts them |
+| `/mover_signals` | GET | Last cached `/movers` result (`rows`, `meta`, `ts`), including the non-mover rows marked `building: true` (counted in `meta.building`) |
 | `/universe` | GET | Size of the tradable universe at a given volume floor (no scan) |
 | `/chart` | GET | PNG of one row of the last scan, drawn from candles fetched now (`pair`, `side`, `tf`; `view=now` or `signal`; `w=narrow`; `refresh=1`) |
 | `/chart_facts` | GET | JSON from the same candles: as-of time, last price, change since the signal in % and R, high / low, stop touched and when, best R, open-candle flag |

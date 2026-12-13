@@ -64,6 +64,13 @@ class Building(unittest.TestCase):
         self.assertEqual(self.flags()[1], [])                       # rows saved before this change
         self.assertEqual(self.flags(vol3_mult=None, pos_in_20d=None)[1], [])
 
+    def test_no_tag_outside_the_tested_volume_gate(self):
+        row = dict(self.QUIET, vol3_mult=1.6, pos_in_20d=90.0)
+        off, on = m.classify_mover(row, building_ok=False), m.classify_mover(row, building_ok=True)
+        self.assertEqual(off[1], [])
+        self.assertEqual(on[1], ["BUILDING AT HIGHS"])
+        self.assertEqual((off[0], off[2]), (on[0], on[2]))
+
     def test_zero_volume_and_a_flat_range_do_not_crash(self):
         a = m.analyse_mover(days([100] * 25, [0] * 25).assign(high=100.0, low=100.0), 100.0)
         self.assertEqual((a["vol3_mult"], a["pos_in_20d"]), (None, 50.0))

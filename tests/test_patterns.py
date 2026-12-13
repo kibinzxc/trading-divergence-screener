@@ -242,5 +242,44 @@ class Flags(unittest.TestCase):
         self.assertEqual({k for k, _, _ in kinds(zigzag_df(SUPPORT))}, {"support"})
 
 
+class PatternChart(unittest.TestCase):
+    def test_span_ends_on_the_capture_candle(self):
+        df = zigzag_df(RESIST)
+        p = one(df, "resistance")
+        self.assertEqual(m.pattern_span(p), (0, 71))                      # 10 - 15 clipped at 0; 70 + 1
+        f = one(flag_df(FLAG), "flag")
+        self.assertEqual(m.pattern_span(f), (15, 69))
+
+    def test_nothing_after_capture_is_drawn(self):
+        short = zigzag_df(RESIST)
+        p = one(short, "resistance")
+        longer = zigzag_df(RESIST_BREAK + [(90, 130)])                    # the same candles, then a rally
+        fig = m.pattern_figure(longer, p, "TEST", "4h")
+        self.assertEqual(len(fig.axes), 1)
+        ax = fig.axes[0]
+        self.assertLess(ax.get_ylim()[1], 125)                            # the rally to 130 is not in view
+        self.assertIn("captured", ax.get_title() + (fig._suptitle.get_text() if fig._suptitle else ""))
+        self.assertIn("diagonal resistance", ax.get_title() + (fig._suptitle.get_text() if fig._suptitle else ""))
+
+    def test_png_for_every_kind_wide_and_narrow(self):
+        for df, kind in ((zigzag_df(RESIST), "resistance"), (zigzag_df(SUPPORT), "support"),
+                         (zigzag_df(TRIANGLE), "triangle"), (flag_df(FLAG), "flag")):
+            for narrow in (False, True):
+                png = m.render_pattern(df, one(df, kind), "TEST", "4h", narrow)
+                self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n", kind)
+
+    def test_triangle_lines_stop_at_the_apex(self):
+        # breaks the top at bar 71 just before the apex (about 71.9), captured at 73: past it
+        df = zigzag_df(TRIANGLE[:-1] + [(70, 98.5), (71, 100.5), (73, 101)])
+        p = [p for p in m.detect_patterns(df, rules={**m.PATTERN, "tri_window": (0.5, 1.0)}) if p["kind"] == "triangle"][0]
+        self.assertEqual((p["state"], p["captured_bar"]), ("broke out", 73))
+        ax = m.pattern_figure(df, p, "TEST", "4h").axes[0]
+        ends = [l.get_xydata()[-1] for l in ax.lines if l.get_color() == m.CHART_HUES[2]]
+        self.assertEqual(len(ends), 2)                                    # no dashed piece past the crossing
+        self.assertLess(max(x for x, _ in ends), p["captured_bar"] - m.pattern_span(p)[0])
+        self.assertAlmostEqual(ends[0][0], ends[1][0])                    # both stop where they meet
+        self.assertAlmostEqual(ends[0][1], ends[1][1])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -795,7 +795,9 @@ def _flags(df, fhi, flo, rules):
     the last allowed candle or on heavy volume stays reported. "Down or
     flat" allows flat_atr x ATR per candle, as for triangles. The cheap rules
     (length, pole size, give-back, volume) run before any line is fitted. A
-    bear flag is the same picture upside down."""
+    bear flag is the same picture upside down. A flag's "pole" is (start bar,
+    start price, end bar, end price): low then high for a bull flag, high then
+    low for a bear flag."""
     last, bb = len(df) - 1, rules["break_bars"]
     f0, f1 = rules["flag_bars"]
     if not any(f0 <= last - h <= f1 + bb - 1 for h in fhi + flo):
@@ -2445,6 +2447,23 @@ def spread_labels(ys, gap):
 
 
 CHART_DPI = 180
+CHART_INK = ("#0C111B", "#DCE3EE", "#9AA8BD", "#222D40")      # background, text, muted, rule: the page's tokens
+CHART_HUES = ("#8FBF9F", "#D99AA0", "#D8BE8A", "#8FB4E8")     # green, red, amber, accent
+
+
+def draw_candles(ax, v, x, body, live=False):
+    """Candles of frame v at x positions on ax; the last one faded when live. Moved out of
+    chart_figure unchanged (the four-mask vlines loop), and called from it."""
+    green, red = CHART_HUES[:2]
+    up = (v["close"] >= v["open"]).values
+    done = np.ones(len(v), bool)
+    done[-1] = not live
+    for mask, col, alpha in ((up & done, green, None), (~up & done, red, None),
+                             (up & ~done, green, 0.4), (~up & ~done, red, 0.4)):      # the open candle is faded
+        if not mask.any():
+            continue
+        ax.vlines(x[mask], v["low"].values[mask], v["high"].values[mask], color=col, lw=max(0.5, body / 3), alpha=alpha)
+        ax.vlines(x[mask], v["open"].values[mask], v["close"].values[mask], color=col, lw=body, alpha=alpha)
 
 
 def pht_tick(ts):
@@ -2543,8 +2562,8 @@ def chart_figure(df, d, sig, narrow=False, view="signal", forming=False):
     v = df.iloc[lo:end]
     x = np.arange(len(v))
     bull = d["side"] == "bullish"
-    bg, fg, mut, line = "#0C111B", "#DCE3EE", "#9AA8BD", "#222D40"      # the page's tokens
-    green, red, amber, acc = "#8FBF9F", "#D99AA0", "#D8BE8A", "#8FB4E8"
+    bg, fg, mut, line = CHART_INK
+    green, red, amber, acc = CHART_HUES
     fig = Figure(figsize=(3.9, 5.2) if narrow else (10.4, 5.4), dpi=CHART_DPI, tight_layout=True, facecolor=bg)
     ax, am = fig.subplots(2, 1, sharex=True, gridspec_kw={"height_ratios": [3, 2]})
     for a in (ax, am):
@@ -2574,16 +2593,8 @@ def chart_figure(df, d, sig, narrow=False, view="signal", forming=False):
         y0, y1 = a.get_ylim()
         a.set_ylim(y0 - frac * (y1 - y0) if bull else y0, y1 if bull else y1 + frac * (y1 - y0))
 
-    up = (v["close"] >= v["open"]).values
-    done = np.ones(len(v), bool)
-    done[-1] = not live
     body = float(np.clip(0.68 * panel_pt / (right - left), 0.7, 5))       # points: the view shares the panel's width
-    for mask, col, alpha in ((up & done, green, None), (~up & done, red, None),
-                             (up & ~done, green, 0.4), (~up & ~done, red, 0.4)):      # the open candle is faded
-        if not mask.any():
-            continue
-        ax.vlines(x[mask], v["low"].values[mask], v["high"].values[mask], color=col, lw=max(0.5, body / 3), alpha=alpha)
-        ax.vlines(x[mask], v["open"].values[mask], v["close"].values[mask], color=col, lw=body, alpha=alpha)
+    draw_candles(ax, v, x, body, live)
     ab(ax, d["a_p"], d["b_p"], d["a_price"], d["b_price"], price_lbl)
     t = sig["targets"]
     levels = [(sig["entry_ref_price"], acc, "-", "Entry"), (sig["stop_price"], red, "--", "Stop"),
@@ -2641,6 +2652,86 @@ def render_chart(df, d, sig, narrow=False, view="signal", forming=False):
     """chart_figure() as PNG bytes."""
     buf = io.BytesIO()
     chart_figure(df, d, sig, narrow, view, forming).savefig(buf, format="png")
+    return buf.getvalue()
+
+
+def pattern_span(pat):
+    """(first bar, one past the last bar) the chart draws: 15 candles before the earliest
+    touch (before the pole's start for a flag), ending on the capture candle."""
+    first = pat["pole"][0] if pat["kind"] == "flag" else pat["touches"][0][0]
+    return max(0, first - 15), pat["captured_bar"] + 1
+
+
+def pattern_figure(df, pat, base, tf, narrow=False):
+    """A detect_patterns() detection as it stood on its capture candle: candles up to
+    and including it and nothing after, even when `df` runs on. The pattern's lines
+    are solid to the capture candle and dashed 8 candles on (a triangle's stop at
+    its apex), every touch is ringed, a flag's pole shaded, and the break level and
+    stop (a forming triangle: its Up and Down levels) are labelled right of the
+    panel. Sizes, colours and the PHT time axis as in chart_figure()."""
+    start, end = pattern_span(pat)
+    v = df.iloc[start:end]
+    x = np.arange(len(v))
+    cap = pat["captured_bar"]
+    bg, fg, mut, line = CHART_INK
+    green, red, amber, acc = CHART_HUES
+    fig = Figure(figsize=(3.9, 5.2) if narrow else (10.4, 5.4), dpi=CHART_DPI, tight_layout=True, facecolor=bg)
+    ax = fig.subplots()
+    ax.set_facecolor(bg)
+    ax.tick_params(colors=mut, labelsize=10)
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda val, _: _num(val, 6)))     # plain digits, no offset text
+    for sp in ax.spines.values():
+        sp.set_color(line)
+
+    apex = np.inf
+    if pat["kind"] == "triangle":           # past the apex the two lines have crossed: neither is drawn beyond it
+        (a1, p1, b1, q1), (a2, p2, b2, q2) = pat["lines"]
+        apex = b1 + (q1 - q2) / ((q2 - p2) / (b2 - a2) - (q1 - p1) / (b1 - a1))
+    right = cap
+    for a, p, b, q in pat["lines"]:
+        at = lambda bar: p + (q - p) / (b - a) * (bar - a)
+        solid, dash = min(b, apex), min(b + 8, apex)
+        ax.plot([a - start, solid - start], [p, at(solid)], color=amber, lw=1.5)
+        if dash > solid:
+            ax.plot([solid - start, dash - start], [at(solid), at(dash)], color=amber, lw=1.5, ls="--")
+        right = max(right, dash)
+    if pat["pole"]:
+        pb0, from_px, pb1, to_px = pat["pole"]
+        ax.fill_between([pb0 - start, pb1 - start], from_px, to_px, color=amber, alpha=0.15, lw=0)
+    draw_candles(ax, v, x, float(np.clip(0.68 * (190 if narrow else 560) / (right - start + 2), 0.7, 5)))
+    tb, tp = zip(*pat["touches"])
+    ax.plot(np.array(tb) - start, tp, "o", ms=8, mfc="none", mec=fg, mew=1.2)      # rings: the wick shows through
+
+    lvl = pat["break_level"]
+    levels = [(lvl[0], green, "Up"), (lvl[1], red, "Down")] if isinstance(lvl, tuple) else [(lvl, acc, "Break")]
+    if pat["stop_ref"] is not None:
+        levels.append((pat["stop_ref"], red, "Stop"))
+    for y, col, _ in levels:
+        ax.axhline(y, color=col, lw=0.8, ls=":")
+    ax.set_xlim(-1, right - start + 1)
+    y0, y1 = ax.get_ylim()
+    # one panel, not chart_figure's 3/5: a 10pt label is about a fifteenth of its height
+    for (y, col, lbl), yl in zip(levels, spread_labels([l[0] for l in levels], (y1 - y0) * 0.07)):
+        ax.text(1.01, yl, f"{lbl} {_plain(px(y))}", color=col, fontsize=10, va="center",
+                transform=ax.get_yaxis_transform())      # right of the panel, clear of the candles
+
+    name = {"flag": ("bull" if pat["side"] == "bullish" else "bear") + " flag",
+            "triangle": f"triangle ({str(pat['sub']).lower()})"}.get(pat["kind"], f"diagonal {pat['kind']}")
+    when = (df.index[cap] + pd.Timedelta(minutes=TF_CFG[tf]["minutes"]) +
+            pd.Timedelta(hours=DISPLAY_TZ_OFFSET_H)).strftime("%b %d, %I:%M %p")      # the capture candle's close
+    sep = "\n" if narrow else " "           # one line does not fit a phone's width
+    ax.set_title(f"{base} {TF_CFG[tf]['label']} {name}, {pat['state']},{sep}captured {when} PHT", fontsize=11, color=fg)
+    ax.set_xlabel("times in PHT" if narrow else "times are Philippine time (PHT)", fontsize=10, color=mut)
+    ticks = np.unique(np.linspace(0, len(v) - 1, 3 if narrow else 6).round().astype(int))
+    ax.set_xticks(ticks)
+    ax.set_xticklabels([pht_tick(v.index[i]) for i in ticks])
+    return fig
+
+
+def render_pattern(df, pat, base, tf, narrow=False):
+    """pattern_figure() as PNG bytes."""
+    buf = io.BytesIO()
+    pattern_figure(df, pat, base, tf, narrow).savefig(buf, format="png")
     return buf.getvalue()
 
 

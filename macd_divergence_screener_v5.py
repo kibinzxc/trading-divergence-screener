@@ -643,9 +643,11 @@ def detect_patterns(df, rules=PATTERN, pivots=None):
         hi, lo = swing_points(df.iloc[s:], lb)
         pivots = {"hi": [p + s for p in hi], "lo": [p + s for p in lo]}
     hi, lo = ([p for p in pivots[k] if first <= p <= n - 1 - lb] for k in ("hi", "lo"))
-    return [d for d in (_diagonal(df, hi, lo, True, rules, first),
-                        _diagonal(df, lo, hi, False, rules, first),
-                        _triangle(df, hi, lo, rules, first)) if d]
+    # fitted once with 2 touches and shared: the 3-touch diagonals are a filter of the same list
+    ups, downs = fit_lines(df, hi, True, 2, rules, first), fit_lines(df, lo, False, 2, rules, first)
+    return [d for d in (_diagonal(df, ups, lo, True, rules),
+                        _diagonal(df, downs, hi, False, rules),
+                        _triangle(df, ups, downs, rules)) if d]
 
 
 def _break_bar(close, atr, line, upper, rules):
@@ -664,16 +666,17 @@ def _min_risk(stop, close, a, bull, rules):
     return min(stop, close - risk) if bull else max(stop, close + risk)
 
 
-def _diagonal(df, piv, opp, upper, rules, first):
-    """Falling resistance through the highs `piv` (upper) or rising support
-    through the lows, at the line or just broken on df's last candle, else
-    None. The best-ranked such line is reported; a dead or distant line does
-    not hide a live one. `opp` are the swing points on the other side, for a
-    breakout stop. A candle whose ATR is not a positive finite number can be
-    neither a break nor the capture candle."""
+def _diagonal(df, fits, opp, upper, rules):
+    """Falling resistance among `fits`, the fit_lines() through the highs
+    (upper), or rising support among those through the lows, at the line or
+    just broken on df's last candle, else None. The best-ranked such line is
+    reported; a dead or distant line does not hide a live one. `opp` are the
+    swing points on the other side, for a breakout stop. A candle whose ATR
+    is not a positive finite number can be neither a break nor the capture
+    candle."""
     s, last = (1 if upper else -1), len(df) - 1
-    lines = [l for l in fit_lines(df, piv, upper, rules["min_touches"], rules, first)
-             if -s * l["slope"] > 0 and l["touches"][-1] - l["touches"][0] >= rules["min_span"]]
+    lines = [l for l in fits if len(l["touches"]) >= rules["min_touches"]
+             and -s * l["slope"] > 0 and l["touches"][-1] - l["touches"][0] >= rules["min_span"]]
     atr = df["atr"].values
     a = float(atr[last]) if lines else 0.0
     if not (np.isfinite(a) and a > 0):
@@ -705,25 +708,26 @@ def _diagonal(df, piv, opp, upper, rules, first):
             "pole": None, "break_level": float(level), "stop_ref": float(stop), "captured_bar": last}
 
 
-def _triangle(df, hi, lo, rules, first):
-    """A triangle between a falling-or-flat upper line through the highs `hi`
-    and a rising-or-flat lower line through the lows `lo`, forming or just
-    broken on df's last candle, else None. Two lines sloping the same way (a
-    wedge) or both flat are not a triangle. Shown only while the last candle
-    is tri_window of the way from the earliest touch to the apex. Among the
+def _triangle(df, ups, downs, rules):
+    """A triangle between a falling-or-flat upper line among `ups` (fit_lines
+    through the highs) and a rising-or-flat lower line among `downs` (through
+    the lows), forming or just broken on df's last candle, else None. Two
+    lines sloping the same way (a wedge) or both flat are not a triangle.
+    Shown only while the last candle (for a breakout, its break candle) is
+    tri_window of the way from the earliest touch to the apex. Among the
     reportable pairs the best is kept: most touches, longest span, most
     recent last touch."""
     need = rules["tri_min_touches"]
-    if len(hi) < 2 or len(lo) < 2 or len(hi) + len(lo) < need:
-        return None
+    if not ups or not downs or len(ups[0]["touches"]) + len(downs[0]["touches"]) < need:
+        return None                                     # sorted by touches: no pair can have enough
     last = len(df) - 1
     close, atr = df["close"].values, df["atr"].values
     a = float(atr[last])
     if not (np.isfinite(a) and a > 0):
         return None
     flat = rules["flat_atr"] * a                        # slopes are compared in ATR per candle
-    ups = [l for l in fit_lines(df, hi, True, 2, rules, first) if l["slope"] <= flat]
-    downs = [l for l in fit_lines(df, lo, False, 2, rules, first) if l["slope"] >= -flat] if ups else []
+    ups = [l for l in ups if l["slope"] <= flat]
+    downs = [l for l in downs if l["slope"] >= -flat] if ups else []
     w0, w1 = rules["tri_window"]
     best, best_key = None, None
     for u in ups:
@@ -733,16 +737,20 @@ def _triangle(df, hi, lo, rules, first):
                 break
             if abs(u["slope"]) <= flat and abs(d["slope"]) <= flat:
                 continue
-            top, bot = line_at(u, last), line_at(d, last)
-            apex = last + (top - bot) / (d["slope"] - u["slope"])   # slopes differ: not both flat
             t0 = min(tu[0], td[0])
-            if apex <= last or not w0 <= (last - t0) / (apex - t0) <= w1:
-                continue
             key = (len(tu) + len(td), max(tu[-1], td[-1]) - t0, max(tu[-1], td[-1]))
             if best_key is not None and key <= best_key:
                 continue
+            top, bot = line_at(u, last), line_at(d, last)
+            apex = last + (top - bot) / (d["slope"] - u["slope"])   # slopes differ: not both flat
+            early = last - rules["break_bars"] + 1      # a live pattern is judged on a candle in early..last
+            if apex <= early or (early - t0) / (apex - t0) > w1 or (last - t0) / (apex - t0) < w0:
+                continue                                # no such candle can be in the window: skip the break check
             ju, jd = _break_bar(close, atr, u, True, rules), _break_bar(close, atr, d, False, rules)
             j = min((x for x in (ju, jd) if x is not None), default=None)
+            at = last if j is None else j               # a breakout is judged on its break candle
+            if apex <= at or not w0 <= (at - t0) / (apex - t0) <= w1:
+                continue
             if j is None:
                 if not bot <= close[last] <= top:
                     continue

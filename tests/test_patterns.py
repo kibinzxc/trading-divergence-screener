@@ -153,6 +153,20 @@ class Triangles(unittest.TestCase):
         late = zigzag_df(TRIANGLE[:-1] + [(62, 98.6), (70, 98.5)])               # still inside (98.3 to 98.7), past 90% of the way
         self.assertNotIn("triangle", [k for k, _, _ in kinds(late)])
 
+    def test_under_half_way_is_not_reported_though_all_touches_are_in(self):
+        # flat top 104.2 through 15, 35, 55 and lows 25, 45 rising 0.1 a candle: all 5 touches are
+        # there, but the apex is at bar 169, so bar 61 is only 30% of the way
+        df = zigzag_df([(0, 85), (15, 104), (25, 90), (35, 104), (45, 92), (55, 104), (61, 101)])
+        self.assertNotIn("triangle", [k for k, _, _ in kinds(df)])
+        wide = {**m.PATTERN, "tri_window": (0, 1)}                                       # the window is what rules it out
+        self.assertIn("triangle", [k for k, _, _ in kinds(df, rules=wide)])
+
+    def test_a_break_just_under_90_percent_stays_reported(self):
+        # breaks the top at bar 66 (89.5% of the way to the apex at 72); two candles later the
+        # last candle is 93% of the way, but the window is judged on the break candle
+        p = one(zigzag_df(TRIANGLE[:-1] + [(65, 98.5), (66, 100.2), (68, 101)]), "triangle")
+        self.assertEqual((p["side"], p["state"], p["captured_bar"]), ("bullish", "broke out", 68))
+
 
 if __name__ == "__main__":
     unittest.main()

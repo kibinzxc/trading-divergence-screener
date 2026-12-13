@@ -589,6 +589,16 @@ class Page(unittest.TestCase):
             for k in re.findall(r"'([^']+)'", line.split(", [", 1)[-1]):
                 self.assertIn("'" + k + "':", tip, k)
 
+    def test_building_filter_and_tags(self):
+        for want in ('data-mf="build"', "function mvPick", "'BUILDING':", "'BUILDING AT HIGHS':"):
+            self.assertIn(want, self.html, want)
+        groups = re.search(r"var TAG_GROUPS = \[(.*?)\n\];", self.html, re.S).group(1)
+        mover_line = [l for l in groups.splitlines() if "'mover'" in l][0]
+        self.assertIn("'BUILDING','BUILDING AT HIGHS'", mover_line)
+        tip = re.search(r"var TIP = \{(.*?)\n\};", self.html, re.S).group(1)
+        for line in [l for l in tip.splitlines() if "'BUILDING" in l]:
+            self.assertIn("not an entry signal", line)
+
     def test_chart_enlarges_in_the_page_not_a_new_tab(self):
         for want in ('<dialog id="zoom"', "function zoomChart", 'onclick="return zoomChart(this.href, this.dataset.cap)"', 'id="zoomCap"', "dialog.zoom{margin:auto"):
             self.assertIn(want, self.html, want)
@@ -824,6 +834,19 @@ class PageLogic(unittest.TestCase):
         say = self.js_value("whatToDo(row('EEE', 'wait', 'Not yet. Watch only: old', {fresh: false, bars_ago: 14}))")
         self.assertIn("past its fresh window", say)
         self.assertIn("will not turn into a Yes", say)
+
+    def test_building_rows_have_their_own_tab(self):
+        rows = ("[{base:'MOV', score:80, flags:['VOLUME SPIKE']},"            # saved before this change
+                " {base:'B1', score:10, building:true, vol3_mult:1.9, flags:['BUILDING']},"
+                " {base:'B2', score:30, building:true, vol3_mult:1.4, flags:['BUILDING AT HIGHS']},"
+                " {base:'B3', score:20, building:true, vol3_mult:1.5, flags:['AT RANGE HIGH','BUILDING']}]")
+        pick = lambda f: self.js_value("mvPick(" + rows + ", '" + f + "').map(function(r){ return r.base; })")
+        self.assertEqual(pick("all"), ["MOV"])
+        self.assertEqual(pick("top"), ["MOV"])
+        self.assertEqual(pick("hi"), [])                     # B3 is at the range high but is not a mover
+        self.assertEqual(pick("build"), ["B2", "B1", "B3"])  # at highs first, then 3-day volume
+        self.assertEqual(self.js_value("mvPick([{base:'MOV', score:80, flags:[]}], 'build')"), [])
+        self.assertEqual(self.js_value("tag('BUILDING AT HIGHS')").count('t-mover'), 1)
 
 
 def real_rows():

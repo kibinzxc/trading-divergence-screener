@@ -2767,6 +2767,8 @@ def index():
         "__MOVER_RNG__":   format(MOVER_RANGE_MULT, "g"),
         "__MOVER_EDGE__":  format(MOVER_EDGE_PCT, "g"),
         "__MOVER_THIN_M__": str(int(MOVER_THIN_MIN_WEEKLY_VOL / 1e6)),
+        "__MOVER_BUILD__": format(MOVER_BUILD_MULT, "g"),
+        "__MOVER_BUILD_POS__": format(MOVER_BUILD_POS, "g"),
         "__MAX_AGE_H__": format(MAX_SIGNAL_AGE_H, "g"),
         "__MAX_AGE_D__": format(MAX_SIGNAL_AGE_H / 24, "g"),
         "__OI_VOL__":      format(OI_VOL_RATIO_HIGH, "g"),
@@ -3713,6 +3715,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
 .mv-thin{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--tx2);cursor:pointer;user-select:none}
 .mv-thin input{accent-color:var(--acc)}
 .mv-sep td{background:var(--wait-bg);color:var(--wait);font-size:13px;padding:8px 16px}
+.mv-note td{background:var(--sf2);color:var(--tx2);font-size:13px;padding:8px 16px}
 .thin-badge{color:var(--wait);background:var(--wait-bg);border-color:transparent}
 .mrank{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:5px;background:var(--sf2);font-family:var(--mono);font-size:12px;color:var(--tx2)}
 .mrank.top{background:var(--acc);color:var(--acc-ink);font-weight:600}
@@ -3964,6 +3967,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
     <button class="sig-ftab" data-mf="rng" onclick="setMF(this)">Range expansion</button>
     <button class="sig-ftab" data-mf="hi" onclick="setMF(this)">At range high</button>
     <button class="sig-ftab" data-mf="lo" onclick="setMF(this)">At range low</button>
+    <button class="sig-ftab" data-mf="build" onclick="setMF(this)" title="Quiet coins whose 3-day volume is already rising. They have not moved yet and are not movers. No direction, not an entry signal.">Building</button>
   </div>
   <div id="mv-audit" class="audit"></div>
   <div class="tw">
@@ -4123,7 +4127,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
     <div class="dash-sec-ttl">Context tags &mdash; what else is true about this coin</div>
     <div class="rules">
       <div class="rule"><div class="rule-n">01</div><div class="rule-b"><b>Movers and OI-flow tags never change the answer.</b> They are fetched only for coins that already have a divergence, and they are yours to weigh. The grade does use some of the same data: the higher timeframe's MACD and the change in open interest into B are score components.</div></div>
-      <div class="rule"><div class="rule-n">02</div><div class="rule-b"><b>Movers tags describe the last completed day.</b> VOLUME SPIKE and RANGE EXPANSION are measured against the coin's own 20-day baseline, BIG MOVE is a 5%+ day, and the range tags say price is at or through its 7-day high or low. A bearish divergence AT RANGE HIGH is the textbook fade; the same divergence mid-range is weaker.</div></div>
+      <div class="rule"><div class="rule-n">02</div><div class="rule-b"><b>Movers tags describe the last completed day.</b> VOLUME SPIKE and RANGE EXPANSION are measured against the coin's own 20-day baseline, BIG MOVE is a 5%+ day, and the range tags say price is at or through its 7-day high or low. A bearish divergence AT RANGE HIGH is the textbook fade; the same divergence mid-range is weaker. BUILDING and BUILDING AT HIGHS mark coins that have not moved yet but share what tomorrow's movers usually have: volume already rising (3-day volume at __MOVER_BUILD__x+ the 20-day average) and, for AT HIGHS, price near its 20-day high. In the backtest a little over a third of BUILDING coins and a little under half of AT HIGHS coins were movers the next day; neither tag gives a direction, and neither is ever an entry signal.</div></div>
       <div class="rule"><div class="rule-n">03</div><div class="rule-b"><b>OI tags describe 7-day positioning.</b> Price and open interest together give the quadrant: NEW LONGS, NEW SHORTS, SHORT COVERING, CAPITULATION. Funding refines it: SPOT-LED is the healthy version of new longs, CROWDED LONGS is leverage arriving late, SQUEEZE FUEL is shorts crowded and paying. No OI tag means open interest moved less than 5% or the contract is too new to judge.</div></div>
       <div class="rule"><div class="rule-n">04</div><div class="rule-b"><b>HIGH OI/VOL is a crowding warning, not a direction.</b> Open interest above about 1.5x average daily volume means positions cannot exit without moving the price. Size down.</div></div>
     </div>
@@ -4286,6 +4290,7 @@ document.querySelectorAll('.nav-btn').forEach(function(b){
 });
 
 var TH = {chg:__MOVER_CHG__, vol:__MOVER_VOL__, rng:__MOVER_RNG__, edge:__MOVER_EDGE__, thinM:__MOVER_THIN_M__,
+          build:__MOVER_BUILD__, buildPos:__MOVER_BUILD_POS__,
           oiVol:__OI_VOL__, fundSpot:__FUND_SPOT__, fundCrowd:__FUND_CROWD__, fundSqueeze:__FUND_SQUEEZE__};
 var TIP = {
   'NEW LONGS':       'Price up + OI up: new money opening longs. A real trend if funding is not rich.',
@@ -4303,6 +4308,8 @@ var TIP = {
   'ABOVE 7D HIGH':   'Price has traded through the 7-day high.',
   'AT RANGE LOW':    'Within ' + TH.edge + '% of the 7-day low.',
   'BELOW 7D LOW':    'Price has traded through the 7-day low.',
+  'BUILDING':        'Not a mover yet: the last 3 days\' traded value is at ' + TH.build + 'x+ this coin\'s own 20-day average, which tomorrow\'s movers usually have. In the backtest about 36% were movers the next day (any quiet coin: 22-29%), so most were not. Context only: no direction, not an entry signal.',
+  'BUILDING AT HIGHS': 'Not a mover yet: BUILDING, and the close is also in the top ' + (100 - TH.buildPos) + '% of its 20-day range. In the backtest about 43% were movers the next day (any quiet coin: 22-29%), so more than half were not. Context only: no direction, not an entry signal.',
   'TRIPLE':          'The trough before A also diverges from A: three troughs in a row, price lower each time, MACD higher each time.',
   'W-PATTERN':       'The bump between A and B is at least half the MACD range of the leg: a clear W (M for bearish).',
   'LTF TRIGGER':     'The lower timeframe (1H for a 4H signal, 15m for a 1H signal) has crossed its MACD and closed beyond its last swing since B.',
@@ -4331,7 +4338,7 @@ var TAG_GROUPS = [
   ['Calendar (shown with the print and its countdown, e.g. MACRO BOJ Policy Rate in 6h)', 'caution', ['MACRO']],
   ['Open interest: 7-day positioning', 'flow', ['7d OI','NEW LONGS','NEW SHORTS','SHORT COVERING','CAPITULATION']],
   ['Open interest: funding and crowding', 'flow', ['SPOT-LED','CROWDED LONGS','SQUEEZE FUEL','HIGH OI/VOL']],
-  ['Daily movers (the last completed day)', 'mover', ['VOLUME SPIKE','RANGE EXPANSION','BIG MOVE','AT RANGE HIGH','ABOVE 7D HIGH','AT RANGE LOW','BELOW 7D LOW']]
+  ['Daily movers (the last completed day) and coins building toward one', 'mover', ['VOLUME SPIKE','RANGE EXPANSION','BIG MOVE','AT RANGE HIGH','ABOVE 7D HIGH','AT RANGE LOW','BELOW 7D LOW','BUILDING','BUILDING AT HIGHS']]
 ];
 var FAM = {};
 TAG_GROUPS.forEach(function(g){ g[2].forEach(function(k){ FAM[k] = g[1]; }); });
@@ -4356,12 +4363,21 @@ function fmtPct(v){
 var _mf = 'all', _mrows = [], mes = null;
 
 function mMatches(r, f){
+  if(f === 'build') return !!r.building;
+  if(r.building) return false;        /* not movers: only the Building tab lists them */
   var fl = r.flags || [];
   if(f === 'vol') return fl.indexOf('VOLUME SPIKE') >= 0;
   if(f === 'rng') return fl.indexOf('RANGE EXPANSION') >= 0;
   if(f === 'hi')  return fl.indexOf('AT RANGE HIGH') >= 0 || fl.indexOf('ABOVE 7D HIGH') >= 0;
   if(f === 'lo')  return fl.indexOf('AT RANGE LOW') >= 0 || fl.indexOf('BELOW 7D LOW') >= 0;
   return true;
+}
+/* Pure: the rows a filter shows, in order, core and thin together (Top 4 is cut in renderMovers). */
+function mvPick(rows, f){
+  var hi = function(r){ return (r.flags || []).indexOf('BUILDING AT HIGHS') >= 0 ? 1 : 0; };
+  return rows.filter(function(r){ return mMatches(r, f); }).sort(f === 'build'
+    ? function(a, b){ return hi(b) - hi(a) || (b.vol3_mult || 0) - (a.vol3_mult || 0); }
+    : function(a, b){ return b.score - a.score; });
 }
 function setMF(btn){
   document.querySelectorAll('.sig-ftab[data-mf]').forEach(function(b){ b.classList.remove('active'); });
@@ -4376,6 +4392,7 @@ function moversAudit(m){
   if(!m || !m.dispatched) return '';
   var bits = [m.analysed + ' of ' + m.dispatched + ' pairs measured',
               (m.quiet || 0) + ' unremarkable (no trigger hit)'];
+  if(m.building)        bits.push(m.building + ' building (not movers yet)');
   if(m.vol_rejected)    bits.push(m.vol_rejected + ' below the volume floor');
   if(m.no_data)         bits.push(m.no_data + ' had too little daily history');
   if(m.errors)          bits.push(m.errors + ' errored');
@@ -4395,7 +4412,7 @@ function mvRow(r, i, thin){
                      fmtVol(r.daily_volume) + '/day</span>' : '';
   var tr = document.createElement('tr');
   tr.innerHTML =
-    '<td><span class="mrank' + (!thin && i < 4 ? ' top' : '') + '">' + (i + 1) + '</span></td>' +
+    '<td><span class="mrank' + (!thin && !r.building && i < 4 ? ' top' : '') + '">' + (i + 1) + '</span></td>' +
     '<td><b>' + r.base + '</b><span class="sub num">' + fmtPx(r.current_price) + '</span>' + badge + '</td>' +
     '<td>' + qcell(r.score) + '</td>' +
     '<td class="num"><span class="' + hit(Math.abs(r.chg_1d_pct || 0) >= TH.chg, r.chg_1d_pct >= 0 ? 'up' : 'dn') + '">' + fmtPct(r.chg_1d_pct) + '</span>' +
@@ -4412,8 +4429,7 @@ function mvRow(r, i, thin){
 /* Thin rows never share a ranking with the main list: a $3M/day coin with a
    whale print would otherwise top it on score alone. Top 4 is main-list only. */
 function renderMovers(){
-  var rows = _mrows.slice().sort(function(a, b){ return b.score - a.score; })
-                   .filter(function(r){ return mMatches(r, _mf); });
+  var rows = mvPick(_mrows, _mf);
   var core = rows.filter(function(r){ return r.tier !== 'thin'; });
   var thin = _mf === 'top' ? [] : rows.filter(function(r){ return r.tier === 'thin'; });
   if(_mf === 'top') core = core.slice(0, 4);
@@ -4427,6 +4443,14 @@ function renderMovers(){
   }
   document.getElementById('mvEmpty').style.display = 'none';
   document.getElementById('mvT').style.display = 'table';
+  if(_mf === 'build'){
+    var note = document.createElement('tr');
+    note.className = 'mv-note';
+    note.innerHTML = '<td colspan="9">NOT MOVED YET &middot; 3-day volume at ' + TH.build + 'x+ the 20-day average. ' +
+      'In the backtest about 36% were movers the next day (any quiet coin: 22-29%); at highs (top ' + (100 - TH.buildPos) +
+      '% of the 20-day range) about 43%. No direction. Not an entry signal. The 7D column gives the levels to watch.</td>';
+    tb.appendChild(note);
+  }
   core.forEach(function(r, i){ tb.appendChild(mvRow(r, i, false)); });
   if(thin.length){
     var sep = document.createElement('tr');
@@ -4437,6 +4461,8 @@ function renderMovers(){
     thin.forEach(function(r, i){ tb.appendChild(mvRow(r, i, true)); });
   }
 }
+function mvBuilding(){ return _mrows.filter(function(r){ return r.building; }).length; }
+function mvCount(n){ var b = mvBuilding(); return n + ' movers' + (b ? ', ' + b + ' building' : ''); }
 function mvThinPref(){
   try { localStorage.setItem('mvThin', document.getElementById('mvThin').checked ? '1' : '0'); } catch(x){}
 }
@@ -4447,7 +4473,7 @@ function loadMovers(){
     if(d.ts){
       var ma = Math.round((Date.now() - new Date(d.ts)) / 60000);
       document.getElementById('mv-sub').textContent =
-        _mrows.length + ' movers on ' + (m.exchange || '').toUpperCase() +
+        mvCount(_mrows.length - mvBuilding()) + ' on ' + (m.exchange || '').toUpperCase() +
         ' · last completed daily bar vs its ' + (m.lookback_d || 20) +
         '-day baseline · scanned ' + ma + ' min ago';
       if(m.exchange) document.getElementById('mvExchange').value = m.exchange;
@@ -4493,7 +4519,7 @@ function startMovers(){
     var m = d.meta || {};
     document.getElementById('mv-audit').innerHTML = moversAudit(m);
     document.getElementById('mv-sub').textContent =
-      d.hits + ' movers on ' + (m.exchange || '').toUpperCase() +
+      mvCount(d.hits) + ' on ' + (m.exchange || '').toUpperCase() +
       ' · last completed daily bar vs its ' + (m.lookback_d || 20) + '-day baseline · just now';
   });
   mes.addEventListener('error', function(e){

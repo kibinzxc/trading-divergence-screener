@@ -268,6 +268,18 @@ class PatternChart(unittest.TestCase):
                 png = m.render_pattern(df, one(df, kind), "TEST", "4h", narrow)
                 self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n", kind)
 
+    def test_phone_labels_name_the_levels_and_the_prices_go_under_the_axis(self):
+        df = zigzag_df(RESIST)
+        for c in ("open", "high", "low", "close", "atr"):
+            df[c] *= 1.234567e-7                                              # a sub-cent coin: long prices
+        p = one(df, "resistance")
+        ax = m.pattern_figure(df, p, "TEST", "4h", narrow=True).axes[0]
+        self.assertEqual(sorted(t.get_text() for t in ax.texts), ["Break", "Stop"])
+        for lvl in (p["break_level"], p["stop_ref"]):
+            self.assertIn(m._plain(m.px(lvl)), ax.get_xlabel())
+        wide = m.pattern_figure(df, p, "TEST", "4h").axes[0]                  # the wide chart keeps them on the right
+        self.assertIn("Break " + m._plain(m.px(p["break_level"])), [t.get_text() for t in wide.texts])
+
     def test_triangle_lines_stop_at_the_apex(self):
         # breaks the top at bar 71 just before the apex (about 71.9), captured at 73: past it
         df = zigzag_df(TRIANGLE[:-1] + [(70, 98.5), (71, 100.5), (73, 101)])

@@ -2668,7 +2668,8 @@ def pattern_figure(df, pat, base, tf, narrow=False):
     are solid to the capture candle and dashed 8 candles on (a triangle's stop at
     its apex), every touch is ringed, a flag's pole shaded, and the break level and
     stop (a forming triangle: its Up and Down levels) are labelled right of the
-    panel. Sizes, colours and the PHT time axis as in chart_figure()."""
+    panel; on `narrow` that label is the name only and the prices sit under the
+    axis. Sizes, colours and the PHT time axis as in chart_figure()."""
     start, end = pattern_span(pat)
     v = df.iloc[start:end]
     x = np.arange(len(v))
@@ -2710,9 +2711,10 @@ def pattern_figure(df, pat, base, tf, narrow=False):
         ax.axhline(y, color=col, lw=0.8, ls=":")
     ax.set_xlim(-1, right - start + 1)
     y0, y1 = ax.get_ylim()
+    priced = [f"{lbl} {_plain(px(y))}" for y, _, lbl in levels]
     # one panel, not chart_figure's 3/5: a 10pt label is about a fifteenth of its height
-    for (y, col, lbl), yl in zip(levels, spread_labels([l[0] for l in levels], (y1 - y0) * 0.07)):
-        ax.text(1.01, yl, f"{lbl} {_plain(px(y))}", color=col, fontsize=10, va="center",
+    for (y, col, lbl), txt, yl in zip(levels, priced, spread_labels([l[0] for l in levels], (y1 - y0) * 0.07)):
+        ax.text(1.01, yl, lbl if narrow else txt, color=col, fontsize=10, va="center",
                 transform=ax.get_yaxis_transform())      # right of the panel, clear of the candles
 
     name = {"flag": ("bull" if pat["side"] == "bullish" else "bear") + " flag",
@@ -2721,7 +2723,9 @@ def pattern_figure(df, pat, base, tf, narrow=False):
             pd.Timedelta(hours=DISPLAY_TZ_OFFSET_H)).strftime("%b %d, %I:%M %p")      # the capture candle's close
     sep = "\n" if narrow else " "           # one line does not fit a phone's width
     ax.set_title(f"{base} {TF_CFG[tf]['label']} {name}, {pat['state']},{sep}captured {when} PHT", fontsize=11, color=fg)
-    ax.set_xlabel("times in PHT" if narrow else "times are Philippine time (PHT)", fontsize=10, color=mut)
+    # on a phone a sub-cent price on the right would squeeze the panel: the prices go under the axis
+    ax.set_xlabel("   ·   ".join(priced) + "\ntimes in PHT" if narrow else "times are Philippine time (PHT)",
+                  fontsize=10, color=mut)
     ticks = np.unique(np.linspace(0, len(v) - 1, 3 if narrow else 6).round().astype(int))
     ax.set_xticks(ticks)
     ax.set_xticklabels([pht_tick(v.index[i]) for i in ticks])

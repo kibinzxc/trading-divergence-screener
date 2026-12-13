@@ -636,18 +636,22 @@ def detect_patterns(df, rules=PATTERN, pivots=None):
     {"hi": [...], "lo": [...], "fhi": [...], "flo": [...]} of swing points already found on a
     LONGER frame that df is a prefix of (5/5 highs and lows, 2/2 highs and lows); only those
     confirmed by df's last candle are used, so the result is identical to pivots=None."""
-    n, lb = len(df), rules["pivot"]
+    n, lb, fl = len(df), rules["pivot"], rules["flag_pivot"]
     first = max(0, n - rules["lookback"])
+    since = max(first, n - 1 - rules["flag_bars"][1])   # no flag's pole end is older than this
     if pivots is None:
         s = max(0, first - lb)                      # lb bars before the window, so its first pivots are found too
         hi, lo = swing_points(df.iloc[s:], lb)
-        pivots = {"hi": [p + s for p in hi], "lo": [p + s for p in lo]}
+        f = max(0, since - fl)
+        fhi, flo = swing_points(df.iloc[f:], fl)
+        pivots = {"hi": [p + s for p in hi], "lo": [p + s for p in lo], "fhi": [p + f for p in fhi], "flo": [p + f for p in flo]}
     hi, lo = ([p for p in pivots[k] if first <= p <= n - 1 - lb] for k in ("hi", "lo"))
+    fhi, flo = ([p for p in pivots[k] if since <= p <= n - 1 - fl] for k in ("fhi", "flo"))
     # fitted once with 2 touches and shared: the 3-touch diagonals are a filter of the same list
     ups, downs = fit_lines(df, hi, True, 2, rules, first), fit_lines(df, lo, False, 2, rules, first)
     return [d for d in (_diagonal(df, ups, lo, True, rules),
                         _diagonal(df, downs, hi, False, rules),
-                        _triangle(df, ups, downs, rules)) if d]
+                        _triangle(df, ups, downs, rules)) if d] + _flags(df, fhi, flo, rules)
 
 
 def _break_bar(close, atr, line, upper, rules):
@@ -768,12 +772,79 @@ def _triangle(df, ups, downs, rules):
         return None
     u, d, side, state, level, stop = best
     sub = "ASCENDING" if abs(u["slope"]) <= flat else "DESCENDING" if abs(d["slope"]) <= flat else "SYMMETRICAL"
-    high, low = df["high"].values, df["low"].values
-    return {"kind": "triangle", "side": side, "state": state, "sub": sub,
-            "lines": [(l["touches"][0], l["pa"], last, float(line_at(l, last))) for l in (u, d)],
-            "anchors": (u["a"], u["b"], d["a"], d["b"]),
-            "touches": sorted([(b, float(high[b])) for b in u["touches"]] + [(b, float(low[b])) for b in d["touches"]]),
+    return {"kind": "triangle", "side": side, "state": state, "sub": sub, **_two_lines(df, u, d),
             "pole": None, "break_level": level, "stop_ref": stop, "captured_bar": last}
+
+
+def _two_lines(df, u, d):
+    """The lines, anchors and touches of a detection made of an upper line u and a lower line d."""
+    last, high, low = len(df) - 1, df["high"].values, df["low"].values
+    return {"lines": [(l["touches"][0], l["pa"], last, float(line_at(l, last))) for l in (u, d)],
+            "anchors": (u["a"], u["b"], d["a"], d["b"]),
+            "touches": sorted([(b, float(high[b])) for b in u["touches"]] + [(b, float(low[b])) for b in d["touches"]])}
+
+
+def _flags(df, fhi, flo, rules):
+    """The bull flag and the bear flag standing on df's last candle, at most
+    one of each. `fhi` / `flo` are the 2/2 swing highs and lows: a bull pole
+    ends on a swing high, a bear pole on a swing low. Poles are tried newest
+    first and the first one whose flag passes every rule and is forming or
+    just broken out is reported, so a dead or failed flag does not hide an
+    older live one. The cheap rules (length, pole size, give-back, volume)
+    run before any line is fitted. A bear flag is the same picture upside
+    down."""
+    last = len(df) - 1
+    f0, f1 = rules["flag_bars"]
+    if not any(f0 <= last - h <= f1 for h in fhi + flo):
+        return []                                       # no pole can end here: skip reading the columns
+    high, low, close, atr, vol = (df[k].values for k in ("high", "low", "close", "atr", "volume"))
+    a = float(atr[last])
+    if not (np.isfinite(a) and a > 0):
+        return []
+    out = []
+    for bull, ends, opp in ((True, fhi, flo), (False, flo, fhi)):
+        s = 1 if bull else -1
+        top, bot = (high, low) if bull else (low, high)
+        for h in sorted(ends, reverse=True):
+            if not f0 <= last - h <= f1:
+                continue
+            w = max(0, h - rules["pole_bars"])
+            p0 = w + int(np.argmin(bot[w:h + 1]) if bull else np.argmax(bot[w:h + 1]))
+            height = s * (top[h] - bot[p0])
+            if not (atr[h] > 0 and height >= rules["pole_atr"] * atr[h]):      # False for a NaN ATR too
+                continue
+            far = bot[h:].min() if bull else bot[h:].max()                      # the flag's lowest low (highest high)
+            if not s * (top[h] - far) <= rules["flag_retrace"] * height:
+                continue
+            if not vol[h + 1:].mean() < vol[p0:h + 1].mean():
+                continue
+            # the edge is broken to go with the pole, the base kills the flag; the base is fitted only for a usable edge
+            edges = fit_lines(df, ends, bull, 2, rules, h)
+            bases = fit_lines(df, opp, not bull, 2, rules, h) if edges and s * edges[0]["slope"] <= 0 else []
+            if not bases:
+                continue
+            edge, base = edges[0], bases[0]
+            e, b = edge["slope"], base["slope"]
+            if s * b > 0 or abs(e - b) > rules["flag_parallel"] * max(abs(e), abs(b), rules["flat_atr"] * a):
+                continue
+            if _break_bar(close, atr, base, not bull, rules) is not None:
+                continue
+            level, j = line_at(edge, last), _break_bar(close, atr, edge, bull, rules)
+            if j is None:
+                if s * (close[last] - level) > 0 or s * (close[last] - line_at(base, last)) < 0:
+                    continue
+                state = "forming"
+            elif j <= last - rules["break_bars"]:       # broke out long ago: the flag is dead
+                continue
+            else:
+                state = "broke out"
+            stop = _min_risk(far - s * rules["stop_atr"] * a, close[last], a, bull, rules)
+            u, d = (edge, base) if bull else (base, edge)
+            out.append({"kind": "flag", "side": "bullish" if bull else "bearish", "state": state, "sub": None,
+                        **_two_lines(df, u, d), "pole": (p0, float(bot[p0]), h, float(top[h])),
+                        "break_level": float(level), "stop_ref": float(stop), "captured_bar": last})
+            break
+    return out
 
 
 def px(v):

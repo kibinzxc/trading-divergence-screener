@@ -53,7 +53,7 @@ RESIST_BREAK = RESIST + [(73, 105)]                                             
 SUPPORT = [(0, 97), (8, 95), (18, 104), (30, 99.4), (40, 109), (52, 103.8), (62, 112.5), (71, 107.7)]     # at the line; touches 8, 30, 52
 TRIANGLE = [(0, 90), (15, 104), (25, 94), (35, 102), (45, 96), (55, 100), (61, 98.4)]                     # forming, symmetrical
 FLAG = [(0, 100), (10, 101), (20, 99.5), (30, 100), (40, 118), (45, 113), (50, 116.5), (55, 111.5), (60, 115), (65, 110), (68, 113)]  # forming
-FLAG_BREAK = FLAG + [(71, 117)]
+FLAG_BREAK = FLAG + [(70, 117)]                                                                           # breaks at 69; 30 candles after the pole
 
 
 def flag_volume(n):

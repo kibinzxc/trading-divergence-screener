@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import macd_divergence_screener_v5 as m  # noqa: E402
-from tests.helpers import RESIST, RESIST_BREAK, SUPPORT, TRIANGLE, zigzag_df  # noqa: E402
+from tests.helpers import FLAG, FLAG_BREAK, RESIST, RESIST_BREAK, SUPPORT, TRIANGLE, flag_volume, zigzag_df  # noqa: E402
 
 
 class Lines(unittest.TestCase):
@@ -166,6 +166,62 @@ class Triangles(unittest.TestCase):
         # last candle is 93% of the way, but the window is judged on the break candle
         p = one(zigzag_df(TRIANGLE[:-1] + [(65, 98.5), (66, 100.2), (68, 101)]), "triangle")
         self.assertEqual((p["side"], p["state"], p["captured_bar"]), ("bullish", "broke out", 68))
+
+
+def flag_df(points, **kw):
+    n = points[-1][0] + 1
+    return zigzag_df(points, volume=flag_volume(n), **kw)
+
+
+class Flags(unittest.TestCase):
+    def test_bull_flag_forming(self):
+        df = flag_df(FLAG)
+        p = one(df, "flag")
+        self.assertEqual((p["side"], p["state"]), ("bullish", "forming"))
+        self.assertEqual((p["pole"][0], p["pole"][2]), (30, 40))
+        self.assertEqual([b for b, _ in p["touches"]], [40, 45, 50, 55, 60, 65])
+        self.assertLess(p["stop_ref"], df["low"].iloc[65])
+        self.assertGreater(p["break_level"], df["close"].iloc[-1])
+
+    def test_bull_flag_broke_out(self):
+        self.assertEqual(one(flag_df(FLAG_BREAK), "flag")["state"], "broke out")
+
+    def test_bear_flag_is_the_mirror(self):
+        mirror = [(b, 200 - p) for b, p in FLAG]
+        p = one(flag_df(mirror), "flag")
+        self.assertEqual((p["side"], p["state"]), ("bearish", "forming"))
+
+    def test_not_a_flag(self):
+        cases = {
+            "volume not lower than the pole": zigzag_df(FLAG),                                      # flat volume
+            "gives back more than half": flag_df(FLAG[:5] + [(45, 111), (50, 115), (55, 108), (60, 112), (65, 105), (68, 106.5)]),  # 13.4 of 18.4
+            "pole too small": flag_df([(b, 100 + (p - 100) / 8) for b, p in FLAG], wick=0.025),     # 2.3 ATR; wicks shrunk too
+            "too long": flag_df(FLAG[:-1] + [(70, 113.5), (75, 110)]),                              # 35 candles after the pole
+        }
+        for why, df in cases.items():
+            self.assertNotIn("flag", [k for k, _, _ in kinds(df)], why)
+        relaxed = {                                     # each case is a flag once only its named rule is relaxed
+            "volume not lower than the pole": (flag_df(FLAG), {}),
+            "gives back more than half": (cases["gives back more than half"], {"flag_retrace": 1.0}),
+            "pole too small": (cases["pole too small"], {"pole_atr": 2.0}),
+            "too long": (cases["too long"], {"flag_bars": (5, 35)}),
+        }
+        for why, (df, loose) in relaxed.items():
+            self.assertIn("flag", [k for k, _, _ in kinds(df, rules={**m.PATTERN, **loose})], why)
+
+    def test_same_candles_same_answer_with_or_without_given_pivots(self):
+        df = flag_df(FLAG_BREAK)
+        hi, lo = m.swing_points(df, 5)
+        fhi, flo = m.swing_points(df, 2)
+        piv = {"hi": hi, "lo": lo, "fhi": fhi, "flo": flo}
+        for i in range(44, len(df)):
+            self.assertEqual(m.detect_patterns(df.iloc[:i + 1], pivots=piv), m.detect_patterns(df.iloc[:i + 1]), i)
+
+    def test_fixtures_do_not_bleed_into_each_other(self):
+        self.assertEqual({k for k, _, _ in kinds(flag_df(FLAG))}, {"flag"})
+        self.assertEqual({k for k, _, _ in kinds(zigzag_df(TRIANGLE))}, {"triangle"})
+        self.assertEqual({k for k, _, _ in kinds(zigzag_df(RESIST))}, {"resistance"})
+        self.assertEqual({k for k, _, _ in kinds(zigzag_df(SUPPORT))}, {"support"})
 
 
 if __name__ == "__main__":

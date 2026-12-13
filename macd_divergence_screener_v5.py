@@ -2615,6 +2615,94 @@ replayed, and neither are the scan's pair filters: the weekly volume floor, the 
 and the spread / OI thin-coin filters (pairs are the most liquid now). Funding is not replayed.""")
 
 
+def building_replay(df, min_weekly=DEFAULT_MIN_WEEKLY_VOL):
+    """Replay the movers rules on completed daily bars. Day i is classified once,
+    from df.iloc[:i + 1] only. A quiet day (not a mover) that passes the weekly
+    volume gate is kept with its BUILDING tag, if any, and whether day i + 1 was a
+    mover and a strong mover (volume spike and range expansion together)."""
+    close = df["close"].values.astype(float)
+    days = {}
+    for i in range(MOVER_LOOKBACK_D + 1, len(df)):
+        view = df.iloc[:i + 1]
+        a = analyse_mover(view, close[i])
+        q, flags, _ = classify_mover(a)
+        # shortcut: candle volume is read as coins, true on Binance and Bybit only; scale by contractSize to add OKX
+        gate = float((view["volume"] * view["close"]).iloc[-7:].sum()) >= min_weekly
+        days[i] = (q, flags, classify_mover(a, thin=True)[0], gate)
+    return [{"time": df.index[i], "flag": flags[-1] if is_building(flags) else None,
+             "mover1": days[i + 1][0], "strong1": days[i + 1][2]}
+            for i, (q, flags, _, gate) in days.items() if gate and not q and i + 1 in days]
+
+
+def building_stats(records):
+    """Share of records followed by a mover / strong mover day, in %. Below
+    BT_MIN_N only the count is returned."""
+    n = len(records)
+    if n < BT_MIN_N:
+        return {"n": n}
+    return {"n": n, "mover1": round(100 * sum(r["mover1"] for r in records) / n, 1),
+            "strong1": round(100 * sum(r["strong1"] for r in records) / n, 1)}
+
+
+def run_building_backtest(exid="binance", n_pairs=150, symbols=()):
+    """Replay the movers rules day by day on the most liquid pairs and print how
+    often quiet, BUILDING and BUILDING AT HIGHS days are followed by a mover day,
+    earlier 70% of dates next to the later 30%."""
+    if exid == "okx":
+        print("--backtest-building runs on Binance and Bybit only: OKX candle volume is in contracts, not coins.")
+        return
+    ex = make_exchange(exid)
+    mkts = ex.load_markets()
+    limiter = RateLimiter(SPEED["safe"]["rps"][exid])
+    perps = usdt_perps(mkts)
+    if symbols:
+        pairs = [s for s in perps if s.split("/")[0] in symbols]
+        if not pairs:
+            print(f"No matching USDT perps on {exid.upper()}.")
+            return
+    else:
+        tickers = ex.fetch_tickers()
+        pairs = sorted(perps, key=lambda s: usd_volume(tickers.get(s)) or 0, reverse=True)[:n_pairs]
+
+    recs = []
+    for n, sym in enumerate(pairs, 1):
+        df = drop_forming_candle(fetch_df_deep(ex, limiter, sym, "1d", 1000), 1440)
+        got = building_replay(df) if df is not None and len(df) >= MOVER_LOOKBACK_D + 3 else []
+        recs += got
+        # Some tickers have non-ASCII names; a redirected Windows console cannot print them.
+        print(f"[{n}/{len(pairs)}] {sym.encode('ascii', 'replace').decode()}: {len(got)} day(s)")
+    if not recs:
+        print("No quiet days to measure.")
+        return
+
+    cut = pd.Series([r["time"] for r in recs]).quantile(BT_IN_SAMPLE)
+
+    def half(rs):
+        s = building_stats(rs)
+        if "mover1" not in s:
+            return f"{s['n']:>7}  insufficient".ljust(50)
+        return f"{s['n']:>7}{s['mover1']:>18.1f}{s['strong1']:>25.1f}"
+
+    cols = f"{'n':>7}{'mover next day %':>18}{'strong mover next day %':>25}"
+    print(f"\nBUILDING, {len(recs)} quiet days on {len(pairs)} pairs ({exid.upper()}), split at {cut:%Y-%m-%d}")
+    print(f"{'':<24}{'earlier (first 70% of dates)':<50} | later (last 30%)")
+    print(f"{'flag on day D':<24}{cols:<50} | {cols}")
+    for label, keep in (("All quiet days", lambda r: True),
+                        ("BUILDING (either tag)", lambda r: r["flag"] is not None),
+                        ("BUILDING AT HIGHS", lambda r: r["flag"] == "BUILDING AT HIGHS")):
+        g = [r for r in recs if keep(r)]
+        print(f"{label:<24}{half([r for r in g if r['time'] < cut])} | "
+              f"{half([r for r in g if r['time'] >= cut])}")
+    print(f"""
+A quiet day is a completed daily bar that passes the ${DEFAULT_MIN_WEEKLY_VOL / 1e6:.0f}M / 7-day volume gate and is not
+a mover. Mover next day = day D+1 qualifies on the Movers tab rules; strong = volume spike
+and range expansion on D+1 together. BUILDING: 3-day volume >= {MOVER_BUILD_MULT}x the {MOVER_LOOKBACK_D}-day average;
+AT HIGHS: also in the top {100 - MOVER_BUILD_POS}% of the {MOVER_LOOKBACK_D}-day range. Fewer than {BT_MIN_N} -> insufficient.
+
+Known gaps: only coins liquid today (survivorship), the scan's thin-coin filters are not
+replayed, and no direction is measured.""")
+
+
 # ── State persistence ──────────────────────────────────────────────────────────
 def save_state():
     try:
@@ -5439,15 +5527,19 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="MACD wave divergence screener")
     ap.add_argument("--backtest", action="store_true",
                     help="replay the stored history and print win rates instead of starting the dashboard")
+    ap.add_argument("--backtest-building", action="store_true",
+                    help="measure how often BUILDING coins become movers the next day")
     ap.add_argument("--exchange", default="binance", choices=sorted(ALLOWED_EXCHANGES))
-    ap.add_argument("--pairs", type=int, default=30, help="backtest the N most liquid pairs")
+    ap.add_argument("--pairs", type=int, default=30,
+                    help="backtest the N most liquid pairs (the BUILDING numbers in the docs used 150)")
     ap.add_argument("--symbols", default="", help="backtest exactly these, e.g. BTC,ETH")
     ap.add_argument("--strictness", default="balanced", choices=sorted(STRICTNESS))
     args = ap.parse_args()
-    if args.backtest:
-        run_backtest(args.exchange, args.pairs,
-                     {s.strip().upper() for s in args.symbols.split(",") if s.strip()},
-                     args.strictness)
+    symbols = {s.strip().upper() for s in args.symbols.split(",") if s.strip()}
+    if args.backtest_building:
+        run_building_backtest(args.exchange, args.pairs, symbols)
+    elif args.backtest:
+        run_backtest(args.exchange, args.pairs, symbols, args.strictness)
     else:
         load_dotenv()     # JBLANKED_API_KEY from .env, if there is one
         load_state()      # restore the last scan so the dashboard isn't amnesiac

@@ -1,224 +1,231 @@
-[1/150] BTC/USDT:USDT: 80 pattern(s)
-[2/150] ETH/USDT:USDT: 76 pattern(s)
-[3/150] SOL/USDT:USDT: 67 pattern(s)
-[4/150] ZEC/USDT:USDT: 66 pattern(s)
-[5/150] EDEN/USDT:USDT: 87 pattern(s)
-[6/150] INIT/USDT:USDT: 58 pattern(s)
-[7/150] BTW/USDT:USDT: 56 pattern(s)
-[8/150] AT/USDT:USDT: 81 pattern(s)
-[9/150] XRP/USDT:USDT: 83 pattern(s)
-[10/150] HYPE/USDT:USDT: 74 pattern(s)
-[11/150] POWER/USDT:USDT: 84 pattern(s)
-[12/150] RIVER/USDT:USDT: 63 pattern(s)
-[13/150] BNB/USDT:USDT: 73 pattern(s)
-[14/150] DOGE/USDT:USDT: 78 pattern(s)
-[15/150] 1000000MOG/USDT:USDT: 79 pattern(s)
-[16/150] ICNT/USDT:USDT: 51 pattern(s)
-[17/150] FIGHT/USDT:USDT: 73 pattern(s)
-[18/150] EVAA/USDT:USDT: 49 pattern(s)
-[19/150] 1000PEPE/USDT:USDT: 84 pattern(s)
-[20/150] NEAR/USDT:USDT: 74 pattern(s)
-[21/150] TAIKO/USDT:USDT: 81 pattern(s)
-[22/150] ENA/USDT:USDT: 68 pattern(s)
-[23/150] UNI/USDT:USDT: 85 pattern(s)
-[24/150] ETC/USDT:USDT: 61 pattern(s)
-[25/150] STRK/USDT:USDT: 60 pattern(s)
-[26/150] SKYAI/USDT:USDT: 60 pattern(s)
-[27/150] LTC/USDT:USDT: 66 pattern(s)
-[28/150] AAVE/USDT:USDT: 70 pattern(s)
-[29/150] EUL/USDT:USDT: 81 pattern(s)
-[30/150] JOE/USDT:USDT: 70 pattern(s)
-[31/150] ADA/USDT:USDT: 80 pattern(s)
-[32/150] WLD/USDT:USDT: 83 pattern(s)
-[33/150] KAIA/USDT:USDT: 83 pattern(s)
-[34/150] CFX/USDT:USDT: 65 pattern(s)
-[35/150] LINK/USDT:USDT: 71 pattern(s)
-[36/150] BARD/USDT:USDT: 53 pattern(s)
-[37/150] SUI/USDT:USDT: 77 pattern(s)
-[38/150] XMR/USDT:USDT: 81 pattern(s)
-[39/150] PIEVERSE/USDT:USDT: 75 pattern(s)
-[40/150] TNSR/USDT:USDT: 82 pattern(s)
-[41/150] PUMP/USDT:USDT: 61 pattern(s)
-[42/150] SHELL/USDT:USDT: 65 pattern(s)
-[43/150] FIL/USDT:USDT: 75 pattern(s)
-[44/150] TRUMP/USDT:USDT: 70 pattern(s)
-[45/150] AVAX/USDT:USDT: 89 pattern(s)
-[46/150] PONS/USDT:USDT: 32 pattern(s)
-[47/150] XPL/USDT:USDT: 57 pattern(s)
-[48/150] ARB/USDT:USDT: 66 pattern(s)
-[49/150] DATAIP/USDT:USDT: 56 pattern(s)
-[50/150] TAO/USDT:USDT: 77 pattern(s)
-[51/150] ACT/USDT:USDT: 83 pattern(s)
-[52/150] GIGGLE/USDT:USDT: 83 pattern(s)
-[53/150] XLM/USDT:USDT: 85 pattern(s)
-[54/150] ARK/USDT:USDT: 55 pattern(s)
-[55/150] ALGO/USDT:USDT: 70 pattern(s)
-[56/150] MON/USDT:USDT: 81 pattern(s)
-[57/150] WLFI/USDT:USDT: 78 pattern(s)
-[58/150] BCH/USDT:USDT: 74 pattern(s)
-[59/150] QNT/USDT:USDT: 66 pattern(s)
-[60/150] SQD/USDT:USDT: 82 pattern(s)
-[61/150] VVV/USDT:USDT: 64 pattern(s)
-[62/150] PREDICT/USDT:USDT: 32 pattern(s)
-[63/150] LIT/USDT:USDT: 56 pattern(s)
-[64/150] TRX/USDT:USDT: 52 pattern(s)
-[65/150] DOT/USDT:USDT: 59 pattern(s)
-[66/150] SAPIEN/USDT:USDT: 77 pattern(s)
-[67/150] INJ/USDT:USDT: 60 pattern(s)
-[68/150] O/USDT:USDT: 62 pattern(s)
-[69/150] IDOL/USDT:USDT: 74 pattern(s)
-[70/150] PORTAL/USDT:USDT: 73 pattern(s)
-[71/150] ONDO/USDT:USDT: 77 pattern(s)
-[72/150] HEI/USDT:USDT: 90 pattern(s)
-[73/150] ZETA/USDT:USDT: 59 pattern(s)
-[74/150] CKB/USDT:USDT: 68 pattern(s)
-[75/150] BLESS/USDT:USDT: 82 pattern(s)
-[76/150] IOTX/USDT:USDT: 62 pattern(s)
-[77/150] TIA/USDT:USDT: 88 pattern(s)
-[78/150] ASTER/USDT:USDT: 84 pattern(s)
-[79/150] DYM/USDT:USDT: 81 pattern(s)
-[80/150] MANTRA/USDT:USDT: 75 pattern(s)
-[81/150] FET/USDT:USDT: 74 pattern(s)
-[82/150] TRUTH/USDT:USDT: 79 pattern(s)
-[83/150] UMA/USDT:USDT: 62 pattern(s)
-[84/150] ENS/USDT:USDT: 60 pattern(s)
-[85/150] APT/USDT:USDT: 54 pattern(s)
-[86/150] FARTCOIN/USDT:USDT: 67 pattern(s)
-[87/150] KITE/USDT:USDT: 71 pattern(s)
-[88/150] WOO/USDT:USDT: 38 pattern(s)
-[89/150] ALLO/USDT:USDT: 69 pattern(s)
-[90/150] ETHFI/USDT:USDT: 77 pattern(s)
-[91/150] HBAR/USDT:USDT: 58 pattern(s)
-[92/150] MOVR/USDT:USDT: 69 pattern(s)
-[93/150] OP/USDT:USDT: 63 pattern(s)
-[94/150] ZRO/USDT:USDT: 55 pattern(s)
-[95/150] PENGU/USDT:USDT: 79 pattern(s)
-[96/150] AKE/USDT:USDT: 76 pattern(s)
-[97/150] 1000SHIB/USDT:USDT: 72 pattern(s)
-[98/150] FF/USDT:USDT: 66 pattern(s)
-[99/150] JUP/USDT:USDT: 58 pattern(s)
-[100/150] UB/USDT:USDT: 67 pattern(s)
-[101/150] AGT/USDT:USDT: 74 pattern(s)
-[102/150] CC/USDT:USDT: 69 pattern(s)
-[103/150] 1000FLOKI/USDT:USDT: 71 pattern(s)
-[104/150] GOAT/USDT:USDT: 72 pattern(s)
-[105/150] ZAMA/USDT:USDT: 72 pattern(s)
-[106/150] BIRB/USDT:USDT: 84 pattern(s)
-[107/150] ICP/USDT:USDT: 76 pattern(s)
-[108/150] KAS/USDT:USDT: 76 pattern(s)
-[109/150] MARSCOIN/USDT:USDT: 37 pattern(s)
-[110/150] CAP/USDT:USDT: 67 pattern(s)
-[111/150] BABY/USDT:USDT: 65 pattern(s)
-[112/150] USELESS/USDT:USDT: 62 pattern(s)
-[113/150] CRV/USDT:USDT: 69 pattern(s)
-[114/150] ATOM/USDT:USDT: 76 pattern(s)
-[115/150] APE/USDT:USDT: 76 pattern(s)
-[116/150] PROM/USDT:USDT: 86 pattern(s)
-[117/150] AERO/USDT:USDT: 61 pattern(s)
-[118/150] SAGA/USDT:USDT: 78 pattern(s)
-[119/150] DASH/USDT:USDT: 83 pattern(s)
-[120/150] GMT/USDT:USDT: 80 pattern(s)
-[121/150] MUBARAK/USDT:USDT: 75 pattern(s)
-[122/150] BOME/USDT:USDT: 66 pattern(s)
-[123/150] SKY/USDT:USDT: 59 pattern(s)
-[124/150] SYN/USDT:USDT: 70 pattern(s)
-[125/150] MMT/USDT:USDT: 63 pattern(s)
-[126/150] PARTI/USDT:USDT: 72 pattern(s)
-[127/150] 1000BONK/USDT:USDT: 66 pattern(s)
-[128/150] TAG/USDT:USDT: 69 pattern(s)
-[129/150] NIGHT/USDT:USDT: 54 pattern(s)
-[130/150] SENT/USDT:USDT: 71 pattern(s)
-[131/150] ZK/USDT:USDT: 60 pattern(s)
-[132/150] SPK/USDT:USDT: 58 pattern(s)
-[133/150] STABLE/USDT:USDT: 86 pattern(s)
-[134/150] MORPHO/USDT:USDT: 75 pattern(s)
-[135/150] LDO/USDT:USDT: 72 pattern(s)
-[136/150] NMR/USDT:USDT: 68 pattern(s)
-[137/150] SEI/USDT:USDT: 86 pattern(s)
-[138/150] BERA/USDT:USDT: 75 pattern(s)
-[139/150] PENDLE/USDT:USDT: 83 pattern(s)
-[140/150] CHILLGUY/USDT:USDT: 80 pattern(s)
-[141/150] GUA/USDT:USDT: 83 pattern(s)
-[142/150] CLANKER/USDT:USDT: 67 pattern(s)
-[143/150] GRAM/USDT:USDT: 53 pattern(s)
-[144/150] WIF/USDT:USDT: 69 pattern(s)
-[145/150] RENDER/USDT:USDT: 80 pattern(s)
-[146/150] OPEN/USDT:USDT: 75 pattern(s)
-[147/150] MEME/USDT:USDT: 67 pattern(s)
-[148/150] ELSA/USDT:USDT: 80 pattern(s)
-[149/150] CAKE/USDT:USDT: 62 pattern(s)
-[150/150] VIRTUAL/USDT:USDT: 68 pattern(s)
+[1/150] BTC/USDT:USDT: 147 pattern(s)
+[2/150] ETH/USDT:USDT: 142 pattern(s)
+[3/150] SOL/USDT:USDT: 120 pattern(s)
+[4/150] ZEC/USDT:USDT: 132 pattern(s)
+[5/150] EDEN/USDT:USDT: 149 pattern(s)
+[6/150] INIT/USDT:USDT: 128 pattern(s)
+[7/150] BTW/USDT:USDT: 128 pattern(s)
+[8/150] AT/USDT:USDT: 154 pattern(s)
+[9/150] XRP/USDT:USDT: 143 pattern(s)
+[10/150] HYPE/USDT:USDT: 130 pattern(s)
+[11/150] RIVER/USDT:USDT: 142 pattern(s)
+[12/150] POWER/USDT:USDT: 136 pattern(s)
+[13/150] BNB/USDT:USDT: 147 pattern(s)
+[14/150] ICNT/USDT:USDT: 111 pattern(s)
+[15/150] DOGE/USDT:USDT: 150 pattern(s)
+[16/150] FIGHT/USDT:USDT: 147 pattern(s)
+[17/150] TAIKO/USDT:USDT: 143 pattern(s)
+[18/150] 1000000MOG/USDT:USDT: 142 pattern(s)
+[19/150] EVAA/USDT:USDT: 132 pattern(s)
+[20/150] 1000PEPE/USDT:USDT: 153 pattern(s)
+[21/150] NEAR/USDT:USDT: 130 pattern(s)
+[22/150] ENA/USDT:USDT: 136 pattern(s)
+[23/150] STRK/USDT:USDT: 134 pattern(s)
+[24/150] ETC/USDT:USDT: 131 pattern(s)
+[25/150] UNI/USDT:USDT: 156 pattern(s)
+[26/150] LTC/USDT:USDT: 128 pattern(s)
+[27/150] SKYAI/USDT:USDT: 120 pattern(s)
+[28/150] EUL/USDT:USDT: 150 pattern(s)
+[29/150] JOE/USDT:USDT: 135 pattern(s)
+[30/150] AAVE/USDT:USDT: 116 pattern(s)
+[31/150] CFX/USDT:USDT: 136 pattern(s)
+[32/150] WLD/USDT:USDT: 152 pattern(s)
+[33/150] ADA/USDT:USDT: 132 pattern(s)
+[34/150] LINK/USDT:USDT: 138 pattern(s)
+[35/150] BARD/USDT:USDT: 131 pattern(s)
+[36/150] XMR/USDT:USDT: 135 pattern(s)
+[37/150] SUI/USDT:USDT: 130 pattern(s)
+[38/150] PIEVERSE/USDT:USDT: 135 pattern(s)
+[39/150] SHELL/USDT:USDT: 127 pattern(s)
+[40/150] TRUMP/USDT:USDT: 147 pattern(s)
+[41/150] PUMP/USDT:USDT: 134 pattern(s)
+[42/150] FIL/USDT:USDT: 137 pattern(s)
+[43/150] KAIA/USDT:USDT: 135 pattern(s)
+[44/150] AVAX/USDT:USDT: 148 pattern(s)
+[45/150] XPL/USDT:USDT: 146 pattern(s)
+[46/150] PONS/USDT:USDT: 88 pattern(s)
+[47/150] TNSR/USDT:USDT: 155 pattern(s)
+[48/150] SAPIEN/USDT:USDT: 147 pattern(s)
+[49/150] ACT/USDT:USDT: 135 pattern(s)
+[50/150] O/USDT:USDT: 117 pattern(s)
+[51/150] ARB/USDT:USDT: 127 pattern(s)
+[52/150] TAO/USDT:USDT: 139 pattern(s)
+[53/150] DATAIP/USDT:USDT: 102 pattern(s)
+[54/150] ALGO/USDT:USDT: 146 pattern(s)
+[55/150] ARK/USDT:USDT: 126 pattern(s)
+[56/150] XLM/USDT:USDT: 139 pattern(s)
+[57/150] PREDICT/USDT:USDT: 54 pattern(s)
+[58/150] GIGGLE/USDT:USDT: 123 pattern(s)
+[59/150] SQD/USDT:USDT: 136 pattern(s)
+[60/150] WLFI/USDT:USDT: 155 pattern(s)
+[61/150] MON/USDT:USDT: 157 pattern(s)
+[62/150] BCH/USDT:USDT: 141 pattern(s)
+[63/150] DOT/USDT:USDT: 126 pattern(s)
+[64/150] LIT/USDT:USDT: 124 pattern(s)
+[65/150] TRX/USDT:USDT: 109 pattern(s)
+[66/150] TRUTH/USDT:USDT: 144 pattern(s)
+[67/150] QNT/USDT:USDT: 126 pattern(s)
+[68/150] VVV/USDT:USDT: 132 pattern(s)
+[69/150] HEI/USDT:USDT: 160 pattern(s)
+[70/150] CKB/USDT:USDT: 127 pattern(s)
+[71/150] INJ/USDT:USDT: 131 pattern(s)
+[72/150] PORTAL/USDT:USDT: 150 pattern(s)
+[73/150] ONDO/USDT:USDT: 133 pattern(s)
+[74/150] ZETA/USDT:USDT: 128 pattern(s)
+[75/150] IDOL/USDT:USDT: 145 pattern(s)
+[76/150] IOTX/USDT:USDT: 116 pattern(s)
+[77/150] MANTRA/USDT:USDT: 136 pattern(s)
+[78/150] BLESS/USDT:USDT: 174 pattern(s)
+[79/150] ASTER/USDT:USDT: 144 pattern(s)
+[80/150] TIA/USDT:USDT: 161 pattern(s)
+[81/150] FET/USDT:USDT: 132 pattern(s)
+[82/150] ENS/USDT:USDT: 153 pattern(s)
+[83/150] APT/USDT:USDT: 117 pattern(s)
+[84/150] UMA/USDT:USDT: 129 pattern(s)
+[85/150] DYM/USDT:USDT: 147 pattern(s)
+[86/150] KITE/USDT:USDT: 140 pattern(s)
+[87/150] FARTCOIN/USDT:USDT: 135 pattern(s)
+[88/150] MOVR/USDT:USDT: 134 pattern(s)
+[89/150] ALLO/USDT:USDT: 122 pattern(s)
+[90/150] HBAR/USDT:USDT: 130 pattern(s)
+[91/150] OP/USDT:USDT: 121 pattern(s)
+[92/150] ZRO/USDT:USDT: 118 pattern(s)
+[93/150] AKE/USDT:USDT: 137 pattern(s)
+[94/150] WOO/USDT:USDT: 124 pattern(s)
+[95/150] BIRB/USDT:USDT: 140 pattern(s)
+[96/150] 1000SHIB/USDT:USDT: 139 pattern(s)
+[97/150] PENGU/USDT:USDT: 137 pattern(s)
+[98/150] ETHFI/USDT:USDT: 146 pattern(s)
+[99/150] FF/USDT:USDT: 109 pattern(s)
+[100/150] AGT/USDT:USDT: 143 pattern(s)
+[101/150] JUP/USDT:USDT: 121 pattern(s)
+[102/150] MIRA/USDT:USDT: 137 pattern(s)
+[103/150] 1000FLOKI/USDT:USDT: 151 pattern(s)
+[104/150] ZAMA/USDT:USDT: 140 pattern(s)
+[105/150] CAP/USDT:USDT: 124 pattern(s)
+[106/150] ICP/USDT:USDT: 139 pattern(s)
+[107/150] KAS/USDT:USDT: 144 pattern(s)
+[108/150] MARSCOIN/USDT:USDT: 76 pattern(s)
+[109/150] GOAT/USDT:USDT: 138 pattern(s)
+[110/150] BABY/USDT:USDT: 123 pattern(s)
+[111/150] USELESS/USDT:USDT: 125 pattern(s)
+[112/150] CRV/USDT:USDT: 149 pattern(s)
+[113/150] CLANKER/USDT:USDT: 129 pattern(s)
+[114/150] ATOM/USDT:USDT: 139 pattern(s)
+[115/150] UB/USDT:USDT: 146 pattern(s)
+[116/150] APE/USDT:USDT: 154 pattern(s)
+[117/150] CC/USDT:USDT: 124 pattern(s)
+[118/150] PROM/USDT:USDT: 139 pattern(s)
+[119/150] SAGA/USDT:USDT: 137 pattern(s)
+[120/150] GMT/USDT:USDT: 145 pattern(s)
+[121/150] AERO/USDT:USDT: 141 pattern(s)
+[122/150] PARTI/USDT:USDT: 154 pattern(s)
+[123/150] DASH/USDT:USDT: 150 pattern(s)
+[124/150] BOME/USDT:USDT: 138 pattern(s)
+[125/150] MUBARAK/USDT:USDT: 140 pattern(s)
+[126/150] SYN/USDT:USDT: 140 pattern(s)
+[127/150] MMT/USDT:USDT: 123 pattern(s)
+[128/150] SENT/USDT:USDT: 131 pattern(s)
+[129/150] KOMA/USDT:USDT: 148 pattern(s)
+[130/150] SPK/USDT:USDT: 139 pattern(s)
+[131/150] SKY/USDT:USDT: 133 pattern(s)
+[132/150] NIGHT/USDT:USDT: 133 pattern(s)
+[133/150] 1000BONK/USDT:USDT: 151 pattern(s)
+[134/150] ZK/USDT:USDT: 135 pattern(s)
+[135/150] ELSA/USDT:USDT: 137 pattern(s)
+[136/150] TAG/USDT:USDT: 131 pattern(s)
+[137/150] MORPHO/USDT:USDT: 124 pattern(s)
+[138/150] STABLE/USDT:USDT: 159 pattern(s)
+[139/150] NMR/USDT:USDT: 146 pattern(s)
+[140/150] LDO/USDT:USDT: 131 pattern(s)
+[141/150] GUA/USDT:USDT: 148 pattern(s)
+[142/150] CHILLGUY/USDT:USDT: 153 pattern(s)
+[143/150] BERA/USDT:USDT: 139 pattern(s)
+[144/150] WIF/USDT:USDT: 146 pattern(s)
+[145/150] SEI/USDT:USDT: 131 pattern(s)
+[146/150] PENDLE/USDT:USDT: 138 pattern(s)
+[147/150] GRAM/USDT:USDT: 104 pattern(s)
+[148/150] RENDER/USDT:USDT: 126 pattern(s)
+[149/150] MEME/USDT:USDT: 135 pattern(s)
+[150/150] OPEN/USDT:USDT: 153 pattern(s)
 
-CHART PATTERNS, 10528 patterns on 150 pairs (BINANCE)
+CHART PATTERNS, 20318 patterns on 150 pairs (BINANCE)
 
-4H, split at 2026-10-07 00:00
+4H, split at 2026-10-04 16:00
                                           earlier 70% of patterns                                   | later 30% of patterns
 pattern, state                                n  win1R%  win2R%    avg1R    avg2R   nofee2R  stop%  |     n  win1R%  win2R%    avg1R    avg2R   nofee2R  stop%
-random entry, long                         5765    49.6    33.7    -0.04    -0.05     -0.01   3.61  |  2821    32.4    19.7    -0.38    -0.45     -0.41   3.99 
-random entry, short                        5765    47.2    30.4    -0.09    -0.15     -0.12   3.62  |  2821    65.5    50.4    +0.28    +0.46     +0.49   4.00 
-bear flag, broke out                         66    48.5    40.9    -0.02    -0.05     -0.03   8.25  |    34    58.8    47.1    +0.16    +0.19     +0.21   7.96 
-bull flag, broke out                         29  insufficient                                       |     4  insufficient                                      
-bear flag, forming                          143    51.7    35.7    +0.01    -0.05     -0.02   5.76  |    64    60.9    51.6    +0.17    +0.44     +0.47   4.82 
-bull flag, forming                           72    43.1    30.6    -0.18    -0.16     -0.12   4.81  |    25  insufficient                                      
-resistance line, at the line, short         386    46.9    29.3    -0.12    -0.19     -0.13   2.00  |   256    57.0    44.1    +0.09    +0.27     +0.32   2.29 
-resistance line, broke out, long            407    47.9    39.1    -0.06    -0.05     -0.03   7.32  |   264    24.2    18.9    -0.49    -0.54     -0.53   8.83 
-support line, at the line, long             334    48.8    35.0    -0.08    -0.00     +0.05   2.49  |    56    46.4    35.7    -0.12    +0.03     +0.07   2.78 
-support line, broke out, short              343    54.2    47.8    +0.02    -0.04     -0.03  10.47  |    72    69.4    63.9    +0.37    +0.54     +0.55  14.16 
-ascending triangle, broke out, short        152    55.9    49.3    +0.05    -0.01     +0.00  11.25  |    74    70.3    60.8    +0.44    +0.44     +0.46  13.60 
-ascending triangle, broke out, long          64    45.3    39.1    -0.07    +0.09     +0.10  10.92  |    11  insufficient                                      
+random entry, long                         5619    49.8    33.9    -0.04    -0.04     -0.00   3.65  |  2967    33.1    20.0    -0.37    -0.44     -0.41   3.96 
+random entry, short                        5619    46.9    30.0    -0.10    -0.17     -0.13   3.66  |  2967    64.7    49.9    +0.26    +0.45     +0.48   3.96 
+bear flag, broke out                         90    50.0    45.6    +0.03    +0.09     +0.11   8.31  |    40    55.0    45.0    +0.16    +0.12     +0.14   9.54 
+bull flag, broke out                         29  insufficient                                       |     5  insufficient                                      
+bear flag, forming                          220    56.4    39.1    +0.11    +0.04     +0.07   5.94  |    89    65.2    58.4    +0.27    +0.62     +0.64   7.23 
+bull flag, forming                           84    50.0    36.9    -0.02    +0.05     +0.08   4.86  |    44    27.3    13.6    -0.51    -0.68     -0.64   3.45 
+resistance line, at the line, short         688    47.2    30.4    -0.11    -0.15     -0.10   2.18  |   395    61.3    45.3    +0.18    +0.31     +0.36   2.38 
+resistance line, broke out, long            748    52.4    44.4    +0.05    +0.12     +0.14   8.59  |   398    30.2    21.9    -0.38    -0.45     -0.44   9.77 
+resistance line, near the line, short       766    47.9    33.3    -0.06    -0.15     -0.12   4.67  |   435    64.8    56.1    +0.28    +0.55     +0.58   5.04 
+support line, at the line, long             695    47.2    32.7    -0.11    -0.07     -0.02   2.65  |   191    40.8    28.8    -0.23    -0.18     -0.14   3.04 
+support line, broke out, short              694    51.7    47.8    -0.03    -0.06     -0.05  12.02  |   217    65.0    60.4    +0.26    +0.34     +0.35  17.90 
+support line, near the line, long           727    47.5    33.6    -0.07    -0.10     -0.07   5.37  |   187    39.6    24.1    -0.22    -0.33     -0.30   6.20 
+ascending triangle, broke out, short        219    49.8    44.7    -0.07    -0.12     -0.10  11.46  |    86    70.9    64.0    +0.43    +0.46     +0.47  11.08 
+ascending triangle, broke out, long          96    60.4    52.1    +0.22    +0.35     +0.36  10.61  |    19  insufficient                                      
 ascending triangle, forming               no trade: see where it went below                         | 
-descending triangle, broke out, short       112    51.8    47.3    -0.03    -0.06     -0.05  10.42  |   103    62.1    58.3    +0.25    +0.31     +0.32  11.61 
-descending triangle, broke out, long        232    51.7    41.8    +0.06    +0.05     +0.06   9.50  |    93    20.4    16.1    -0.56    -0.62     -0.61  11.80 
+descending triangle, broke out, short       151    52.3    50.3    +0.01    +0.05     +0.06  10.30  |   131    65.6    61.8    +0.27    +0.35     +0.36  11.46 
+descending triangle, broke out, long        335    46.6    39.1    -0.02    +0.03     +0.05   8.97  |   150    28.7    22.7    -0.41    -0.44     -0.43  11.05 
 descending triangle, forming              no trade: see where it went below                         | 
-symmetrical triangle, broke out, short      318    45.9    43.7    -0.12    -0.13     -0.12  10.75  |   134    63.4    57.5    +0.25    +0.25     +0.26  13.71 
-symmetrical triangle, broke out, long       247    53.8    44.1    +0.07    +0.08     +0.10   9.21  |    75    29.3    20.0    -0.37    -0.44     -0.42  11.09 
+symmetrical triangle, broke out, short      352    50.0    46.6    -0.05    -0.08     -0.06  10.78  |   160    64.4    60.6    +0.25    +0.34     +0.35  14.18 
+symmetrical triangle, broke out, long       275    52.4    45.5    +0.05    +0.12     +0.13  10.06  |   101    23.8    17.8    -0.50    -0.57     -0.56  10.89 
 symmetrical triangle, forming             no trade: see where it went below                         | 
 
 forming flags: where price went next          n  expected % other way %   neither %  |     n  expected % other way %   neither %
-bear flag, forming                          143        67.1        28.7         4.2  |    64        81.2        17.2         1.6
-bull flag, forming                           72        59.7        34.7         5.6  |    25  insufficient                      
+bear flag, forming                          220        68.6        28.6         2.7  |    89        77.5        19.1         3.4
+bull flag, forming                           84        54.8        41.7         3.6  |    44        45.5        54.5         0.0
 
 forming triangles: where price went next      n        up %      down %   neither %  |     n        up %      down %   neither %
-ascending triangle, forming                 151        31.1        67.5         1.3  |    44        18.2        79.5         2.3
-descending triangle, forming                254        65.0        31.1         3.9  |   153        45.1        49.7         5.2
-symmetrical triangle, forming               407        46.4        49.9         3.7  |   149        34.9        63.8         1.3
+ascending triangle, forming                 207        35.3        63.3         1.4  |    56        19.6        76.8         3.6
+descending triangle, forming                322        67.7        28.9         3.4  |   213        44.6        50.2         5.2
+symmetrical triangle, forming               438        47.3        48.2         4.6  |   146        36.3        61.6         2.1
 
-1H, split at 2026-11-27 14:18
+1H, split at 2026-11-27 13:00
                                           earlier 70% of patterns                                   | later 30% of patterns
 pattern, state                                n  win1R%  win2R%    avg1R    avg2R   nofee2R  stop%  |     n  win1R%  win2R%    avg1R    avg2R   nofee2R  stop%
-random entry, long                         6134    44.6    27.4    -0.18    -0.26     -0.19   1.88  |  2551    42.1    27.9    -0.21    -0.23     -0.17   2.68 
-random entry, short                        6134    51.4    36.5    -0.04    +0.02     +0.09   1.88  |  2551    55.1    40.9    +0.04    +0.16     +0.21   2.69 
-bear flag, broke out                         62    64.5    56.5    +0.23    +0.31     +0.34   6.84  |    22  insufficient                                      
-bull flag, broke out                         52    40.4    25.0    -0.19    -0.27     -0.24   3.44  |    10  insufficient                                      
-bear flag, forming                          119    61.3    43.7    +0.17    +0.18     +0.23   2.79  |    45    57.8    40.0    +0.11    +0.03     +0.07   3.90 
-bull flag, forming                          129    36.4    18.6    -0.34    -0.52     -0.46   1.95  |    37    56.8    43.2    +0.10    +0.17     +0.23   2.94 
-resistance line, at the line, short         445    48.3    33.9    -0.14    -0.09     +0.02   1.12  |   162    49.4    34.6    -0.10    -0.05     +0.04   1.47 
-resistance line, broke out, long            470    40.0    28.5    -0.22    -0.30     -0.26   4.34  |   173    49.7    41.6    +0.01    +0.03     +0.06   5.94 
-support line, at the line, long             227    36.6    25.1    -0.37    -0.35     -0.25   1.27  |   143    39.9    21.7    -0.29    -0.44     -0.35   1.56 
-support line, broke out, short              254    63.8    50.8    +0.26    +0.24     +0.27   5.87  |   148    58.1    48.0    +0.18    +0.15     +0.17   6.93 
-ascending triangle, broke out, short        181    55.8    47.5    +0.11    +0.14     +0.17   4.93  |    83    60.2    53.0    +0.26    +0.41     +0.43   7.51 
-ascending triangle, broke out, long          66    30.3    21.2    -0.40    -0.38     -0.35   4.55  |    24  insufficient                                      
+random entry, long                         5980    45.7    30.1    -0.15    -0.18     -0.11   1.90  |  2680    51.6    31.3    -0.02    -0.13     -0.07   2.60 
+random entry, short                        5980    50.0    34.6    -0.07    -0.04     +0.03   1.90  |  2680    44.6    32.6    -0.17    -0.09     -0.03   2.61 
+bear flag, broke out                         63    58.7    54.0    +0.12    +0.33     +0.35   6.52  |    23  insufficient                                      
+bull flag, broke out                         52    50.0    28.8    +0.01    -0.10     -0.06   3.14  |    10  insufficient                                      
+bear flag, forming                          141    56.0    41.8    +0.09    +0.15     +0.20   3.12  |    54    64.8    44.4    +0.24    +0.19     +0.24   4.84 
+bull flag, forming                          171    40.9    25.1    -0.24    -0.31     -0.25   1.93  |    54    55.6    44.4    +0.06    +0.20     +0.25   2.97 
+resistance line, at the line, short         808    50.0    33.0    -0.10    -0.11     -0.01   1.18  |   319    48.9    37.0    -0.11    +0.03     +0.11   1.49 
+resistance line, broke out, long            831    40.4    29.5    -0.21    -0.27     -0.24   4.85  |   318    50.0    40.3    +0.03    +0.01     +0.04   6.93 
+resistance line, near the line, short       866    55.0    40.3    +0.05    +0.11     +0.16   2.45  |   352    57.4    42.6    +0.11    +0.19     +0.24   3.06 
+support line, at the line, long             569    34.4    21.1    -0.41    -0.47     -0.37   1.35  |   295    45.1    25.4    -0.18    -0.32     -0.24   1.72 
+support line, broke out, short              587    64.4    55.0    +0.25    +0.31     +0.33   6.34  |   308    62.3    57.1    +0.21    +0.31     +0.34   7.53 
+support line, near the line, long           575    36.7    21.6    -0.32    -0.43     -0.37   2.70  |   280    47.5    31.8    -0.10    -0.15     -0.11   3.37 
+ascending triangle, broke out, short        259    59.5    49.8    +0.17    +0.21     +0.24   5.18  |   118    62.7    58.5    +0.23    +0.38     +0.40   6.70 
+ascending triangle, broke out, long          92    31.5    20.7    -0.39    -0.44     -0.41   5.21  |    29  insufficient                                      
 ascending triangle, forming               no trade: see where it went below                         | 
-descending triangle, broke out, short       133    59.4    43.6    +0.14    +0.03     +0.05   5.04  |    35    45.7    40.0    -0.06    -0.01     +0.02   6.65 
-descending triangle, broke out, long        223    31.8    22.4    -0.38    -0.46     -0.44   5.28  |    66    50.0    40.9    -0.00    +0.03     +0.05   5.82 
+descending triangle, broke out, short       164    54.9    41.5    +0.06    -0.03     -0.01   5.73  |    61    52.5    44.3    +0.07    +0.15     +0.17   5.72 
+descending triangle, broke out, long        334    30.8    23.7    -0.39    -0.43     -0.41   5.39  |    92    42.4    35.9    -0.12    -0.07     -0.05   6.39 
 descending triangle, forming              no trade: see where it went below                         | 
-symmetrical triangle, broke out, short      272    61.0    49.3    +0.19    +0.18     +0.20   5.67  |   155    63.2    57.4    +0.26    +0.45     +0.47   5.91 
-symmetrical triangle, broke out, long       224    30.8    21.0    -0.39    -0.49     -0.46   5.12  |   106    39.6    32.1    -0.14    -0.13     -0.10   6.52 
+symmetrical triangle, broke out, short      337    65.3    57.0    +0.23    +0.31     +0.33   5.89  |   158    62.7    57.6    +0.22    +0.40     +0.42   6.79 
+symmetrical triangle, broke out, long       270    30.7    20.0    -0.35    -0.43     -0.40   5.19  |   152    42.8    34.2    -0.09    -0.14     -0.12   7.36 
 symmetrical triangle, forming             no trade: see where it went below                         | 
 
 forming flags: where price went next          n  expected % other way %   neither %  |     n  expected % other way %   neither %
-bear flag, forming                          119        73.1        24.4         2.5  |    45        62.2        37.8         0.0
-bull flag, forming                          129        65.1        34.9         0.0  |    37        45.9        51.4         2.7
+bear flag, forming                          141        63.1        34.0         2.8  |    54        64.8        35.2         0.0
+bull flag, forming                          171        62.0        38.0         0.0  |    54        57.4        40.7         1.9
 
 forming triangles: where price went next      n        up %      down %   neither %  |     n        up %      down %   neither %
-ascending triangle, forming                 152        30.3        69.7         0.0  |    75        20.0        80.0         0.0
-descending triangle, forming                269        60.6        38.7         0.7  |    69        58.0        39.1         2.9
-symmetrical triangle, forming               362        42.3        55.8         1.9  |   207        38.2        61.8         0.0
+ascending triangle, forming                 212        27.8        71.7         0.5  |    90        24.4        73.3         2.2
+descending triangle, forming                337        62.3        36.2         1.5  |   123        52.0        45.5         2.4
+symmetrical triangle, forming               407        38.6        59.5         2.0  |   208        43.3        55.8         1.0
 
 Each row is one pattern in one state. A pattern is counted once, on the first candle it
 appears in that state (the same lines seen again on later candles are not counted again).
 Rows can share candles (a triangle's top line with three touches is also a diagonal resistance),
 so rows must not be added together.
+A diagonal line can appear once in each of its states: near the line (the close within 1.5 ATR of it,
+on its unbroken side), at the line (within 0.5 ATR) and broke out. Near the line and at the line
+are traded alike: short under a resistance line, long over a support line, stop 0.5 ATR beyond it.
 n = trades that finished. win1R% / win2R% = share of trades that ended above zero, and
 avg1R / avg2R = average result in R (R = the distance from entry to the stop actually used), when
 taking profit at 1 x or 2 x that distance, after fees. nofee2R = avg2R before fees. stop% = how far

@@ -645,13 +645,14 @@ class Page(unittest.TestCase):
     def test_patterns_tab_is_context_only(self):
         page = re.search(r'<div id="pg-patterns".*?<div id="pg-calendar"', self.html, re.S).group(0)
         for want in ("Patterns &mdash; chart setups in the last scan",
-                     "Context only, not entry signals. In the backtest the short setups beat random shorts on 1H but not on 4H, on about 60 days of 1H history: a lead, not a rule. "
+                     'id="ptWhen"',
+                     "Context only, not entry signals. Ordered by what happened most recently. In the backtest the short setups beat random shorts on 1H but not on 4H, on about 60 days of 1H history: a lead, not a rule. "
                      "See Tags for what each pattern looks like.",
                      'data-pf="all"', 'data-pf="flag"', 'data-pf="triangle"', 'data-pf="line"'):
             self.assertIn(want, page, want)
         head = re.search(r'<table id="ptT"[^>]*>\s*<thead>(.*?)</thead>', page, re.S).group(1)
         self.assertEqual(re.findall(r"<th[^>]*>([^<]+)</th>", head),
-                         ["Coin", "TF", "Pattern", "State", "Touches", "Captured"])
+                         ["Coin", "TF", "Pattern", "State", "Now", "Touches"])
         for word in ("Stop", "Entry"):
             self.assertNotIn(word, page, word)
 
@@ -1038,13 +1039,54 @@ class PageLogic(unittest.TestCase):
         self.assertEqual(pick("all"), [2, 3, 5, 4, 1, 0])
         self.assertEqual(pick("line"), [2, 3, 5])
 
+    ORDER = ("[{id:0, pair:'B/USDT:USDT', tf:'1h', kind:'flag', state:'forming', captured:9, now:{bars:9}},"
+             " {id:1, pair:'A/USDT:USDT', tf:'1h', kind:'flag', state:'forming', captured:9, now:{bars:6}},"
+             " {id:2, pair:'C/USDT:USDT', tf:'1h', kind:'triangle', state:'forming', captured:9, now:{progress:0.6}},"
+             " {id:3, pair:'D/USDT:USDT', tf:'1h', kind:'triangle', state:'forming', captured:9, now:{progress:0.85}},"
+             " {id:4, pair:'E/USDT:USDT', tf:'1h', kind:'resistance', state:'near the line', captured:9, now:{gap_pct:1.1}},"
+             " {id:5, pair:'F/USDT:USDT', tf:'1h', kind:'support', state:'at the line', captured:9, now:{gap_pct:0.4}},"
+             " {id:6, pair:'G/USDT:USDT', tf:'1h', kind:'support', state:'at the line', captured:9, now:{gap_pct:0.2}},"
+             " {id:7, pair:'H/USDT:USDT', tf:'4h', kind:'triangle', state:'broke out', captured:9, now:{break_ms:1000}},"
+             " {id:8, pair:'I/USDT:USDT', tf:'1h', kind:'support', state:'broke out', captured:9, now:{break_ms:5000}},"
+             " {id:9, pair:'J/USDT:USDT', tf:'1h', kind:'support', state:'broke out', captured:9},"
+             " {id:10, pair:'A/USDT:USDT', tf:'1h', kind:'support', state:'at the line', captured:9, now:{gap_pct:0.2}}]")
+
+    def test_pattern_rows_are_ordered_by_freshness(self):
+        pick = lambda f: self.js_value("ptPick(" + self.ORDER + ", '" + f + "').map(function(r){ return r.id; })")
+        # broke out: latest break first, a row saved without the fact last; lines: closest first, ties coin A to Z;
+        # forming: triangles furthest along first, then flags, fewest candles first
+        self.assertEqual(pick("all"), [8, 7, 9, 10, 6, 5, 4, 3, 2, 1, 0])
+        self.assertEqual(pick("flag"), [1, 0])
+        self.assertEqual(pick("line"), [8, 9, 10, 6, 5, 4])
+
+    def test_now_says_one_fact_per_state(self):
+        H = 3600000
+        say = lambda row: self.js_value("ptNow(" + row + ")", tz="America/New_York")
+        cap = "Date.UTC(2026, 11, 14, 7, 0)"
+        self.assertEqual(say("{tf:'1h', captured:" + cap + ", now:{break_ms:" + cap + "}}"), "this candle, Dec 14, 3:00 PM")
+        self.assertEqual(say("{tf:'1h', captured:" + cap + ", now:{break_ms:" + cap + " - %d}}" % H), "1 candle ago, Dec 14, 2:00 PM")
+        self.assertEqual(say("{tf:'4h', captured:" + cap + ", now:{break_ms:" + cap + " - %d}}" % (8 * H)), "2 candles ago, Dec 14, 7:00 AM")
+        self.assertEqual(say("{tf:'1h', captured:1, now:{gap_pct:0.234}}"), "0.2% away")
+        self.assertEqual(say("{tf:'1h', captured:1, now:{progress:0.849}}"), "85% to the tip")
+        self.assertEqual(say("{tf:'1h', captured:1, now:{bars:1}}"), "1 candle")
+        self.assertEqual(say("{tf:'1h', captured:1, now:{bars:6}}"), "6 candles")
+        self.assertEqual(say("{tf:'1h', captured:1}"), "\u2014")        # a row saved before the fact existed
+
+    def test_the_scan_time_is_said_once_above_the_table(self):
+        say = lambda ts: self.js_value("(_prows = [], _pts = " + ts + ", renderPatterns(), els.ptWhen.textContent)", tz="America/New_York")
+        self.assertEqual(say("'2026-12-14T07:00:00+00:00'"), "Scanned Dec 14, 3:00 PM PHT")
+        self.assertEqual(say("null"), "")
+
     def test_pattern_row_colours_only_the_name_and_shows_pht(self):
         rows = self.js_value("(function(){ var p = " + self.PATS + "; p[0].captured = Date.UTC(2026, 11, 14, 7, 0);"
+                             " p[0].now = {break_ms: p[0].captured};"
                              " return p.map(ptRow); })()", tz="America/New_York")
         self.assertIn('<span class="up">Bull flag</span>', rows[0])
         self.assertIn('<span class="dn">Bear flag</span>', rows[1])
         self.assertIn('<td class="pn">Symmetrical triangle</td>', rows[4])
-        self.assertIn("Dec 14, 3:00 PM", rows[0])
+        self.assertIn('<td class="num" data-l="Now">this candle, Dec 14, 3:00 PM</td>', rows[0])
+        self.assertIn('<td class="num" data-l="Now">\u2014</td>', rows[1])
+        self.assertTrue(rows[0].index('data-l="Now"') < rows[0].index('data-l="Touches"'))
         self.assertEqual(sum(h.count('class="up"') + h.count('class="dn"') for h in rows), 4)
         for h in rows:
             for word in ("Stop", "Entry", "stop", "entry"):

@@ -4794,7 +4794,8 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
 <div id="pg-patterns" class="page">
   <div class="sig-hdr">
     <div><div class="sig-ttl">Patterns &mdash; chart setups in the last scan</div>
-    <div class="sig-sub">Context only, not entry signals. In the backtest the short setups beat random shorts on 1H but not on 4H, on about 60 days of 1H history: a lead, not a rule. See Tags for what each pattern looks like.</div></div>
+    <div class="sig-sub">Context only, not entry signals. Ordered by what happened most recently. In the backtest the short setups beat random shorts on 1H but not on 4H, on about 60 days of 1H history: a lead, not a rule. See Tags for what each pattern looks like.</div></div>
+    <div class="sig-sub" id="ptWhen"></div>
   </div>
   <div class="sig-filters">
     <button class="sig-ftab active" data-pf="all" onclick="setPF(this)">All</button>
@@ -4807,8 +4808,8 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
       <thead><tr>
         <th>Coin</th><th>TF</th><th>Pattern</th>
         <th title="broke out: a candle closed beyond a line in the last 3 candles and price is still beyond it. at the line: the last close is within 0.5 ATR of a diagonal. near the line: within 1.5 ATR of it, on its unbroken side. forming: price is still inside the flag or triangle.">State</th>
+        <th title="What orders the list. broke out: how many candles ago the break candle closed, and when (PHT). at the line and near the line: how far the last close is from the line, as % of price. forming triangle: how far along it is to the point where its lines meet. forming flag: how many candles the flag has lasted.">Now</th>
         <th title="Swing highs and lows on the lines.">Touches</th>
-        <th title="When the candle the pattern was found on closed, Philippine time (PHT).">Captured</th>
       </tr></thead>
       <tbody id="ptB"></tbody>
     </table>
@@ -6401,10 +6402,30 @@ function renderWelcome(){
 var _pf = 'all', _prows = [], _pts = null, _popen = null, ptSeq = 0;
 var PT_RANK = {'broke out': 0, 'at the line': 1, 'near the line': 2, 'forming': 3};
 function ptBase(r){ return r.pair.split('/')[0]; }
-/* Pure: the rows a filter shows: broke out, at the line, near the line, then forming; the latest capture first; coin A to Z. */
+/* Where a row sorts inside its state, smaller first: the latest break; the closest to its line; among the forming,
+   triangles furthest along, then flags with the fewest candles. A row saved before the fact existed sorts last. */
+function ptFresh(r){
+  var n = r.now || {}, flag = r.state === 'forming' && r.kind === 'flag' ? 1 : 0;
+  return [flag, n.break_ms != null ? -n.break_ms : n.gap_pct != null ? n.gap_pct : n.progress != null ? -n.progress : n.bars != null ? n.bars : Infinity];
+}
+/* Pure: the rows a filter shows: broke out, at the line, near the line, then forming; the freshest first; coin A to Z. */
 function ptPick(rows, f){
+  var cmp = function(x, y){ return x < y ? -1 : x > y ? 1 : 0; };      /* Infinity - Infinity is NaN */
   return rows.filter(function(r){ return f === 'all' || r.kind === f || (f === 'line' && (r.kind === 'resistance' || r.kind === 'support')); })
-    .sort(function(a, b){ return PT_RANK[a.state] - PT_RANK[b.state] || b.captured - a.captured || ptBase(a).localeCompare(ptBase(b)); });
+    .sort(function(a, b){ var x = ptFresh(a), y = ptFresh(b);
+      return PT_RANK[a.state] - PT_RANK[b.state] || x[0] - y[0] || cmp(x[1], y[1]) || ptBase(a).localeCompare(ptBase(b)); });
+}
+/* Pure: the row's one fact about how fresh it is, as text. */
+function ptNow(r){
+  var n = r.now || {}, s = function(k, one){ return k === 1 ? '1 ' + one : k + ' ' + one + 's'; };
+  if(n.break_ms != null){
+    var ago = Math.round((r.captured - n.break_ms) / (((TFM[r.tf] && TFM[r.tf].minutes) || 240) * 60000));
+    return (ago <= 0 ? 'this candle' : s(ago, 'candle') + ' ago') + ', ' + phtWhen(n.break_ms).replace(' PHT', '');
+  }
+  if(n.gap_pct != null) return n.gap_pct.toFixed(1) + '% away';
+  if(n.progress != null) return Math.round(n.progress * 100) + '% to the tip';
+  if(n.bars != null) return s(n.bars, 'candle');
+  return '\u2014';
 }
 /* Only the name carries colour: up for bullish, down for bearish, none for a triangle that has not broken. */
 function ptRow(r){
@@ -6412,8 +6433,8 @@ function ptRow(r){
   return '<tr class="row" data-id="' + r.id + '" tabindex="0" aria-expanded="' + (_popen === r.id) + '">' +
     '<td><b>' + calEsc(ptBase(r)) + '</b></td><td>' + calEsc(tfLabel(r.tf)) + '</td>' +
     '<td class="pn">' + (c ? '<span class="' + c + '">' + calEsc(r.name) + '</span>' : calEsc(r.name)) + '</td>' +
-    '<td data-l="State">' + calEsc(r.state) + '</td><td class="num" data-l="Touches">' + r.n_touches + '</td>' +
-    '<td class="num" data-l="Captured">' + phtWhen(r.captured).replace(' PHT', '') + '</td></tr>';
+    '<td data-l="State">' + calEsc(r.state) + '</td><td class="num" data-l="Now">' + calEsc(ptNow(r)) + '</td>' +
+    '<td class="num" data-l="Touches">' + r.n_touches + '</td></tr>';
 }
 /* tf, kind and captured too: ids are list positions, so the server checks the row is still this pattern. */
 function ptSrc(r, narrow){
@@ -6427,6 +6448,7 @@ function ptDetail(r){
 }
 function renderPatterns(){
   var rows = ptPick(_prows, _pf), e = document.getElementById('ptEmpty');
+  document.getElementById('ptWhen').textContent = _pts ? 'Scanned ' + phtWhen(Date.parse(_pts)) : '';
   document.getElementById('ptT').style.display = rows.length ? 'table' : 'none';
   e.style.display = rows.length ? 'none' : '';
   e.textContent = _pts === null ? 'No scan yet. Run a scan on the Scan tab; patterns are found in the same pass.'

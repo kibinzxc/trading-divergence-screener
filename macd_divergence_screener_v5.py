@@ -2487,6 +2487,7 @@ def spread_labels(ys, gap):
 CHART_DPI = 180
 CHART_INK = ("#0C111B", "#DCE3EE", "#9AA8BD", "#222D40")      # background, text, muted, rule: the page's tokens
 CHART_HUES = ("#8FBF9F", "#D99AA0", "#D8BE8A", "#8FB4E8")     # green, red, amber, accent
+CHART_PAT = "#B3A6D6"      # violet (the page's --violet): a chart pattern on a chart that also shows a divergence
 
 
 def draw_candles(ax, v, x, body, live=False):
@@ -2560,7 +2561,7 @@ def chart_span(d, n, view, narrow):
     return start, max(d["signal_bar"] + 1, min(n, start + CHART_MAX_BARS[bool(narrow)]))
 
 
-def chart_figure(df, d, sig, narrow=False, view="signal", forming=False):
+def chart_figure(df, d, sig, narrow=False, view="signal", forming=False, pat=None):
     """The A-to-B leg as a figure: candles with the entry, stop and R lines
     (each labelled with its price) over the MACD panel with its trough and
     crossover dots; A and B carry their price and MACD value. `d` holds the bar
@@ -2578,7 +2579,13 @@ def chart_figure(df, d, sig, narrow=False, view="signal", forming=False):
     column): the same chart, taller, with the A and B values moved from the
     points into the panel titles and the level lines named without their price
     (the levels strip under the chart has them), which leaves the candles room.
-    Times are Philippine time, 12-hour."""
+    Times are Philippine time, 12-hour.
+
+    `pat`: a chart pattern of the same coin and timeframe (a detection placed
+    on `df`). The "now" view draws its lines and touches in violet, clipped
+    to the chart's own window, and names it under the axis; the window, the
+    price scale and the levels are the same as without it. The "signal" view
+    ignores it: the pattern was captured after the signal bar."""
     start, end = chart_span(d, len(df), view, narrow)
     now = view == "now"
     capped = now and end < len(df)
@@ -2673,8 +2680,10 @@ def chart_figure(df, d, sig, narrow=False, view="signal", forming=False):
                     ha="right" if late else "left", va="top" if bull else "bottom",      # clear of the level names
                     bbox={"facecolor": bg, "edgecolor": "none", "pad": 1.5, "alpha": 0.8})
     # the two lines are named under the axis: a legend box would sit on top of them
+    pat = pat if now else None
     notes = (["the last candle is still open (faded)"] if live else []) + \
-            ([f"showing the first {end - start} bars: the present is past the right edge"] if capped else [])
+            ([f"showing the first {end - start} bars: the present is past the right edge"] if capped else []) + \
+            ([f"violet: {pattern_title(pat)}"] if pat else [])
     am.set_xlabel("\n".join(["MACD blue, signal line grey", "times in PHT"] + notes) if narrow else
                   "   \u00b7   ".join(["MACD line (blue) and its signal line (grey)", "times are Philippine time (PHT)"] + notes),
                   fontsize=10, color=mut)
@@ -2683,13 +2692,19 @@ def chart_figure(df, d, sig, narrow=False, view="signal", forming=False):
     am.set_xticks(ticks)
     am.set_xticklabels([pht_tick(v.index[i]) for i in ticks])
     ax.set_xlim(left - lo, right - lo)
+    if pat:      # last, with both limits set: nothing the pattern adds can move them
+        ylim = ax.get_ylim()
+        draw_pattern(ax, pat, lo, CHART_PAT)
+        draw_touches(ax, pat, lo, CHART_PAT)
+        ax.set_xlim(left - lo, right - lo)
+        ax.set_ylim(ylim)
     return fig
 
 
-def render_chart(df, d, sig, narrow=False, view="signal", forming=False):
+def render_chart(df, d, sig, narrow=False, view="signal", forming=False, pat=None):
     """chart_figure() as PNG bytes."""
     buf = io.BytesIO()
-    chart_figure(df, d, sig, narrow, view, forming).savefig(buf, format="png")
+    chart_figure(df, d, sig, narrow, view, forming, pat).savefig(buf, format="png")
     return buf.getvalue()
 
 
@@ -2706,6 +2721,41 @@ def apex_bar(lines):
     (a1, p1, b1, q1), (a2, p2, b2, q2) = lines
     s1, s2 = (q1 - p1) / (b1 - a1), (q2 - p2) / (b2 - a2)
     return b1 + (q1 - q2) / (s2 - s1) if s2 > s1 else np.inf
+
+
+def draw_pattern(ax, pat, start, color):
+    """A detection's lines on a price panel whose first candle is bar `start`: solid to
+    the capture candle, dashed 8 candles on (a triangle's stop at its apex, where the two
+    have crossed), and a flag's pole shaded. Returns the right-most bar drawn."""
+    apex = apex_bar(pat["lines"]) if len(pat["lines"]) == 2 else np.inf
+    right = pat["captured_bar"]
+    for a, p, b, q in pat["lines"]:
+        at = lambda bar: p + (q - p) / (b - a) * (bar - a)
+        solid, dash = min(b, apex), min(b + 8, apex)
+        ax.plot([a - start, solid - start], [p, at(solid)], color=color, lw=1.5)
+        if dash > solid:
+            ax.plot([solid - start, dash - start], [at(solid), at(dash)], color=color, lw=1.5, ls="--")
+        right = max(right, dash)
+    if pat["pole"]:
+        pb0, from_px, pb1, to_px = pat["pole"]
+        ax.fill_between([pb0 - start, pb1 - start], from_px, to_px, color=color, alpha=0.15, lw=0)
+    return right
+
+
+def draw_touches(ax, pat, start, color):
+    """A ring on every touch of a detection: the wick shows through. Drawn after the candles."""
+    tb, tp = zip(*pat["touches"])
+    ax.plot(np.array(tb) - start, tp, "o", ms=8, mfc="none", mec=color, mew=1.2)
+
+
+def pattern_title(pat):
+    """A detection in a chart's words: 'diagonal support, broke out'."""
+    name = {"flag": ("bull" if pat["side"] == "bullish" else "bear") + " flag",
+            "triangle": f"triangle ({str(pat['sub']).lower()})"}.get(pat["kind"], f"diagonal {pat['kind']}")
+    state = pat["state"]
+    if pat["kind"] == "triangle" and state == "broke out":
+        state += " upward" if pat["side"] == "bullish" else " downward"
+    return f"{name}, {state}"
 
 
 def pattern_figure(df, pat, base, tf, narrow=False):
@@ -2730,22 +2780,9 @@ def pattern_figure(df, pat, base, tf, narrow=False):
     for sp in ax.spines.values():
         sp.set_color(line)
 
-    # past the apex the two lines have crossed: neither is drawn beyond it
-    apex = apex_bar(pat["lines"]) if len(pat["lines"]) == 2 else np.inf
-    right = cap
-    for a, p, b, q in pat["lines"]:
-        at = lambda bar: p + (q - p) / (b - a) * (bar - a)
-        solid, dash = min(b, apex), min(b + 8, apex)
-        ax.plot([a - start, solid - start], [p, at(solid)], color=amber, lw=1.5)
-        if dash > solid:
-            ax.plot([solid - start, dash - start], [at(solid), at(dash)], color=amber, lw=1.5, ls="--")
-        right = max(right, dash)
-    if pat["pole"]:
-        pb0, from_px, pb1, to_px = pat["pole"]
-        ax.fill_between([pb0 - start, pb1 - start], from_px, to_px, color=amber, alpha=0.15, lw=0)
+    right = draw_pattern(ax, pat, start, amber)
     draw_candles(ax, v, x, float(np.clip(0.68 * (190 if narrow else 560) / (right - start + 2), 0.7, 5)))
-    tb, tp = zip(*pat["touches"])
-    ax.plot(np.array(tb) - start, tp, "o", ms=8, mfc="none", mec=fg, mew=1.2)      # rings: the wick shows through
+    draw_touches(ax, pat, start, fg)
 
     lvl = pat["break_level"]
     levels = [(lvl[0], green, "Up"), (lvl[1], red, "Down")] if isinstance(lvl, tuple) else [(lvl, acc, "Break")]
@@ -2761,15 +2798,10 @@ def pattern_figure(df, pat, base, tf, narrow=False):
         ax.text(1.01, yl, lbl if narrow else txt, color=col, fontsize=10, va="center",
                 transform=ax.get_yaxis_transform())      # right of the panel, clear of the candles
 
-    name = {"flag": ("bull" if pat["side"] == "bullish" else "bear") + " flag",
-            "triangle": f"triangle ({str(pat['sub']).lower()})"}.get(pat["kind"], f"diagonal {pat['kind']}")
     when = (df.index[cap] + pd.Timedelta(minutes=TF_CFG[tf]["minutes"]) +
             pd.Timedelta(hours=DISPLAY_TZ_OFFSET_H)).strftime("%b %d, %I:%M %p")      # the capture candle's close
-    state = pat["state"]
-    if pat["kind"] == "triangle" and state == "broke out":
-        state += " upward" if pat["side"] == "bullish" else " downward"
     sep = "\n" if narrow else " "           # one line does not fit a phone's width
-    ax.set_title(f"{base} {TF_CFG[tf]['label']} {name}, {state},{sep}captured {when} PHT", fontsize=11, color=fg)
+    ax.set_title(f"{base} {TF_CFG[tf]['label']} {pattern_title(pat)},{sep}captured {when} PHT", fontsize=11, color=fg)
     # on a phone a sub-cent price on the right would squeeze the panel: the prices go under the axis
     ax.set_xlabel("   ·   ".join(priced) + "\ntimes in PHT" if narrow else "times are Philippine time (PHT)",
                   fontsize=10, color=mut)
@@ -3548,7 +3580,26 @@ def chart_route():
     view=signal ends on the signal bar; view=now (the default) runs to the present."""
     view, narrow = ("signal" if request.args.get("view") == "signal" else "now"), request.args.get("w") == "narrow"
     return _chart_reply(lambda df, d, sig, forming, as_of:
-                        Response(render_chart(df, d, sig, narrow, view, forming), mimetype="image/png"))
+                        Response(render_chart(df, d, sig, narrow, view, forming, _row_pattern(df)), mimetype="image/png"))
+
+
+def _row_pattern(df):
+    """The chart pattern a /chart request names (pat = its id, pcap = its capture time),
+    placed on `df`, or None: it must still be in the last scan and on the row's own coin,
+    exchange and timeframe, and its candles must be in `df`. The chart is drawn without a
+    pattern that fails any of that; it never fails over one."""
+    i, pair, side, tf = (request.args.get(k, "") for k in ("pat", "pair", "side", "tf"))
+    with _lock:
+        row = next((r for r in _state["results"] if r.get("pair") == pair and r.get("side") == side), None)
+        pats = _state["patterns"]
+        pat = pats[int(i)] if i.isascii() and i.isdigit() and int(i) < len(pats) else None
+    if not row or not pat or (pat.get("pair"), pat.get("exchange"), pat.get("tf"), str(pat.get("captured"))) != \
+            (pair, row.get("exchange"), tf, request.args.get("pcap")):
+        return None
+    try:
+        return place_pattern(df, pat)
+    except ChartError:
+        return None
 
 
 @app.route("/chart_facts")
@@ -5869,7 +5920,9 @@ function phtWhen(ms){
 }
 /* v = when the candles were fetched: the address must differ per fetch, or the browser keeps showing the first image */
 function chartSrc(r, tf, view, v, narrow){
-  return '/chart?pair=' + encodeURIComponent(r.pair) + '&side=' + r.side + '&tf=' + tf + '&view=' + view + (narrow ? '&w=narrow' : '') + '&v=' + v;
+  var p = view === 'now' ? ptFor(r, tf)[0] : null;      /* the coin's pattern on this timeframe, drawn on the Now view */
+  return '/chart?pair=' + encodeURIComponent(r.pair) + '&side=' + r.side + '&tf=' + tf + '&view=' + view + (narrow ? '&w=narrow' : '') + '&v=' + v +
+    (p ? '&pat=' + p.id + '&pcap=' + p.captured : '');
 }
 function chartLoading(r){ return '<p class="cload" role="status">Fetching candles from ' + calEsc((r.exchange || 'the exchange').toUpperCase()) + '&hellip;</p>'; }
 var SIGNAL_VIEW_SAY = 'This is the chart as it stood when the signal bar closed: nothing after it is drawn. Switch to Now to see what price has done since.';

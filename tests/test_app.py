@@ -205,6 +205,31 @@ class Chart(unittest.TestCase):
     def test_render_is_a_png(self):
         self.assertEqual(m.render_chart(*self.hit)[:4], b"\x89PNG")
 
+    # A support line whose first touch (bar 20) is left of the chart's window (it starts at bar 50).
+    PAT = {"kind": "support", "side": "bearish", "state": "broke out", "sub": None, "lines": [(20, 99.0, 101, 97.0)],
+           "anchors": (20, 80), "touches": [(20, 99.0), (55, 98.1), (80, 97.5)], "pole": None,
+           "break_level": 97.0, "stop_ref": None, "captured_bar": 101}
+
+    def test_now_view_draws_the_pattern_without_moving_the_chart(self):
+        for narrow in (False, True):
+            plain = m.chart_figure(*self.hit, narrow=narrow, view="now")
+            both = m.chart_figure(*self.hit, narrow=narrow, view="now", pat=self.PAT)
+            ax0, ax1 = plain.axes[0], both.axes[0]
+            self.assertEqual(ax1.get_xlim(), ax0.get_xlim())
+            self.assertEqual(ax1.get_ylim(), ax0.get_ylim())
+            violet = [l for l in ax1.lines if l.get_color() == m.CHART_PAT or l.get_markeredgecolor() == m.CHART_PAT]
+            self.assertEqual(len(violet), len(ax1.lines) - len(ax0.lines))
+            self.assertGreaterEqual(len(violet), 2)              # the line and its rings
+            self.assertEqual(len(both.axes[1].lines), len(plain.axes[1].lines))   # nothing on the MACD panel
+            self.assertIn("violet: diagonal support, broke out", both.axes[1].get_xlabel())
+            self.assertEqual([t.get_text() for t in ax1.texts], [t.get_text() for t in ax0.texts])   # no Break / Stop labels added
+
+    def test_signal_view_ignores_the_pattern(self):
+        a = m.chart_figure(*self.hit, view="signal", pat=self.PAT)
+        b = m.chart_figure(*self.hit, view="signal")
+        self.assertEqual(len(a.axes[0].lines), len(b.axes[0].lines))
+        self.assertNotIn("violet", a.axes[1].get_xlabel())
+
     def test_signal_carries_its_score_parts(self):
         sig = self.hit[2]
         self.assertEqual(len(sig["score_parts"]), 10)
@@ -443,6 +468,43 @@ class ChartData(unittest.TestCase):
         for k, v in cols.items():
             more[k] = v
         return m.pd.concat([self.df[self.OHLCV], more])
+
+    def pattern(self, first=20):
+        """A saved support line on the fixture's coin and timeframe, as pattern_row() saves one."""
+        ms = lambda i: int(self.df.index[i].timestamp() * 1000)
+        last = len(self.df) - 1
+        return {"id": 0, "pair": "ENS/USDT:USDT", "exchange": "binance", "tf": "1h", "kind": "support", "sub": None,
+                "side": "bearish", "state": "broke out", "name": "Diagonal support", "n_touches": 3,
+                "captured": ms(last) + 3600_000, "now": {"break_ms": ms(last) + 3600_000},
+                "geom": {"lines": [[ms(first), 99.0, ms(last), 97.0]], "anchors": [ms(first), ms(80)],
+                         "touches": [[ms(first), 99.0], [ms(55), 98.1], [ms(80), 97.5]], "pole": None,
+                         "break_level": 97.0, "at": ms(last)}}
+
+    def test_the_now_chart_draws_the_rows_pattern_and_never_fails_over_it(self):
+        row = self.pattern()
+        m._state["patterns"] = [row]
+        try:
+            get = lambda **x: self.c.get("/chart", query_string=dict(self.Q, view="now", **x))
+            plain, both = get(), get(pat=0, pcap=row["captured"])
+            self.assertEqual((both.status_code, both.data[:4]), (200, b"\x89PNG"))
+            self.assertNotEqual(both.data, plain.data)                       # the pattern is on it
+            for stale in (dict(pat=99, pcap=row["captured"]), dict(pat=0, pcap=row["captured"] + 1), dict(pat="x", pcap=1),
+                          dict(pat=0)):
+                r = get(**stale)
+                self.assertEqual((r.status_code, r.data), (200, plain.data), stale)
+            self.assertEqual(self.c.get("/chart", query_string=dict(self.Q, view="signal", pat=0, pcap=row["captured"])).data,
+                             self.c.get("/chart", query_string=dict(self.Q, view="signal")).data)
+            m._state["patterns"] = [dict(row, tf="4h")]                      # another timeframe's pattern is not drawn
+            self.assertEqual(get(pat=0, pcap=row["captured"]).data, plain.data)
+            m._state["patterns"] = [dict(row, exchange="okx")]
+            self.assertEqual(get(pat=0, pcap=row["captured"]).data, plain.data)
+            m._state["patterns"] = [row]
+            self.frame = self.frame.iloc[30:]                                # the fresh candles start after its first touch
+            m._frames.clear()
+            r = get(pat=0, pcap=row["captured"])
+            self.assertEqual((r.status_code, r.data[:4]), (200, b"\x89PNG"))
+        finally:
+            m._state["patterns"] = []
 
     # ── saved times -> bars of a fresh frame ──
     def test_the_saved_signal_carries_the_time_of_every_bar_the_chart_marks(self):
@@ -1387,6 +1449,11 @@ class OpenedRow(PageLogic):
         got = self.js_value("[chartSrc(ONE, '1h', 'now', 111, false), chartSrc(ONE, '1h', 'signal', 222, true)]")
         self.assertEqual(got, ["/chart?pair=SOL%2FUSDT%3AUSDT&side=bullish&tf=1h&view=now&v=111",
                                "/chart?pair=SOL%2FUSDT%3AUSDT&side=bullish&tf=1h&view=signal&w=narrow&v=222"])
+        pat = ("(_prows = [{id:4, pair:ONE.pair, exchange:ONE.exchange, tf:'4h', kind:'flag', state:'forming', captured:7},"
+               " {id:5, pair:ONE.pair, exchange:ONE.exchange, tf:'1h', kind:'support', state:'at the line', captured:9}],"
+               " [chartSrc(ONE, '1h', 'now', 111, false), chartSrc(ONE, '1h', 'signal', 111, false)])")
+        self.assertEqual(self.js_value(pat), ["/chart?pair=SOL%2FUSDT%3AUSDT&side=bullish&tf=1h&view=now&v=111&pat=5&pcap=9",
+                                              "/chart?pair=SOL%2FUSDT%3AUSDT&side=bullish&tf=1h&view=signal&v=111"])
         src = re.search(r"function showChart\(.*?\n\}", self.js, re.S).group(0)
         for want in ("f.as_of_ms", "zoomChart(this.href, this.dataset.cap)", "'candles as of ' + phtTime(f.as_of_ms) + ' PHT'",
                      "chartFailed(", "lvNow"):

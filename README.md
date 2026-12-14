@@ -183,6 +183,13 @@ serves both the API and a browser dashboard.
   as likely as a 5% down day. These tags carry no entry, stop or target.
   Limits: only coins liquid today (survivorship), Binance only, the scan's
   thin-coin filters are not replayed.
+- **Patterns tab** (`/patterns`): the flags, triangles and diagonal support /
+  resistance lines the normal scan finds on 4H and 1H in the same pass, each
+  forming, at the line or broke out. Context only, not entry signals: in the
+  pattern backtest no pattern beat random entries dependably, so a row has no
+  entry, stop or target. Clicking a row draws its chart from candles fetched
+  then, but frozen at capture: it ends on the candle the pattern was found on.
+  The Tags page shows what each pattern looks like.
 - **News calendar** (`/calendar`): the scheduled macro prints that actually
   move crypto perps — US CPI/PCE/PPI, the jobs report, FOMC and Powell, GDP,
   retail sales, ISM, plus the BoJ/ECB/BoE rate decisions — on a two-week grid

@@ -4479,6 +4479,20 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
 .hit{color:var(--wait);font-weight:600}
 .lo{color:var(--tx2)}
 
+/* ── Patterns: six short columns; on a phone each row stacks, as the Scan table's do, so the chart gets the full width ── */
+#ptT{min-width:0}
+@media (max-width:640px){
+  #ptT,#ptT tbody,#ptT tr.det,#ptT tr.det td{display:block}
+  #ptT thead{display:none}
+  #ptT tr.row{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 12px;padding:14px 12px;border-bottom:1px solid var(--line)}
+  #ptT tr.row td{display:block;padding:0;border:0}
+  #ptT td.pn{flex:1 1 50%}
+  #ptT td[data-l]{flex:1 1 26%}
+  #ptT td[data-l]::before{content:attr(data-l);display:block;font-family:var(--sans);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+  #ptT tr.row:hover td{background:none}
+  #ptT tr.det td{padding:12px}
+}
+
 /* ── Calendar ── */
 .cal-next,.cal-strip{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;background:var(--sf);border:1px solid var(--line);border-radius:10px;padding:14px 18px}
 .cal-next.soon,.cal-strip.soon,.cal-day.soon{background:var(--wait-bg)}
@@ -4592,6 +4606,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
   <nav class="nav">
     <button class="nav-btn active" data-pg="scan">Scan</button>
     <button class="nav-btn" data-pg="movers">Movers</button>
+    <button class="nav-btn" data-pg="patterns">Patterns</button>
     <button class="nav-btn" data-pg="calendar">Calendar</button>
     <button class="nav-btn" data-pg="tags">Tags</button>
     <button class="nav-btn" data-pg="learn">Method</button>
@@ -4744,6 +4759,32 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
     </table>
     <div class="no-sig" id="mvEmpty">No movers scan yet &mdash; hit Scan Movers.</div>
   </div>
+</div>
+
+<div id="pg-patterns" class="page">
+  <div class="sig-hdr">
+    <div><div class="sig-ttl">Patterns &mdash; chart setups in the last scan</div>
+    <div class="sig-sub">Context only, not entry signals. In the backtest no pattern beat random entries dependably. See Tags for what each pattern looks like.</div></div>
+  </div>
+  <div class="sig-filters">
+    <button class="sig-ftab active" data-pf="all" onclick="setPF(this)">All</button>
+    <button class="sig-ftab" data-pf="flag" onclick="setPF(this)">Flags</button>
+    <button class="sig-ftab" data-pf="triangle" onclick="setPF(this)">Triangles</button>
+    <button class="sig-ftab" data-pf="line" onclick="setPF(this)" title="Diagonal resistance and diagonal support.">Lines</button>
+  </div>
+  <div class="tw">
+    <table id="ptT" style="display:none">
+      <thead><tr>
+        <th>Coin</th><th>TF</th><th>Pattern</th>
+        <th title="broke out: a candle closed beyond a line in the last 3 candles and price is still beyond it. at the line: the last close is within 0.5 ATR of a diagonal. forming: price is still inside the flag or triangle.">State</th>
+        <th title="Swing highs and lows on the lines.">Touches</th>
+        <th title="When the candle the pattern was found on closed, Philippine time (PHT).">Captured</th>
+      </tr></thead>
+      <tbody id="ptB"></tbody>
+    </table>
+    <div class="no-sig" id="ptEmpty">Loading&hellip;</div>
+  </div>
+  <p class="note">Click a row for its chart. The chart ends on the candle the pattern was found on; nothing after it is drawn. Times are Philippine time (PHT).</p>
 </div>
 
 <div id="pg-calendar" class="page">
@@ -5041,6 +5082,7 @@ function showPg(name){
   document.getElementById('pg-' + name).classList.add('active');
   document.querySelectorAll('.nav-btn').forEach(function(b){ b.classList.toggle('active', b.dataset.pg === name); });
   if(name === 'movers') loadMovers();
+  if(name === 'patterns') loadPatterns();
   if(name === 'calendar') loadCalendar();
 }
 document.querySelectorAll('.nav-btn').forEach(function(b){
@@ -5050,6 +5092,7 @@ document.querySelectorAll('.nav-btn').forEach(function(b){
 var TH = {chg:__MOVER_CHG__, vol:__MOVER_VOL__, rng:__MOVER_RNG__, edge:__MOVER_EDGE__, thinM:__MOVER_THIN_M__,
           build:__MOVER_BUILD__, buildPos:__MOVER_BUILD_POS__,
           oiVol:__OI_VOL__, fundSpot:__FUND_SPOT__, fundCrowd:__FUND_CROWD__, fundSqueeze:__FUND_SQUEEZE__};
+var PT_STATES = ' On the Patterns tab it is forming (price inside the flag or triangle), at the line (the last close within 0.5 ATR of a diagonal) or broke out (a close beyond a line in the last 3 candles, and still beyond it). Context only, not an entry signal.';
 var TIP = {
   'NEW LONGS':       'Price up + OI up: new money opening longs. A real trend if funding is not rich.',
   'NEW SHORTS':      'Price down + OI up: new money opening shorts. A real downtrend, or a squeeze being loaded.',
@@ -5081,7 +5124,11 @@ var TIP = {
   'PARTIAL DATA':    'Some score context could not be checked (higher timeframe, open interest or funding, or BTC). It is left out and the score is what was earned out of what could be checked, scaled to 100. In practice it is the open interest change into B: unreadable when price extreme B falls on the first bar of wave B (there is no interval to measure), when the exchange has no hourly OI history that far back, or when the venue reports no funding.',
   'NOT ON BINANCE':  'All-exchanges scan only. Binance does not list this coin, so its data comes from whichever of OKX / Bybit trades more of it (the venue is Data from on the Market card of the opened row).',
   'BOTH SIDES':      'This coin has a long and a short divergence in the same scan. On the same timeframe the newer completed signal replaces the older one, which answers No. On different timeframes (say a 4H short and a 1H long) both stay: separate trades, often a bounce inside a bigger move. Open the row to see the other side.',
-  'ALSO ON':         'All-exchanges scan only. The same divergence, same side and timeframe, also fires on the named venue(s) within one bar of this one. Confirmation only: it adds no points. A venue that could not be fetched is simply not named.'
+  'ALSO ON':         'All-exchanges scan only. The same divergence, same side and timeframe, also fires on the named venue(s) within one bar of this one. Confirmation only: it adds no points. A venue that could not be fetched is simply not named.',
+  'FLAG':            'A sharp move of 3 ATR within 10 candles (the pole), then 5 to 30 candles drifting against it between two near-parallel lines, giving back under half of the move. A bull flag follows a rise, a bear flag a fall.' + PT_STATES,
+  'TRIANGLE':        'Two lines closing in, with 5 touches or more between them, shown from halfway to nine tenths of the way to the point where they meet. A flat top makes it ascending, a flat bottom descending, neither symmetrical.' + PT_STATES,
+  'DIAGONAL RESISTANCE': 'A falling line through 3 swing highs or more, at least 30 candles apart end to end, with no close above it.' + PT_STATES,
+  'DIAGONAL SUPPORT':    'A rising line through 3 swing lows or more, at least 30 candles apart end to end, with no close below it.' + PT_STATES
 };
 function tip(k){ return TIP[k] ? ' title="' + TIP[k] + '"' : ''; }
 
@@ -5096,7 +5143,8 @@ var TAG_GROUPS = [
   ['Calendar (shown with the print and its countdown, e.g. MACRO BOJ Policy Rate in 6h)', 'caution', ['MACRO']],
   ['Open interest: 7-day positioning', 'flow', ['7d OI','NEW LONGS','NEW SHORTS','SHORT COVERING','CAPITULATION']],
   ['Open interest: funding and crowding', 'flow', ['SPOT-LED','CROWDED LONGS','SQUEEZE FUEL','HIGH OI/VOL']],
-  ['Daily movers (the last completed day) and quiet coins with volume building', 'mover', ['VOLUME SPIKE','RANGE EXPANSION','BIG MOVE','AT RANGE HIGH','ABOVE 7D HIGH','AT RANGE LOW','BELOW 7D LOW','BUILDING','BUILDING AT HIGHS']]
+  ['Daily movers (the last completed day) and quiet coins with volume building', 'mover', ['VOLUME SPIKE','RANGE EXPANSION','BIG MOVE','AT RANGE HIGH','ABOVE 7D HIGH','AT RANGE LOW','BELOW 7D LOW','BUILDING','BUILDING AT HIGHS']],
+  ['Chart patterns (the Patterns tab, 4H and 1H; context only, not entry signals)', '', ['FLAG','TRIANGLE','DIAGONAL RESISTANCE','DIAGONAL SUPPORT']]
 ];
 var FAM = {};
 TAG_GROUPS.forEach(function(g){ g[2].forEach(function(k){ FAM[k] = g[1]; }); });
@@ -5137,7 +5185,21 @@ var SAMPLES = {
   'NEW LONGS':       {price: [100,101,99.5,102,103.5,103,105], oi: [50,51,53,52,55,57,58], alt: 'Seven days of price rising over open interest rising'},
   'NEW SHORTS':      {price: [105,104,104.5,102,101,101.5,99], oi: [50,51,53,52,55,57,58], alt: 'Seven days of price falling over open interest rising'},
   'SHORT COVERING':  {price: [100,101,99.5,102,103.5,103,105], oi: [58,57,55,56,53,51,50], alt: 'Seven days of price rising over open interest falling'},
-  'CAPITULATION':    {price: [105,104,104.5,102,101,101.5,99], oi: [58,57,55,56,53,51,50], alt: 'Seven days of price falling over open interest falling'}
+  'CAPITULATION':    {price: [105,104,104.5,102,101,101.5,99], oi: [58,57,55,56,53,51,50], alt: 'Seven days of price falling over open interest falling'},
+  /* Chart patterns: w = waypoints [bar, price, 'h' a high | 'l' a low | ''] the candles pass through; lines = [bar, price,
+     bar, price, 'h' over the highs | 'l' under the lows] through the first and last touch; brk = the first candle let past them. */
+  'FLAG':            {w: [[0,100,''],[8,101,''],[14,99.5,''],[20,100,'l'],[28,112,'h'],[31,108.6,'l'],[34,111.2,'h'],[37,107.8,'l'],[40,110.4,'h'],[43,107,'l'],[44,108.2,'']],
+                      lines: [[28,112,40,110.4,'h'],[31,108.6,43,107,'l']], pole: [20,100,28,112], amp: 0.5, names: ['upper','lower'], say: 'forming',
+                      alt: 'Candles: a sharp rise shaded as the pole, then a slow drift down between two parallel lines, each touch ringed'},
+  'TRIANGLE':        {w: [[0,100,''],[10,110,'h'],[18,96,'l'],[26,107,'h'],[34,98.5,'l'],[42,104,'h'],[46,101.5,'']],
+                      lines: [[10,110,42,104,'h'],[18,96,34,98.5,'l']], amp: 0.7, names: ['upper','lower'], say: 'forming',
+                      alt: 'Candles: lower highs and higher lows between a falling and a rising line that close in, five touches ringed'},
+  'DIAGONAL RESISTANCE': {w: [[0,114,''],[8,120,'h'],[16,108,'l'],[26,115,'h'],[35,104,'l'],[44,110,'h'],[49,103.5,'l'],[51,107,''],[52,110.5,'']],
+                      lines: [[8,120,44,110,'h']], brk: 52, amp: 0.7, names: ['resistance'], say: 'broke out',
+                      alt: 'Candles: a falling line across three swing highs, ringed, and the last candle closing above it'},
+  'DIAGONAL SUPPORT': {w: [[0,97,''],[6,95,'l'],[15,104,'h'],[24,99.5,'l'],[33,109,'h'],[42,104,'l'],[47,110,'h'],[50,106.6,'']],
+                      lines: [[6,95,42,104,'l']], amp: 0.7, names: ['support'], say: 'at the line',
+                      alt: 'Candles: a rising line under three swing lows, ringed, with price back down at it'}
 };
 var TAG_SAMPLES = Object.keys(SAMPLES);
 function mean(a){ return a.reduce(function(s, x){ return s + x; }, 0) / a.length; }
@@ -5158,9 +5220,36 @@ function moverFacts(cs, v){
   m.to_r_lo_pct = (last - m.r_lo) / last * 100;
   return m;
 }
+function lineAt(L, i){ return L[1] + (L[3] - L[1]) * (i - L[0]) / (L[2] - L[0]); }
+/* A pattern sample's candles: through the waypoints, wicks touching the lines exactly at the touches and kept
+   inside them everywhere else (up to brk), so no close is beyond a line before the break. */
+function patSampleData(s){
+  var w = s.w, n = w[w.length - 1][0] + 1, d = s.amp * 0.5, g = d * 0.3, end = s.brk ? s.brk - 1 : n - 1, cs = [];
+  var adj = function(p){ return p[2] === 'h' ? p[1] - d : p[2] === 'l' ? p[1] + d : p[1]; };
+  for(var i = 0, j = 0; i < n; i++){
+    while(w[j + 1][0] < i) j++;
+    var a = w[j], b = w[j + 1], at = i === a[0] ? a : i === b[0] ? b : null;
+    var c = at ? adj(at) : adj(a) + (adj(b) - adj(a)) * (i - a[0]) / (b[0] - a[0]) + d * Math.sin(i * 2.3);
+    var o = i ? cs[i - 1].c : c - d;
+    var h = Math.max(o, c) + d * (0.3 + 0.5 * Math.abs(Math.sin(i * 1.3))), l = Math.min(o, c) - d * (0.3 + 0.5 * Math.abs(Math.cos(i * 1.7)));
+    if(at && at[2] === 'h'){ h = at[1]; o = Math.min(o, h - g); }
+    if(at && at[2] === 'l'){ l = at[1]; o = Math.max(o, l + g); }
+    s.lines.forEach(function(L){
+      if(i < L[0] || i > end) return;
+      var v = lineAt(L, i);
+      if(L[4] === 'h'){ h = Math.min(h, v); o = Math.min(o, v - g); c = Math.min(c, v - g); }
+      else { l = Math.max(l, v); o = Math.max(o, v + g); c = Math.max(c, v + g); }
+    });
+    cs.push({o: o, h: Math.max(h, o, c), l: Math.min(l, o, c), c: c});
+  }
+  var rings = w.filter(function(p){ return p[2] && s.lines.some(function(L){ return L[4] === p[2] && L[0] <= p[0] && p[0] <= L[2]; }); })
+               .map(function(p){ return [p[0], p[1]]; });
+  return {candles: cs, lines: s.lines, rings: rings, pole: s.pole || null};
+}
 function tagSampleData(k){
   var s = SAMPLES[k];
   if(!s) return null;
+  if(s.lines) return patSampleData(s);
   if(!s.p) return s;
   var cs = [], vols = [];
   for(var i = 0, j = 0; i < 24; i++){
@@ -5243,9 +5332,37 @@ function twoLines(k, a, b, names, cols, draw){
   });
   return svgWrap(k, s, labs);
 }
+/* Candles, the lines solid to the last candle and dashed 8 candles on (as the pattern chart draws them),
+   rings on the touches, a flag's pole shaded. */
+function patternSvg(k, d){
+  var s = SAMPLES[k], cs = d.candles, last = cs.length - 1, ext = 8, slot = 244 / (last + 1 + ext), bw = slot * 0.6, out = '', labs = [];
+  var ys = [];
+  cs.forEach(function(c){ ys.push(c.h, c.l); });
+  d.lines.forEach(function(L){ ys.push(lineAt(L, last + ext)); });
+  var hi = Math.max.apply(null, ys), lo = Math.min.apply(null, ys), pad = (hi - lo) * 0.06; hi += pad; lo -= pad;
+  var X = function(i){ return 4 + (i + 0.5) * slot; }, Y = function(p){ return 8 + (hi - p) / (hi - lo) * 134; };
+  if(d.pole){
+    var p = d.pole;
+    out += '<rect x="' + r1(X(p[0]) - bw / 2) + '" y="' + r1(Y(p[3])) + '" width="' + r1(X(p[2]) - X(p[0]) + bw) + '" height="' + r1(Y(p[1]) - Y(p[3])) + '" style="fill:var(--wait)" opacity="0.15"/>';
+  }
+  cs.forEach(function(c, i){
+    var col = c.c >= c.o ? 'yes' : 'short';
+    out += svgLine(X(i), Y(c.h), X(i), Y(c.l), col) +
+           '<rect x="' + r1(X(i) - bw / 2) + '" y="' + r1(Y(Math.max(c.o, c.c))) + '" width="' + r1(bw) + '" height="' + r1(Math.max(1, Math.abs(Y(c.o) - Y(c.c)))) + '" style="fill:var(--' + col + ')"/>';
+  });
+  d.lines.forEach(function(L, j){
+    out += svgLine(X(L[0]), Y(L[1]), X(last), Y(lineAt(L, last)), 'wait', ' stroke-width="1.5"') +
+           svgLine(X(last), Y(lineAt(L, last)), X(last + ext), Y(lineAt(L, last + ext)), 'wait', ' stroke-width="1.5" stroke-dasharray="4 3"');
+    labs.push([Y(lineAt(L, last + ext)), s.names[j], 'wait']);
+  });
+  out += d.rings.map(function(r){ return svgRing(X(r[0]), Y(r[1])); }).join('');
+  labs.push([Y(cs[last].c), s.say, 'tx2']);
+  return svgWrap(k, out, labs);
+}
 function tagSample(k){
   var d = tagSampleData(k);
   if(!d) return '';
+  if(d.lines) return patternSvg(k, d);
   if(d.candles) return moverSvg(k, d);
   if(d.oi){
     var dir = function(a){ return a[a.length - 1] >= a[0] ? ['up', 'yes'] : ['down', 'short']; }, p = dir(d.price), o = dir(d.oi);
@@ -6206,6 +6323,7 @@ function startScan(){
     var m = d.meta || {};
     pushLog('Scan complete - ' + d.hits + ' divergence row(s) from ' + (m.scanned || 0) + ' pairs analysed', 'dn');
     scanTs = Date.now(); updAge(); scanMeta = m;
+    loadPatterns();                     /* found in the same pass */
     document.getElementById('scan-audit').innerHTML = auditLine(m);
     if(m.vol_rejected) pushLog(m.vol_rejected + ' pair(s) fell short on 7-day volume', 'in');
     if(m.no_data || m.errors) pushLog(((m.no_data||0) + (m.errors||0)) + ' pair(s) could not be analysed (no candles / error)', 'er');
@@ -6248,8 +6366,88 @@ function renderWelcome(){
   document.getElementById('briefState').innerHTML = '<p>' + subs[Math.floor(Math.random()*subs.length)] + '</p>';
 }
 
+/* ── Patterns: the last scan's chart setups, context only ──────────────────── */
+var _pf = 'all', _prows = [], _pts = null, _popen = null, ptSeq = 0;
+var PT_RANK = {'broke out': 0, 'at the line': 1, 'forming': 2};
+function ptBase(r){ return r.pair.split('/')[0]; }
+/* Pure: the rows a filter shows: broke out, then at the line, then forming; the latest capture first; coin A to Z. */
+function ptPick(rows, f){
+  return rows.filter(function(r){ return f === 'all' || r.kind === f || (f === 'line' && (r.kind === 'resistance' || r.kind === 'support')); })
+    .sort(function(a, b){ return PT_RANK[a.state] - PT_RANK[b.state] || b.captured - a.captured || ptBase(a).localeCompare(ptBase(b)); });
+}
+/* Only the name carries colour: up for bullish, down for bearish, none for a triangle that has not broken. */
+function ptRow(r){
+  var c = r.side === 'bullish' ? 'up' : r.side === 'bearish' ? 'dn' : '';
+  return '<tr class="row" data-id="' + r.id + '" tabindex="0" aria-expanded="' + (_popen === r.id) + '">' +
+    '<td><b>' + calEsc(ptBase(r)) + '</b></td><td>' + tfLabel(r.tf) + '</td>' +
+    '<td class="pn">' + (c ? '<span class="' + c + '">' + r.name + '</span>' : r.name) + '</td>' +
+    '<td data-l="State">' + r.state + '</td><td class="num" data-l="Touches">' + r.n_touches + '</td>' +
+    '<td class="num" data-l="Captured">' + phtWhen(r.captured).replace(' PHT', '') + '</td></tr>';
+}
+function ptSrc(r, narrow){ return '/pattern_chart?id=' + r.id + '&pair=' + encodeURIComponent(r.pair) + (narrow ? '&w=narrow' : ''); }
+/* The divergence rows' viewer with the image only: a phone gets the narrow render, chosen when the row opens. */
+function ptDetail(r){
+  return '<tr class="det"><td colspan="6"><div class="detw"><div class="chartbig"><div class="cbox' +
+    (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '" id="ptBox">' + chartLoading(r) + '</div></div></div></td></tr>';
+}
+function renderPatterns(){
+  var rows = ptPick(_prows, _pf), e = document.getElementById('ptEmpty');
+  document.getElementById('ptT').style.display = rows.length ? 'table' : 'none';
+  e.style.display = rows.length ? 'none' : '';
+  e.textContent = _pts === null ? 'No scan yet. Run a scan on the Scan tab; patterns are found in the same pass.'
+    : !_prows.length ? 'No patterns in the last scan.' : 'No patterns match this filter.';
+  document.getElementById('ptB').innerHTML = rows.map(function(r){ return ptRow(r) + (r.id === _popen ? ptDetail(r) : ''); }).join('');
+  loadPatChart();
+}
+/* Fetched rather than set as the image's address, so an error's message can be shown. */
+function loadPatChart(){
+  var r = _prows.filter(function(x){ return x.id === _popen; })[0], box = document.getElementById('ptBox');
+  if(!r || !box) return;
+  var seq = ++ptSeq, cap = ptBase(r) + ' ' + tfLabel(r.tf) + ' ' + r.name + ', ' + r.state;
+  box.classList.remove('failed');
+  box.innerHTML = chartLoading(r);
+  fetch(ptSrc(r, box.classList.contains('narrow')))
+    .then(function(res){ return res.ok ? res.blob().then(function(b){ return {src: URL.createObjectURL(b)}; }) : res.json(); })
+    .then(function(x){
+      var now = document.getElementById('ptBox');
+      if(seq !== ptSeq || !now) return;                  /* the row closed or changed meanwhile */
+      if(!x.src) return ptFailed(x.error);
+      now.innerHTML = '<a href="' + ptSrc(r, false) + '" data-cap="' + cap + '" onclick="return zoomChart(this.href, this.dataset.cap)" title="Enlarge the chart">' +
+        '<img class="chart" alt="' + cap + ' chart" src="' + x.src + '"></a>';
+    })
+    .catch(function(){ if(seq === ptSeq) ptFailed('The app did not answer. Is it still running?'); });
+}
+function ptFailed(msg){
+  var box = document.getElementById('ptBox');
+  if(!box) return;
+  box.classList.add('failed');
+  box.innerHTML = '<div class="cfail" role="alert"><span>' + calEsc(msg || 'The chart could not be loaded.') + '</span><button type="button" onclick="loadPatChart()">Try again</button></div>';
+}
+function loadPatterns(){
+  fetch('/patterns').then(function(r){ return r.json(); }).then(function(d){
+    if(d.ts !== _pts) _popen = null;                   /* a new scan numbers its patterns afresh */
+    _prows = d.rows || []; _pts = d.ts;
+    renderPatterns();
+  }).catch(function(){ document.getElementById('ptEmpty').textContent = 'The patterns could not be loaded. Is the app still running?'; });
+}
+function setPF(btn){
+  document.querySelectorAll('.sig-ftab[data-pf]').forEach(function(b){ b.classList.remove('active'); });
+  btn.classList.add('active'); _pf = btn.dataset.pf; renderPatterns();
+}
+function ptToggle(t){
+  var id = +t.dataset.id;
+  _popen = _popen === id ? null : id;
+  renderPatterns();
+  var el = document.querySelector('#ptB tr.row[data-id="' + id + '"]');
+  if(el) el.focus({preventScroll:true});
+}
+document.getElementById('ptB').addEventListener('click', function(e){ var t = e.target.closest('tr.row'); if(t) ptToggle(t); });
+document.getElementById('ptB').addEventListener('keydown', function(e){
+  if(e.target.matches('tr.row') && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); ptToggle(e.target); }
+});
+
 /* ── Calendar ─────────────────────────────────────────────────────────────── */
-var _cal = {events: [], meta: {}, ts: null}, _cf = 'movers', _calSel = null;
+var _cal ={events: [], meta: {}, ts: null}, _cf = 'movers', _calSel = null;
 var CAL_MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 /* Short names for the grid chips; the full title lives in the tooltip and the day table. */
 var CAL_SHORT = [

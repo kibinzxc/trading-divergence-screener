@@ -615,11 +615,32 @@ class Page(unittest.TestCase):
     def setUp(self):
         self.html = m.app.test_client().get("/").get_data(as_text=True)
 
-    def test_five_pages(self):
+    def test_six_pages(self):
         self.assertEqual(re.findall(r'class="nav-btn[^"]*" data-pg="(\w+)"', self.html),
-                         ["scan", "movers", "calendar", "tags", "learn"])
+                         ["scan", "movers", "patterns", "calendar", "tags", "learn"])
         self.assertEqual(sorted(re.findall(r'<div id="pg-(\w+)"', self.html)),
-                         ["calendar", "learn", "movers", "scan", "tags"])
+                         ["calendar", "learn", "movers", "patterns", "scan", "tags"])
+
+    def test_patterns_tab_is_context_only(self):
+        page = re.search(r'<div id="pg-patterns".*?<div id="pg-calendar"', self.html, re.S).group(0)
+        for want in ("Patterns &mdash; chart setups in the last scan",
+                     "Context only, not entry signals. In the backtest no pattern beat random entries dependably. "
+                     "See Tags for what each pattern looks like.",
+                     'data-pf="all"', 'data-pf="flag"', 'data-pf="triangle"', 'data-pf="line"'):
+            self.assertIn(want, page, want)
+        head = re.search(r'<table id="ptT"[^>]*>\s*<thead>(.*?)</thead>', page, re.S).group(1)
+        self.assertEqual(re.findall(r"<th[^>]*>([^<]+)</th>", head),
+                         ["Coin", "TF", "Pattern", "State", "Touches", "Captured"])
+        for word in ("Stop", "Entry"):
+            self.assertNotIn(word, page, word)
+
+    def test_tags_page_lists_the_chart_patterns(self):
+        groups = re.search(r"var TAG_GROUPS = \[(.*?)\n\];", self.html, re.S).group(1)
+        line = [l for l in groups.splitlines() if "Chart patterns" in l][0]
+        self.assertIn("['FLAG','TRIANGLE','DIAGONAL RESISTANCE','DIAGONAL SUPPORT']", line)
+        tip = re.search(r"var TIP = \{(.*?)\n\};", self.html, re.S).group(1)
+        for k in ("FLAG", "TRIANGLE", "DIAGONAL RESISTANCE", "DIAGONAL SUPPORT"):
+            self.assertIn("'" + k + "':", tip, k)
 
     def test_oi_column_and_tags_page(self):
         for want in ('data-sort="oi"', "function oiCell", 'id="tagsBody"', 'colspan="8"'):
@@ -823,7 +844,8 @@ class PageLogic(unittest.TestCase):
     def test_every_chart_shaped_tag_has_a_sample_and_no_other(self):
         want = ['VOLUME SPIKE', 'RANGE EXPANSION', 'BIG MOVE', 'AT RANGE HIGH', 'ABOVE 7D HIGH', 'AT RANGE LOW',
                 'BELOW 7D LOW', 'BUILDING', 'BUILDING AT HIGHS', 'TRIPLE', 'W-PATTERN', 'ZERO-LINE CROSS',
-                'NEW LONGS', 'NEW SHORTS', 'SHORT COVERING', 'CAPITULATION']
+                'NEW LONGS', 'NEW SHORTS', 'SHORT COVERING', 'CAPITULATION',
+                'FLAG', 'TRIANGLE', 'DIAGONAL RESISTANCE', 'DIAGONAL SUPPORT']
         self.assertEqual(self.js_value("TAG_SAMPLES"), want)
         svgs = self.js_value("TAG_SAMPLES.map(tagSample)")
         for k, s in zip(want, svgs):
@@ -973,6 +995,68 @@ class PageLogic(unittest.TestCase):
         self.assertEqual(say("[{base:'M', score:5, flags:['VOLUME SPIKE']}]", "hi"), "No pairs match this filter.")
         self.assertEqual(say("[{base:'M', score:5, flags:['VOLUME SPIKE']}]", "build"), "No pairs match this filter.")
         self.assertEqual(say("[]", "all"), "No movers scan yet - hit Scan Movers.")
+
+    PATS = ("[{id:0, pair:'BBB/USDT:USDT', tf:'4h', kind:'flag', side:'bullish', state:'forming', name:'Bull flag', n_touches:4, captured:3000},"
+            " {id:1, pair:'AAA/USDT:USDT', tf:'1h', kind:'flag', side:'bearish', state:'forming', name:'Bear flag', n_touches:5, captured:3000},"
+            " {id:2, pair:'CCC/USDT:USDT', tf:'4h', kind:'resistance', side:'bullish', state:'broke out', name:'Diagonal resistance', n_touches:3, captured:1000},"
+            " {id:3, pair:'DDD/USDT:USDT', tf:'4h', kind:'support', side:'bullish', state:'at the line', name:'Diagonal support', n_touches:3, captured:5000},"
+            " {id:4, pair:'EEE/USDT:USDT', tf:'1h', kind:'triangle', side:null, state:'forming', name:'Symmetrical triangle', n_touches:5, captured:4000}]")
+
+    def test_pattern_rows_order_and_filters(self):
+        pick = lambda f: self.js_value("ptPick(" + self.PATS + ", '" + f + "').map(function(r){ return r.id; })")
+        self.assertEqual(pick("all"), [2, 3, 4, 1, 0])     # broke out, at the line, forming; newest; coin A to Z
+        self.assertEqual(pick("flag"), [1, 0])
+        self.assertEqual(pick("triangle"), [4])
+        self.assertEqual(pick("line"), [2, 3])
+
+    def test_pattern_row_colours_only_the_name_and_shows_pht(self):
+        rows = self.js_value("(function(){ var p = " + self.PATS + "; p[0].captured = Date.UTC(2026, 11, 14, 7, 0);"
+                             " return p.map(ptRow); })()", tz="America/New_York")
+        self.assertIn('<span class="up">Bull flag</span>', rows[0])
+        self.assertIn('<span class="dn">Bear flag</span>', rows[1])
+        self.assertIn('<td class="pn">Symmetrical triangle</td>', rows[4])
+        self.assertIn("Dec 14, 3:00 PM", rows[0])
+        self.assertEqual(sum(h.count('class="up"') + h.count('class="dn"') for h in rows), 4)
+        for h in rows:
+            for word in ("Stop", "Entry", "stop", "entry"):
+                self.assertNotIn(word, h)
+
+    def test_pattern_chart_address_and_empty_states(self):
+        self.assertEqual(self.js_value("[ptSrc({id:3, pair:'DDD/USDT:USDT'}, true), ptSrc({id:0, pair:'B/USDT:USDT'}, false)]"),
+                         ["/pattern_chart?id=3&pair=DDD%2FUSDT%3AUSDT&w=narrow", "/pattern_chart?id=0&pair=B%2FUSDT%3AUSDT"])
+        say = lambda rows, ts, f: self.js_value("(_prows = " + rows + ", _pts = " + ts + ", _pf = '" + f + "', renderPatterns(), els.ptEmpty.textContent)")
+        self.assertEqual(say("[]", "null", "all"), "No scan yet. Run a scan on the Scan tab; patterns are found in the same pass.")
+        self.assertEqual(say("[]", "'2026-12-14T07:00:00+00:00'", "all"), "No patterns in the last scan.")
+        self.assertEqual(say("[{id:0, pair:'B/USDT:USDT', tf:'4h', kind:'flag', side:'bullish', state:'forming', name:'Bull flag', n_touches:4, captured:1}]",
+                             "'2026-12-14T07:00:00+00:00'", "line"), "No patterns match this filter.")
+
+    def test_pattern_samples_meet_the_scanner_rules(self):
+        names = ['FLAG', 'TRIANGLE', 'DIAGONAL RESISTANCE', 'DIAGONAL SUPPORT']
+        d = dict(zip(names, self.js_value(json.dumps(names) + ".map(tagSampleData)")))
+        at = lambda l, i: l[1] + (l[3] - l[1]) * (i - l[0]) / (l[2] - l[0])
+        for k, s in d.items():
+            self.assertTrue(s["rings"], k)
+            for i, p in s["rings"]:      # every ring sits on a line
+                self.assertTrue(any(abs(at(l, i) - p) < 1e-9 for l in s["lines"]), (k, i))
+        cs = d["FLAG"]["candles"]
+        p0, lo, p1, hi = d["FLAG"]["pole"]
+        rng = sum(c["h"] - c["l"] for c in cs) / len(cs)
+        self.assertTrue(p1 - p0 <= 10 and hi - lo >= 3 * rng)                       # 3 ATR within 10 candles
+        self.assertTrue(5 <= len(cs) - 1 - p1 <= 30)                                  # then 5 to 30 candles
+        self.assertLess(hi - min(c["l"] for c in cs[p1:]), 0.5 * (hi - lo))          # giving back under half
+        tri = d["TRIANGLE"]
+        self.assertEqual(len(tri["rings"]), 5)
+        (a1, p1_, b1, q1, _), (a2, p2, b2, q2, _) = tri["lines"]
+        s1, s2 = (q1 - p1_) / (b1 - a1), (q2 - p2) / (b2 - a2)
+        apex = a1 + (at(tri["lines"][1], a1) - p1_) / (s1 - s2)
+        t0, last = min(i for i, _ in tri["rings"]), len(tri["candles"]) - 1
+        self.assertTrue(0.5 <= (last - t0) / (apex - t0) <= 0.9, (last, t0, apex))
+        for k, upper in (("DIAGONAL RESISTANCE", True), ("DIAGONAL SUPPORT", False)):
+            s, line = d[k], d[k]["lines"][0]
+            t = [i for i, _ in s["rings"]]
+            self.assertTrue(len(t) == 3 and t[-1] - t[0] >= 30, k)
+            for i in range(t[0], t[-1] + 1):                                          # no close beyond it
+                self.assertTrue((s["candles"][i]["c"] <= at(line, i)) if upper else (s["candles"][i]["c"] >= at(line, i)), (k, i))
 
 
 def real_rows():

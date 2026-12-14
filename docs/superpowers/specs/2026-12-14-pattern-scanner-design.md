@@ -139,7 +139,8 @@ the last candle of `df`:
 
 ### The chart, frozen at capture
 `pattern_figure(df, pat, narrow=False)` and a PNG wrapper, next to `chart_figure`.
-- One price panel, no MACD panel. Candles drawn the way `chart_figure` draws them; pull
+- One price panel, no MACD panel. (Later: a same-timeframe divergence adds the MACD panel
+  and its A-to-B line; see `2026-12-14-patterns-order-and-scan-chips-design.md`.) Candles drawn the way `chart_figure` draws them; pull
   that candle block into a small shared helper so there is one copy.
 - Starts 15 candles before the first touch (before the pole's start for a flag), ends on
   the capture candle. Nothing after it is ever drawn.

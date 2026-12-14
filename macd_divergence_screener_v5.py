@@ -2561,6 +2561,24 @@ def chart_span(d, n, view, narrow):
     return start, max(d["signal_bar"] + 1, min(n, start + CHART_MAX_BARS[bool(narrow)]))
 
 
+def draw_ab(a, ia, ib, ya, yb, lbl, lo, bull, narrow):
+    """The A-to-B line on a panel whose first candle is bar `lo`, each end labelled
+    with its value: A's label ends left of A and B's starts right of B, both on the
+    side away from the line (below the troughs of a bullish one, above peaks), so
+    they can touch neither each other nor the line however close A and B are. On
+    `narrow` the values go in the panel's left title and the points carry the letter."""
+    bg, fg = CHART_INK[:2]
+    a.plot([ia - lo, ib - lo], [ya, yb], color=CHART_HUES[2], lw=1.5, marker="o")
+    k, va = (-1, "top") if bull else (1, "bottom")
+    if narrow:
+        a.set_title(f"A {lbl[0]}  \u2192  B {lbl[1]}", fontsize=10, color=fg, loc="left")
+    for txt, i, y, dx, ha in (("A" if narrow else "A " + lbl[0], ia, ya, -6, "right"),
+                              ("B" if narrow else "B " + lbl[1], ib, yb, 6, "left")):
+        a.annotate(txt, (i - lo, y), xytext=(dx, 8 * k), textcoords="offset points",
+                   color=fg, fontsize=10, ha=ha, va=va,
+                   bbox={"facecolor": bg, "edgecolor": "none", "pad": 1.5, "alpha": 0.8})      # readable over a level line
+
+
 def chart_figure(df, d, sig, narrow=False, view="signal", forming=False, pat=None):
     """The A-to-B leg as a figure: candles with the entry, stop and R lines
     (each labelled with its price) over the MACD panel with its trough and
@@ -2618,20 +2636,7 @@ def chart_figure(df, d, sig, narrow=False, view="signal", forming=False, pat=Non
         for sp in a.spines.values():
             sp.set_color(line)
 
-    def ab(a, ia, ib, ya, yb, lbl):
-        """The A-to-B line with each end labelled with its value: A's label ends
-        left of A and B's starts right of B, both on the side away from the line
-        (below the troughs of a bullish one, above peaks), so they can touch
-        neither each other nor the line however close A and B are."""
-        a.plot([ia - lo, ib - lo], [ya, yb], color=amber, lw=1.5, marker="o")
-        k, va = (-1, "top") if bull else (1, "bottom")
-        if narrow:
-            a.set_title(f"A {lbl[0]}  \u2192  B {lbl[1]}", fontsize=10, color=fg, loc="left")
-        for txt, i, y, dx, ha in (("A" if narrow else "A " + lbl[0], ia, ya, -6, "right"),
-                                  ("B" if narrow else "B " + lbl[1], ib, yb, 6, "left")):
-            a.annotate(txt, (i - lo, y), xytext=(dx, 8 * k), textcoords="offset points",
-                       color=fg, fontsize=10, ha=ha, va=va,
-                       bbox={"facecolor": bg, "edgecolor": "none", "pad": 1.5, "alpha": 0.8})      # readable over a level line
+    ab = lambda a, ia, ib, ya, yb, lbl: draw_ab(a, ia, ib, ya, yb, lbl, lo, bull, narrow)
 
     def room(a, frac):
         """Grow the panel on the side the A / B labels sit, once all its data is in."""
@@ -2708,11 +2713,12 @@ def render_chart(df, d, sig, narrow=False, view="signal", forming=False, pat=Non
     return buf.getvalue()
 
 
-def pattern_span(pat):
+def pattern_span(pat, divs=()):
     """(first bar, one past the last bar) the chart draws: 15 candles before the earliest
-    touch (before the pole's start for a flag), ending on the capture candle."""
+    touch (before the pole's start for a flag), or 10 before wave A of a divergence in
+    `divs` ((positions, signal) pairs) when that is earlier, ending on the capture candle."""
     first = pat["pole"][0] if pat["kind"] == "flag" else pat["touches"][0][0]
-    return max(0, first - 15), pat["captured_bar"] + 1
+    return max(0, min([first - 15] + [d["a_start"] - 10 for d, _ in divs])), pat["captured_bar"] + 1
 
 
 def apex_bar(lines):
@@ -2758,31 +2764,56 @@ def pattern_title(pat):
     return f"{name}, {state}"
 
 
-def pattern_figure(df, pat, base, tf, narrow=False):
+def pattern_figure(df, pat, base, tf, narrow=False, divs=()):
     """A detect_patterns() detection as it stood on its capture candle: candles up to
     and including it and nothing after, even when `df` runs on. The pattern's lines
     are solid to the capture candle and dashed 8 candles on (a triangle's stop at
     its apex), every touch is ringed, a flag's pole shaded, and the break level and
     stop (a forming triangle: its Up and Down levels) are labelled right of the
     panel; on `narrow` that label is the name only and the prices sit under the
-    axis. Sizes, colours and the PHT time axis as in chart_figure()."""
-    start, end = pattern_span(pat)
+    axis. Sizes, colours and the PHT time axis as in chart_figure().
+
+    `divs`: the same coin's divergences on this timeframe, as (positions on `df`, saved
+    signal) pairs. Each whose signal bar is not after the capture candle adds the MACD
+    panel under the price panel and its A-to-B line on both, as chart_figure() draws
+    them, with the pattern in violet so the two are told apart; the chart starts early
+    enough to show wave A and still ends on the capture candle. None of the signal's
+    levels (entry, stop, targets) is drawn. With no such divergence the chart is the
+    one-panel chart with amber lines."""
+    divs = [(d, sig) for d, sig in divs if d["signal_bar"] <= pat["captured_bar"]]
+    start, end = pattern_span(pat, divs)
     v = df.iloc[start:end]
     x = np.arange(len(v))
     cap = pat["captured_bar"]
     bg, fg, mut, line = CHART_INK
     green, red, amber, acc = CHART_HUES
     fig = Figure(figsize=(3.9, 5.2) if narrow else (10.4, 5.4), dpi=CHART_DPI, tight_layout=True, facecolor=bg)
-    ax = fig.subplots()
-    ax.set_facecolor(bg)
-    ax.tick_params(colors=mut, labelsize=10)
-    ax.yaxis.set_major_formatter(FuncFormatter(lambda val, _: _num(val, 6)))     # plain digits, no offset text
-    for sp in ax.spines.values():
-        sp.set_color(line)
+    ax, am = fig.subplots(2, 1, sharex=True, gridspec_kw={"height_ratios": [3, 2]}) if divs else (fig.subplots(), None)
+    for a in filter(None, (ax, am)):
+        a.set_facecolor(bg)
+        a.tick_params(colors=mut, labelsize=10)
+        a.yaxis.set_major_formatter(FuncFormatter(lambda val, _: _num(val, 6)))     # plain digits, no offset text
+        for sp in a.spines.values():
+            sp.set_color(line)
 
-    right = draw_pattern(ax, pat, start, amber)
+    right = draw_pattern(ax, pat, start, CHART_PAT if divs else amber)
     draw_candles(ax, v, x, float(np.clip(0.68 * (190 if narrow else 560) / (right - start + 2), 0.7, 5)))
     draw_touches(ax, pat, start, fg)
+    if divs:
+        for col, name, lw in ((acc, "macd", 1.2), (mut, "signal", 1)):
+            am.plot(x, v[name].values, color=col, lw=lw)
+        am.axhline(0, color=line, lw=0.8)
+        for d, _ in divs:
+            bull = d["side"] == "bullish"
+            draw_ab(ax, d["a_p"], d["b_p"], d["a_price"], d["b_price"],
+                    [_plain(px(d["a_price"])), _plain(px(d["b_price"]))], start, bull, narrow)
+            draw_ab(am, d["a_m"], d["b_m"], d["a_macd"], d["b_macd"], [_num(d["a_macd"]), _num(d["b_macd"])], start, bull, narrow)
+            for bar, direction in d["crosses"]:
+                if start <= bar < end:
+                    am.plot(bar - start, v["signal"].values[bar - start], "o", ms=4, color=green if direction > 0 else red)
+        for a, frac in ((ax, 0.12), (am, 0.25)):      # room for the A / B labels, above and below
+            a0, a1 = a.get_ylim()
+            a.set_ylim(a0 - frac * (a1 - a0), a1 + frac * (a1 - a0))
 
     lvl = pat["break_level"]
     levels = [(lvl[0], green, "Up"), (lvl[1], red, "Down")] if isinstance(lvl, tuple) else [(lvl, acc, "Break")]
@@ -2793,28 +2824,37 @@ def pattern_figure(df, pat, base, tf, narrow=False):
     ax.set_xlim(-1, right - start + 1)
     y0, y1 = ax.get_ylim()
     priced = [f"{lbl} {_plain(px(y))}" for y, _, lbl in levels]
-    # one panel, not chart_figure's 3/5: a 10pt label is about a fifteenth of its height
-    for (y, col, lbl), txt, yl in zip(levels, priced, spread_labels([l[0] for l in levels], (y1 - y0) * 0.07)):
+    # one panel, not chart_figure's 3/5: a 10pt label is about a fifteenth of its height (a ninth with the MACD panel)
+    for (y, col, lbl), txt, yl in zip(levels, priced, spread_labels([l[0] for l in levels], (y1 - y0) * (0.11 if divs else 0.07))):
         ax.text(1.01, yl, lbl if narrow else txt, color=col, fontsize=10, va="center",
                 transform=ax.get_yaxis_transform())      # right of the panel, clear of the candles
 
     when = (df.index[cap] + pd.Timedelta(minutes=TF_CFG[tf]["minutes"]) +
             pd.Timedelta(hours=DISPLAY_TZ_OFFSET_H)).strftime("%b %d, %I:%M %p")      # the capture candle's close
     sep = "\n" if narrow else " "           # one line does not fit a phone's width
-    ax.set_title(f"{base} {TF_CFG[tf]['label']} {pattern_title(pat)},{sep}captured {when} PHT", fontsize=11, color=fg)
+    sides = " and ".join(dict.fromkeys(d["side"] for d, _ in divs))
+    head = (f"{base} {TF_CFG[tf]['label']} {pattern_title(pat)}," + (f"{sep}{sides} divergence A to B," if divs else "") +
+            f"{sep}captured {when} PHT")
+    if divs and narrow:
+        fig.suptitle(head, fontsize=11, color=fg)      # the price panel's own title carries A and B
+    else:
+        ax.set_title(head, fontsize=11, color=fg)
+    low = am or ax                           # the axis under the chart
     # on a phone a sub-cent price on the right would squeeze the panel: the prices go under the axis
-    ax.set_xlabel("   ·   ".join(priced) + "\ntimes in PHT" if narrow else "times are Philippine time (PHT)",
-                  fontsize=10, color=mut)
+    notes = ["   ·   ".join(priced)] if narrow else []
+    notes += [("MACD blue, signal line grey" if narrow else "MACD line (blue) and its signal line (grey)")] if divs else []
+    low.set_xlabel("\n".join(notes + ["times in PHT"]) if narrow else "   \u00b7   ".join(notes + ["times are Philippine time (PHT)"]),
+                   fontsize=10, color=mut)
     ticks = np.unique(np.linspace(0, len(v) - 1, 3 if narrow else 6).round().astype(int))
-    ax.set_xticks(ticks)
-    ax.set_xticklabels([pht_tick(v.index[i]) for i in ticks])
+    low.set_xticks(ticks)
+    low.set_xticklabels([pht_tick(v.index[i]) for i in ticks])
     return fig
 
 
-def render_pattern(df, pat, base, tf, narrow=False):
+def render_pattern(df, pat, base, tf, narrow=False, divs=()):
     """pattern_figure() as PNG bytes."""
     buf = io.BytesIO()
-    pattern_figure(df, pat, base, tf, narrow).savefig(buf, format="png")
+    pattern_figure(df, pat, base, tf, narrow, divs).savefig(buf, format="png")
     return buf.getvalue()
 
 
@@ -3616,6 +3656,22 @@ def patterns_route():
                         "ts": _state["ts"].isoformat() if _state["ts"] else None})
 
 
+def _pattern_divs(df, row):
+    """The last scan's divergences on a pattern row's coin, exchange and timeframe, each
+    as (positions on `df`, saved signal). One whose bars `df` no longer has is left out:
+    the pattern's chart never fails over a divergence."""
+    with _lock:
+        sigs = [(r.get("signals") or {}).get(row["tf"]) for r in _state["results"]
+                if r.get("pair") == row["pair"] and r.get("exchange") == row["exchange"]]
+    out = []
+    for sig in filter(None, sigs):
+        try:
+            out.append((place_signal(df, sig), sig))
+        except ChartError:
+            pass
+    return out
+
+
 @app.route("/pattern_chart")
 def pattern_chart_route():
     """PNG of one saved pattern, placed by time on freshly fetched candles and ending on
@@ -3630,7 +3686,7 @@ def pattern_chart_route():
     try:
         df, _, _ = fresh_frame(row["exchange"], pair, row["tf"])
         return Response(render_pattern(df, place_pattern(df, row), pair.split("/")[0], row["tf"],
-                                       request.args.get("w") == "narrow"), mimetype="image/png")
+                                       request.args.get("w") == "narrow", _pattern_divs(df, row)), mimetype="image/png")
     except ChartError as e:
         return jsonify({"error": str(e)}), 502
     except Exception as e:

@@ -224,6 +224,38 @@ class Chart(unittest.TestCase):
             self.assertIn("violet: diagonal support, broke out", both.axes[1].get_xlabel())
             self.assertEqual([t.get_text() for t in ax1.texts], [t.get_text() for t in ax0.texts])   # no Break / Stop labels added
 
+    def test_a_divergence_adds_the_macd_panel_to_the_pattern_chart(self):
+        df, d, sig = self.hit
+        late = dict(self.PAT, lines=[(70, 99.0, 101, 97.0)], touches=[(70, 99.0), (80, 98.4), (90, 97.7)])
+        for pat, first in ((self.PAT, 5), (late, d["a_start"] - 10)):       # the window reaches back to wave A
+            self.assertEqual(m.pattern_span(pat, [(d, sig)]), (first, 102))  # and still ends on the capture candle
+        self.assertEqual(m.pattern_span(late), (55, 102))
+        for narrow in (False, True):
+            fig = m.pattern_figure(df, late, "ENS", "1h", narrow, divs=[(d, sig)])
+            self.assertEqual(len(fig.axes), 2)
+            ax, am = fig.axes
+            amber = m.CHART_HUES[2]
+            self.assertTrue([l for l in ax.lines if l.get_color() == m.CHART_PAT])      # the pattern is violet here
+            self.assertEqual(len([l for l in ax.lines if l.get_color() == amber]), 1)   # A to B on price
+            self.assertEqual(len([l for l in am.lines if l.get_color() == amber]), 1)   # and on MACD
+            title = ax.get_title() + (fig._suptitle.get_text() if fig._suptitle else "")
+            self.assertIn("diagonal support, broke out, bullish divergence A to B", title.replace("\n", " "))
+            if narrow:                                           # a phone's width holds about 40 characters of title
+                self.assertLessEqual(max(map(len, title.split("\n"))), 40, title)
+            self.assertIn("captured", title)
+            texts = " ".join(self.all_text(fig))
+            for word in ("Entry", "1R", "2R", "3R", "Now", "grade"):
+                self.assertNotIn(word, texts)
+            self.assertEqual(m.render_pattern(df, late, "ENS", "1h", narrow, divs=[(d, sig)])[:4], b"\x89PNG")
+
+    def test_without_a_divergence_the_pattern_chart_is_todays(self):
+        df, d, sig = self.hit
+        for divs in ((), [(dict(d, signal_bar=102), sig)]):                 # none, or one whose signal bar is after the capture candle
+            fig = m.pattern_figure(df, self.PAT, "ENS", "1h", divs=divs)
+            self.assertEqual(len(fig.axes), 1)
+            self.assertFalse([l for l in fig.axes[0].lines if l.get_color() == m.CHART_PAT])
+            self.assertNotIn("divergence", fig.axes[0].get_title())
+
     def test_signal_view_ignores_the_pattern(self):
         a = m.chart_figure(*self.hit, view="signal", pat=self.PAT)
         b = m.chart_figure(*self.hit, view="signal")
@@ -469,15 +501,15 @@ class ChartData(unittest.TestCase):
             more[k] = v
         return m.pd.concat([self.df[self.OHLCV], more])
 
-    def pattern(self, first=20):
+    def pattern(self, first=20, mid=55, late=80):
         """A saved support line on the fixture's coin and timeframe, as pattern_row() saves one."""
         ms = lambda i: int(self.df.index[i].timestamp() * 1000)
         last = len(self.df) - 1
         return {"id": 0, "pair": "ENS/USDT:USDT", "exchange": "binance", "tf": "1h", "kind": "support", "sub": None,
                 "side": "bearish", "state": "broke out", "name": "Diagonal support", "n_touches": 3,
                 "captured": ms(last) + 3600_000, "now": {"break_ms": ms(last) + 3600_000},
-                "geom": {"lines": [[ms(first), 99.0, ms(last), 97.0]], "anchors": [ms(first), ms(80)],
-                         "touches": [[ms(first), 99.0], [ms(55), 98.1], [ms(80), 97.5]], "pole": None,
+                "geom": {"lines": [[ms(first), 99.0, ms(last), 97.0]], "anchors": [ms(first), ms(late)],
+                         "touches": [[ms(first), 99.0], [ms(mid), 98.1], [ms(late), 97.5]], "pole": None,
                          "break_level": 97.0, "at": ms(last)}}
 
     def test_the_now_chart_draws_the_rows_pattern_and_never_fails_over_it(self):
@@ -503,6 +535,32 @@ class ChartData(unittest.TestCase):
             m._frames.clear()
             r = get(pat=0, pcap=row["captured"])
             self.assertEqual((r.status_code, r.data[:4]), (200, b"\x89PNG"))
+        finally:
+            m._state["patterns"] = []
+
+    def test_the_pattern_chart_draws_the_coins_divergence_and_never_fails_over_it(self):
+        row = self.pattern(85, 90, 95)
+        q = {k: row[k] for k in ("id", "pair", "tf", "kind", "captured")}
+        scan = m._state["results"]
+        m._state["patterns"] = [row]
+        try:
+            both = self.c.get("/pattern_chart", query_string=q)
+            self.assertEqual((both.status_code, both.data[:4]), (200, b"\x89PNG"))
+            m._state["results"] = []
+            plain = self.c.get("/pattern_chart", query_string=q)
+            self.assertNotEqual(both.data, plain.data)                       # the divergence is on it
+            m._state["results"] = [dict(scan[0], exchange="okx")]            # another exchange's row is not this coin's
+            self.assertEqual(self.c.get("/pattern_chart", query_string=q).data, plain.data)
+            m._state["results"] = [scan[0], dict(scan[0], side="bearish")]   # both sides have a signal on this timeframe
+            r = self.c.get("/pattern_chart", query_string=q)
+            self.assertEqual((r.status_code, r.data[:4]), (200, b"\x89PNG"))
+            m._state["results"] = []
+            self.frame = self.frame.iloc[70:]                                # wave A is no longer in the fresh candles
+            m._frames.clear()
+            cut = self.c.get("/pattern_chart", query_string=q)
+            m._state["results"] = scan
+            r = self.c.get("/pattern_chart", query_string=q)
+            self.assertEqual((r.status_code, r.data), (200, cut.data))       # drawn without it
         finally:
             m._state["patterns"] = []
 

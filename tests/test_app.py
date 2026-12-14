@@ -776,6 +776,17 @@ class Page(unittest.TestCase):
         for word in ("Stop", "Entry"):
             self.assertNotIn(word, page, word)
 
+    def test_the_link_buttons_look_like_tags_not_browser_buttons(self):
+        rule = re.search(r"\.tag\.pchip,\.tag\.pdiv\{([^}]*)\}", self.html).group(1)
+        self.assertIn("background:none", rule)               # else the browser paints its own grey button face
+        self.assertIn("background:var(--violet-bg)", re.search(r"\n\.tag\.pchip\{([^}]*)\}", self.html).group(1))
+
+    def test_patterns_load_once_the_results_are_shown(self):
+        """Their reply redraws the Scan table, so asking earlier would show it under the dissolving progress."""
+        done = [h for h in re.findall(r"es\.addEventListener\('done'.*?\n  \}\);", self.html, re.S) if "showResults()" in h][0]
+        self.assertEqual(done.count("loadPatterns()"), 1)
+        self.assertLess(done.index("showResults()"), done.index("loadPatterns()"))
+
     def test_tags_page_lists_the_chart_patterns(self):
         groups = re.search(r"var TAG_GROUPS = \[(.*?)\n\];", self.html, re.S).group(1)
         line = [l for l in groups.splitlines() if "Chart patterns" in l][0]
@@ -1281,6 +1292,12 @@ class PageLogic(unittest.TestCase):
                                          " openScanRow('AAA/USDT:USDT|bearish');"
                                          " return [shown, openKey, af, showNo]; })()")
         self.assertEqual(got, ["scan", "AAA/USDT:USDT|bearish", "all", True])    # a hidden No row is unfiltered and unfolded
+
+    def test_a_scan_that_stops_early_still_loads_its_patterns(self):
+        """The server has saved the partial scan's patterns: chips from the scan before would open nothing."""
+        got = self.js_value("(function(){ var urls = []; fetch = function(u){ urls.push(u); return new Promise(function(){}); };"
+                            " setTimeout = function(f){ f(); }; pendR = [YES]; scanStopped('The connection was lost.'); return urls; })()")
+        self.assertEqual(got, ["/patterns"])
 
     def test_an_older_patterns_reply_is_dropped(self):
         got = self.js_value("(function(){ var replies = [];"

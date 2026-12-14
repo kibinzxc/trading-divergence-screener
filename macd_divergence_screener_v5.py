@@ -4479,7 +4479,7 @@ td.why{min-width:200px}
 .tag.t-caution{color:var(--wait);background:var(--wait-bg);border-color:transparent}
 .tag.t-venue{color:var(--yes);background:var(--yes-bg);border-color:transparent}
 /* links between the Scan and Patterns tabs: tags that are buttons */
-.tag.pchip,.tag.pdiv{font-family:inherit;cursor:pointer}
+.tag.pchip,.tag.pdiv{font-family:inherit;cursor:pointer;background:none}   /* none: not the browser's grey button face */
 .tag.pchip{color:var(--violet);background:var(--violet-bg);border-color:transparent}
 .tag.pchip:hover,.tag.pdiv:hover{color:var(--tx)}
 tr.det td{background:var(--sf);padding:18px 16px}
@@ -6417,7 +6417,7 @@ function showResults(){ renderAll(pendR); renderBrief(); }
 function scanStopped(msg){
   document.getElementById('runBtn').disabled = false;
   dissolve();
-  if(pendR.length){ scanTs = Date.now(); updAge(); setTimeout(showResults, 350); return; }
+  if(pendR.length){ scanTs = Date.now(); updAge(); setTimeout(function(){ showResults(); loadPatterns(); }, 350); return; }   /* the partial scan's own patterns */
   document.getElementById('briefH').textContent = 'The scan stopped.';
   document.getElementById('briefState').innerHTML = '<p>' + calEsc(msg) + '</p>';
 }
@@ -6480,7 +6480,6 @@ function startScan(){
     var m = d.meta || {};
     pushLog('Scan complete - ' + d.hits + ' divergence row(s) from ' + (m.scanned || 0) + ' pairs analysed', 'dn');
     scanTs = Date.now(); updAge(); scanMeta = m;
-    loadPatterns();                     /* found in the same pass */
     document.getElementById('scan-audit').innerHTML = auditLine(m);
     if(m.vol_rejected) pushLog(m.vol_rejected + ' pair(s) fell short on 7-day volume', 'in');
     if(m.no_data || m.errors) pushLog(((m.no_data||0) + (m.errors||0)) + ' pair(s) could not be analysed (no candles / error)', 'er');
@@ -6488,7 +6487,8 @@ function startScan(){
     setTimeout(function(){
       dissolve();
       /* the progress and log give way to the brief; the audit line under the table keeps the counts */
-      setTimeout(function(){ document.getElementById('pgSec').style.display = 'none'; showResults(); }, 350);
+      /* patterns after the table is shown: their reply redraws it, and they were found in the same pass */
+      setTimeout(function(){ document.getElementById('pgSec').style.display = 'none'; showResults(); loadPatterns(); }, 350);
     }, 500);
   });
   es.addEventListener('error', function(e){

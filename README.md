@@ -325,6 +325,8 @@ without re-scanning.
 | `/universe` | GET | Size of the tradable universe at a given volume floor (no scan) |
 | `/chart` | GET | PNG of one row of the last scan, drawn from candles fetched now (`pair`, `side`, `tf`; `view=now` or `signal`; `w=narrow`; `refresh=1`) |
 | `/chart_facts` | GET | JSON from the same candles: as-of time, last price, change since the signal in % and R, high / low, stop touched and when, best R, open-candle flag |
+| `/patterns` | GET | The last scan's chart patterns, 4H and 1H (`rows`, `ts`); context only, no entry or stop |
+| `/pattern_chart` | GET | PNG of one pattern of the last scan, drawn from candles fetched now (`id`, `pair`, `tf`, `kind`, `captured`, all matching the row or a 404; `w=narrow`) |
 | `/calendar` | GET | Upcoming economic events, cached; `refresh=1` forces a re-fetch (at most every 5 min) |
 
 Common query params (all optional, sane defaults apply):

@@ -2777,16 +2777,16 @@ def pattern_row(df, pat, pair, exchange, tf):
     """A detection on `df` as a JSON-safe row the scan saves: what it is, and in `geom`
     its candles by bar-open time (ms, as signals store theirs), so place_pattern() can
     put it back on a frame fetched later. Context only: no stop."""
-    ms = lambda i: int(df.index[i].timestamp() * 1000)
+    ms = lambda i: int(df.index[int(i)].timestamp() * 1000)
     cap, lvl, pole = pat["captured_bar"], pat["break_level"], pat["pole"]
     return {"pair": pair, "exchange": exchange, "tf": tf, "kind": pat["kind"], "sub": pat["sub"],
             "side": pat["side"], "state": pat["state"], "name": pattern_name(pat),
             "n_touches": len(pat["touches"]), "captured": ms(cap) + TF_CFG[tf]["minutes"] * 60_000,
-            "geom": {"lines": [[ms(a), p, ms(b), q] for a, p, b, q in pat["lines"]],
+            "geom": {"lines": [[ms(a), float(p), ms(b), float(q)] for a, p, b, q in pat["lines"]],
                      "anchors": [ms(a) for a in pat["anchors"]],
-                     "touches": [[ms(b), p] for b, p in pat["touches"]],
-                     "pole": [ms(pole[0]), pole[1], ms(pole[2]), pole[3]] if pole else None,
-                     "break_level": list(lvl) if isinstance(lvl, tuple) else lvl, "at": ms(cap)}}
+                     "touches": [[ms(b), float(p)] for b, p in pat["touches"]],
+                     "pole": [ms(pole[0]), float(pole[1]), ms(pole[2]), float(pole[3])] if pole else None,
+                     "break_level": [float(x) for x in lvl] if isinstance(lvl, tuple) else float(lvl), "at": ms(cap)}}
 
 
 def place_pattern(df, row):
@@ -3539,12 +3539,13 @@ def patterns_route():
 @app.route("/pattern_chart")
 def pattern_chart_route():
     """PNG of one saved pattern, placed by time on freshly fetched candles and ending on
-    its capture candle. Errors as _chart_reply gives them."""
+    its capture candle. Errors as _chart_reply gives them. Ids are list positions, so the
+    row must also match the page's pair, tf, kind and captured: a newer scan renumbers."""
     i, pair = request.args.get("id", ""), request.args.get("pair", "")
     with _lock:
         pats = _state["patterns"]
-        row = pats[int(i)] if i.isdigit() and int(i) < len(pats) else None
-    if row is None or row.get("pair") != pair:
+        row = pats[int(i)] if i.isascii() and i.isdigit() and int(i) < len(pats) else None   # "²" isdigit()
+    if row is None or any(str(row.get(k)) != request.args.get(k) for k in ("pair", "tf", "kind", "captured")):
         return jsonify({"error": "This pattern is not in the last scan any more. Scan again."}), 404
     try:
         df, _, _ = fresh_frame(row["exchange"], pair, row["tf"])
@@ -5092,7 +5093,8 @@ document.querySelectorAll('.nav-btn').forEach(function(b){
 var TH = {chg:__MOVER_CHG__, vol:__MOVER_VOL__, rng:__MOVER_RNG__, edge:__MOVER_EDGE__, thinM:__MOVER_THIN_M__,
           build:__MOVER_BUILD__, buildPos:__MOVER_BUILD_POS__,
           oiVol:__OI_VOL__, fundSpot:__FUND_SPOT__, fundCrowd:__FUND_CROWD__, fundSqueeze:__FUND_SQUEEZE__};
-var PT_STATES = ' On the Patterns tab it is forming (price inside the flag or triangle), at the line (the last close within 0.5 ATR of a diagonal) or broke out (a close beyond a line in the last 3 candles, and still beyond it). Context only, not an entry signal.';
+var PT_ONLY = ' Context only, not an entry signal.';
+var PT_DIAG = ' On the Patterns tab it is at the line (the last close within 0.5 ATR of it) or broke out (a close beyond it in the last 3 candles, and still beyond it).' + PT_ONLY;
 var TIP = {
   'NEW LONGS':       'Price up + OI up: new money opening longs. A real trend if funding is not rich.',
   'NEW SHORTS':      'Price down + OI up: new money opening shorts. A real downtrend, or a squeeze being loaded.',
@@ -5125,10 +5127,10 @@ var TIP = {
   'NOT ON BINANCE':  'All-exchanges scan only. Binance does not list this coin, so its data comes from whichever of OKX / Bybit trades more of it (the venue is Data from on the Market card of the opened row).',
   'BOTH SIDES':      'This coin has a long and a short divergence in the same scan. On the same timeframe the newer completed signal replaces the older one, which answers No. On different timeframes (say a 4H short and a 1H long) both stay: separate trades, often a bounce inside a bigger move. Open the row to see the other side.',
   'ALSO ON':         'All-exchanges scan only. The same divergence, same side and timeframe, also fires on the named venue(s) within one bar of this one. Confirmation only: it adds no points. A venue that could not be fetched is simply not named.',
-  'FLAG':            'A sharp move of 3 ATR within 10 candles (the pole), then 5 to 30 candles drifting against it between two near-parallel lines, giving back under half of the move. A bull flag follows a rise, a bear flag a fall.' + PT_STATES,
-  'TRIANGLE':        'Two lines closing in, with 5 touches or more between them, shown from halfway to nine tenths of the way to the point where they meet. A flat top makes it ascending, a flat bottom descending, neither symmetrical.' + PT_STATES,
-  'DIAGONAL RESISTANCE': 'A falling line through 3 swing highs or more, at least 30 candles apart end to end, with no close above it.' + PT_STATES,
-  'DIAGONAL SUPPORT':    'A rising line through 3 swing lows or more, at least 30 candles apart end to end, with no close below it.' + PT_STATES
+  'FLAG':            'A sharp move of 3 ATR within 10 candles (the pole), then 5 to 30 candles drifting against it or sideways between two near-parallel lines, giving back under half of the move, on lower average volume than the pole (counted up to the candle before any break). A bull flag follows a rise, a bear flag a fall. On the Patterns tab it is forming (price inside the flag) or broke out (a close above a bull flag\'s top line or below a bear flag\'s bottom line in the last 3 candles, and still beyond it).' + PT_ONLY,
+  'TRIANGLE':        'Two lines closing in, with 5 touches or more between them, shown from halfway to nine tenths of the way to the point where they meet. A flat top makes it ascending, a flat bottom descending, neither symmetrical. On the Patterns tab it is forming (price inside the triangle) or broke out (a close beyond either line in the last 3 candles, and still beyond it).' + PT_ONLY,
+  'DIAGONAL RESISTANCE': 'A falling line through 3 swing highs or more, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG,
+  'DIAGONAL SUPPORT':    'A rising line through 3 swing lows or more, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG
 };
 function tip(k){ return TIP[k] ? ' title="' + TIP[k] + '"' : ''; }
 
@@ -5834,7 +5836,7 @@ function phtWhen(ms){
 function chartSrc(r, tf, view, v, narrow){
   return '/chart?pair=' + encodeURIComponent(r.pair) + '&side=' + r.side + '&tf=' + tf + '&view=' + view + (narrow ? '&w=narrow' : '') + '&v=' + v;
 }
-function chartLoading(r){ return '<p class="cload" role="status">Fetching candles from ' + (r.exchange || 'the exchange').toUpperCase() + '&hellip;</p>'; }
+function chartLoading(r){ return '<p class="cload" role="status">Fetching candles from ' + calEsc((r.exchange || 'the exchange').toUpperCase()) + '&hellip;</p>'; }
 var SIGNAL_VIEW_SAY = 'This is the chart as it stood when the signal bar closed: nothing after it is drawn. Switch to Now to see what price has done since.';
 function chartBlock(r, tf){
   var s = r.signals[tf], up = r.side === 'bullish';
@@ -6379,12 +6381,16 @@ function ptPick(rows, f){
 function ptRow(r){
   var c = r.side === 'bullish' ? 'up' : r.side === 'bearish' ? 'dn' : '';
   return '<tr class="row" data-id="' + r.id + '" tabindex="0" aria-expanded="' + (_popen === r.id) + '">' +
-    '<td><b>' + calEsc(ptBase(r)) + '</b></td><td>' + tfLabel(r.tf) + '</td>' +
-    '<td class="pn">' + (c ? '<span class="' + c + '">' + r.name + '</span>' : r.name) + '</td>' +
-    '<td data-l="State">' + r.state + '</td><td class="num" data-l="Touches">' + r.n_touches + '</td>' +
+    '<td><b>' + calEsc(ptBase(r)) + '</b></td><td>' + calEsc(tfLabel(r.tf)) + '</td>' +
+    '<td class="pn">' + (c ? '<span class="' + c + '">' + calEsc(r.name) + '</span>' : calEsc(r.name)) + '</td>' +
+    '<td data-l="State">' + calEsc(r.state) + '</td><td class="num" data-l="Touches">' + r.n_touches + '</td>' +
     '<td class="num" data-l="Captured">' + phtWhen(r.captured).replace(' PHT', '') + '</td></tr>';
 }
-function ptSrc(r, narrow){ return '/pattern_chart?id=' + r.id + '&pair=' + encodeURIComponent(r.pair) + (narrow ? '&w=narrow' : ''); }
+/* tf, kind and captured too: ids are list positions, so the server checks the row is still this pattern. */
+function ptSrc(r, narrow){
+  return '/pattern_chart?id=' + r.id + '&pair=' + encodeURIComponent(r.pair) + '&tf=' + encodeURIComponent(r.tf) +
+    '&kind=' + encodeURIComponent(r.kind) + '&captured=' + r.captured + (narrow ? '&w=narrow' : '');
+}
 /* The divergence rows' viewer with the image only: a phone gets the narrow render, chosen when the row opens. */
 function ptDetail(r){
   return '<tr class="det"><td colspan="6"><div class="detw"><div class="chartbig"><div class="cbox' +
@@ -6403,11 +6409,12 @@ function renderPatterns(){
 function loadPatChart(){
   var r = _prows.filter(function(x){ return x.id === _popen; })[0], box = document.getElementById('ptBox');
   if(!r || !box) return;
-  var seq = ++ptSeq, cap = ptBase(r) + ' ' + tfLabel(r.tf) + ' ' + r.name + ', ' + r.state;
+  var seq = ++ptSeq, cap = calEsc(ptBase(r) + ' ' + tfLabel(r.tf) + ' ' + r.name + ', ' + r.state);
   box.classList.remove('failed');
   box.innerHTML = chartLoading(r);
   fetch(ptSrc(r, box.classList.contains('narrow')))
-    .then(function(res){ return res.ok ? res.blob().then(function(b){ return {src: URL.createObjectURL(b)}; }) : res.json(); })
+    .then(function(res){ return res.ok ? res.blob().then(function(b){ return {src: URL.createObjectURL(b)}; })
+                                       : res.json().catch(function(){ return {error: 'The chart could not be made.'}; }); })
     .then(function(x){
       var now = document.getElementById('ptBox');
       if(seq !== ptSeq || !now) return;                  /* the row closed or changed meanwhile */
@@ -6423,12 +6430,15 @@ function ptFailed(msg){
   box.classList.add('failed');
   box.innerHTML = '<div class="cfail" role="alert"><span>' + calEsc(msg || 'The chart could not be loaded.') + '</span><button type="button" onclick="loadPatChart()">Try again</button></div>';
 }
+var ptListSeq = 0;
 function loadPatterns(){
+  var seq = ++ptListSeq;
   fetch('/patterns').then(function(r){ return r.json(); }).then(function(d){
+    if(seq !== ptListSeq) return;                      /* a newer request was sent: its reply wins */
     if(d.ts !== _pts) _popen = null;                   /* a new scan numbers its patterns afresh */
     _prows = d.rows || []; _pts = d.ts;
     renderPatterns();
-  }).catch(function(){ document.getElementById('ptEmpty').textContent = 'The patterns could not be loaded. Is the app still running?'; });
+  }).catch(function(){ if(seq === ptListSeq) document.getElementById('ptEmpty').textContent = 'The patterns could not be loaded. Is the app still running?'; });
 }
 function setPF(btn){
   document.querySelectorAll('.sig-ftab[data-pf]').forEach(function(b){ b.classList.remove('active'); });

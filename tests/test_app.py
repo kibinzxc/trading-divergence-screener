@@ -42,16 +42,37 @@ class Routes(unittest.TestCase):
             m._state.update({"results": [], "ts": None, "meta": {}})
 
     def test_patterns_returns_rows_without_their_geometry(self):
-        row = {"id": 0, "pair": "ENS/USDT:USDT", "name": "Bull flag", "geom": {"at": 1}}
+        row = {"id": 0, "pair": "ENS/USDT:USDT", "tf": "4h", "kind": "flag", "captured": 5, "name": "Bull flag", "geom": {"at": 1}}
         m._state.update({"patterns": [row], "ts": None})
         try:
             d = self.c.get("/patterns").get_json()
-            self.assertEqual(d, {"rows": [{"id": 0, "pair": "ENS/USDT:USDT", "name": "Bull flag"}], "ts": None})
+            self.assertEqual(d, {"rows": [{k: v for k, v in row.items() if k != "geom"}], "ts": None})
             gone = {"error": "This pattern is not in the last scan any more. Scan again."}
-            for q in ({"id": 99, "pair": "X"}, {"id": 0, "pair": "BTC/USDT:USDT"}, {"id": "x", "pair": "X"}):
+            ok = {"id": 0, "pair": "ENS/USDT:USDT", "tf": "4h", "kind": "flag", "captured": 5}
+            for q in (dict(ok, id=99), dict(ok, pair="BTC/USDT:USDT"), dict(ok, id="x"), dict(ok, id="²"),
+                      dict(ok, id="-1"), dict(ok, tf="1h"), dict(ok, kind="triangle"), dict(ok, captured=6),
+                      {"id": 0, "pair": "ENS/USDT:USDT"}):
                 r = self.c.get("/pattern_chart", query_string=q)
                 self.assertEqual((r.status_code, r.get_json()), (404, gone), q)
         finally:
+            m._state["patterns"] = []
+
+    def test_pattern_chart_refuses_another_pattern_of_the_same_coin(self):
+        """After a newer scan the old page's id can name another pattern of the same coin: not served."""
+        df = zigzag_df(RESIST_BREAK)
+        pat = [p for p in m.detect_patterns(df) if p["kind"] == "resistance"][0]
+        old = dict(m.pattern_row(df, pat, "ENS/USDT:USDT", "binance", "4h"), id=0)
+        new = dict(old, kind="support", name="Diagonal support", captured=old["captured"] + 4 * 3600_000)
+        fetch, m._fetch_frame = m._fetch_frame, lambda exid, pair, tf: df[["open", "high", "low", "close", "volume"]]
+        m._state["patterns"] = [new]
+        m._frames.clear()
+        try:
+            r = self.c.get("/pattern_chart", query_string={k: old[k] for k in ("id", "pair", "tf", "kind", "captured")})
+            self.assertEqual((r.status_code, r.get_json()),
+                             (404, {"error": "This pattern is not in the last scan any more. Scan again."}))
+        finally:
+            m._fetch_frame = fetch
+            m._frames.clear()
             m._state["patterns"] = []
 
     def test_pattern_chart_is_drawn_on_fresh_candles(self):
@@ -60,7 +81,7 @@ class Routes(unittest.TestCase):
         row = dict(m.pattern_row(df, pat, "ENS/USDT:USDT", "binance", "4h"), id=0)
         frames = [df[["open", "high", "low", "close", "volume"]]]
         fetch, m._fetch_frame = m._fetch_frame, lambda exid, pair, tf: frames[0]
-        m._state["patterns"], q = [row], {"id": 0, "pair": "ENS/USDT:USDT"}
+        m._state["patterns"], q = [row], {k: row[k] for k in ("id", "pair", "tf", "kind", "captured")}
         m._frames.clear()
         try:
             r = self.c.get("/pattern_chart", query_string=q)
@@ -835,7 +856,8 @@ class PageLogic(unittest.TestCase):
     def js_value(self, expr, tz=None):
         path = os.path.join(tempfile.mkdtemp(), "page.js")
         with open(path, "w", encoding="utf-8") as f:
-            f.write(self.js + "\nprocess.stdout.write(JSON.stringify(" + expr + "));")
+            # a promise is waited for, so replies arriving out of order can be tested
+            f.write(self.js + "\nPromise.resolve(" + expr + ").then(function(v){ process.stdout.write(JSON.stringify(v)); });")
         out = subprocess.run(["node", path], capture_output=True, text=True, encoding="utf-8", timeout=60,
                              env=dict(os.environ, TZ=tz) if tz else None)
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -1022,13 +1044,25 @@ class PageLogic(unittest.TestCase):
                 self.assertNotIn(word, h)
 
     def test_pattern_chart_address_and_empty_states(self):
-        self.assertEqual(self.js_value("[ptSrc({id:3, pair:'DDD/USDT:USDT'}, true), ptSrc({id:0, pair:'B/USDT:USDT'}, false)]"),
-                         ["/pattern_chart?id=3&pair=DDD%2FUSDT%3AUSDT&w=narrow", "/pattern_chart?id=0&pair=B%2FUSDT%3AUSDT"])
+        self.assertEqual(self.js_value("[ptSrc({id:3, pair:'DDD/USDT:USDT', tf:'4h', kind:'support', captured:5000}, true),"
+                                       " ptSrc({id:0, pair:'B/USDT:USDT', tf:'1h', kind:'flag', captured:7}, false)]"),
+                         ["/pattern_chart?id=3&pair=DDD%2FUSDT%3AUSDT&tf=4h&kind=support&captured=5000&w=narrow",
+                          "/pattern_chart?id=0&pair=B%2FUSDT%3AUSDT&tf=1h&kind=flag&captured=7"])
         say = lambda rows, ts, f: self.js_value("(_prows = " + rows + ", _pts = " + ts + ", _pf = '" + f + "', renderPatterns(), els.ptEmpty.textContent)")
         self.assertEqual(say("[]", "null", "all"), "No scan yet. Run a scan on the Scan tab; patterns are found in the same pass.")
         self.assertEqual(say("[]", "'2026-12-14T07:00:00+00:00'", "all"), "No patterns in the last scan.")
         self.assertEqual(say("[{id:0, pair:'B/USDT:USDT', tf:'4h', kind:'flag', side:'bullish', state:'forming', name:'Bull flag', n_touches:4, captured:1}]",
                              "'2026-12-14T07:00:00+00:00'", "line"), "No patterns match this filter.")
+
+    def test_an_older_patterns_reply_is_dropped(self):
+        got = self.js_value("(function(){ var replies = [];"
+                            " fetch = function(){ return new Promise(function(ok){ replies.push(ok); }); };"
+                            " var reply = function(ts){ return {json: function(){ return {rows: [{id: 0, pair: ts + '/USDT:USDT'}], ts: ts}; }}; };"
+                            " loadPatterns(); loadPatterns();"
+                            " replies[1](reply('NEW'));"
+                            " return new Promise(function(done){ setTimeout(function(){ replies[0](reply('OLD'));"
+                            " setTimeout(function(){ done([_pts, _prows[0].pair]); }, 0); }, 0); }); })()")
+        self.assertEqual(got, ["NEW", "NEW/USDT:USDT"])
 
     def test_pattern_samples_meet_the_scanner_rules(self):
         names = ['FLAG', 'TRIANGLE', 'DIAGONAL RESISTANCE', 'DIAGONAL SUPPORT']

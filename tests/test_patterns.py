@@ -12,6 +12,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import numpy as np
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import macd_divergence_screener_v5 as m  # noqa: E402
 from tests.helpers import FLAG, FLAG_BREAK, RESIST, RESIST_BREAK, SUPPORT, TRIANGLE, flag_volume, zigzag_df  # noqa: E402
@@ -393,6 +395,31 @@ class PatternRows(unittest.TestCase):
                              (pat["lines"], pat["touches"], pat["pole"], pat["captured_bar"]))
             self.assertEqual(m.render_pattern(longer, placed, "X", "4h"),
                              m.render_pattern(df, dict(pat, stop_ref=None), "X", "4h"), pat["kind"])
+
+    def test_pattern_row_takes_numpy_values(self):
+        f, i = np.float32, np.int64
+        for df, _, pat in self.detections():
+            lvl, pole = pat["break_level"], pat["pole"]
+            npat = dict(pat, lines=[(i(a), f(p), i(b), f(q)) for a, p, b, q in pat["lines"]],
+                        anchors=tuple(i(x) for x in pat["anchors"]), touches=[(i(b), f(p)) for b, p in pat["touches"]],
+                        pole=(i(pole[0]), f(pole[1]), i(pole[2]), f(pole[3])) if pole else None,
+                        break_level=tuple(f(x) for x in lvl) if isinstance(lvl, tuple) else f(lvl),
+                        captured_bar=i(pat["captured_bar"]))
+            json.dumps(m.pattern_row(df, npat, "X/USDT:USDT", "binance", "4h"))
+
+    def test_pattern_placed_on_a_frame_that_starts_later(self):
+        for df, _, pat in self.detections():
+            bars = [b for b, _ in pat["touches"]] + [l[0] for l in pat["lines"]] + list(pat["anchors"])
+            k = min(bars + ([pat["pole"][0]] if pat["pole"] else []))
+            self.assertGreater(k, 0, pat["kind"])
+            placed = m.place_pattern(df.iloc[k:], m.pattern_row(df, pat, "X/USDT:USDT", "binance", "4h"))
+            sub = lambda l: [(a - k, p, b - k, q) for a, p, b, q in l]
+            self.assertEqual(placed["lines"], sub(pat["lines"]), pat["kind"])
+            self.assertEqual(placed["touches"], [(b - k, p) for b, p in pat["touches"]])
+            self.assertEqual(placed["anchors"], tuple(a - k for a in pat["anchors"]))
+            self.assertEqual(placed["pole"], sub([pat["pole"]])[0] if pat["pole"] else None)
+            self.assertEqual(placed["captured_bar"], pat["captured_bar"] - k)
+            self.assertTrue(m.render_pattern(df.iloc[k:], placed, "X", "4h").startswith(b"\x89PNG"))
 
     def test_place_pattern_needs_its_candles(self):
         df = zigzag_df(RESIST_BREAK)

@@ -205,6 +205,63 @@ class Chart(unittest.TestCase):
     def test_render_is_a_png(self):
         self.assertEqual(m.render_chart(*self.hit)[:4], b"\x89PNG")
 
+    # A support line whose first touch (bar 20) is left of the chart's window (it starts at bar 50).
+    PAT = {"kind": "support", "side": "bearish", "state": "broke out", "sub": None, "lines": [(20, 99.0, 101, 97.0)],
+           "anchors": (20, 80), "touches": [(20, 99.0), (55, 98.1), (80, 97.5)], "pole": None,
+           "break_level": 97.0, "stop_ref": None, "captured_bar": 101}
+
+    def test_now_view_draws_the_pattern_without_moving_the_chart(self):
+        for narrow in (False, True):
+            plain = m.chart_figure(*self.hit, narrow=narrow, view="now")
+            both = m.chart_figure(*self.hit, narrow=narrow, view="now", pat=self.PAT)
+            ax0, ax1 = plain.axes[0], both.axes[0]
+            self.assertEqual(ax1.get_xlim(), ax0.get_xlim())
+            self.assertEqual(ax1.get_ylim(), ax0.get_ylim())
+            violet = [l for l in ax1.lines if l.get_color() == m.CHART_PAT or l.get_markeredgecolor() == m.CHART_PAT]
+            self.assertEqual(len(violet), len(ax1.lines) - len(ax0.lines))
+            self.assertGreaterEqual(len(violet), 2)              # the line and its rings
+            self.assertEqual(len(both.axes[1].lines), len(plain.axes[1].lines))   # nothing on the MACD panel
+            self.assertIn("violet: diagonal support, broke out", both.axes[1].get_xlabel())
+            self.assertEqual([t.get_text() for t in ax1.texts], [t.get_text() for t in ax0.texts])   # no Break / Stop labels added
+
+    def test_a_divergence_adds_the_macd_panel_to_the_pattern_chart(self):
+        df, d, sig = self.hit
+        late = dict(self.PAT, lines=[(70, 99.0, 101, 97.0)], touches=[(70, 99.0), (80, 98.4), (90, 97.7)])
+        for pat, first in ((self.PAT, 5), (late, d["a_start"] - 10)):       # the window reaches back to wave A
+            self.assertEqual(m.pattern_span(pat, [(d, sig)]), (first, 102))  # and still ends on the capture candle
+        self.assertEqual(m.pattern_span(late), (55, 102))
+        for narrow in (False, True):
+            fig = m.pattern_figure(df, late, "ENS", "1h", narrow, divs=[(d, sig)])
+            self.assertEqual(len(fig.axes), 2)
+            ax, am = fig.axes
+            amber = m.CHART_HUES[2]
+            self.assertTrue([l for l in ax.lines if l.get_color() == m.CHART_PAT])      # the pattern is violet here
+            self.assertEqual(len([l for l in ax.lines if l.get_color() == amber]), 1)   # A to B on price
+            self.assertEqual(len([l for l in am.lines if l.get_color() == amber]), 1)   # and on MACD
+            title = ax.get_title() + (fig._suptitle.get_text() if fig._suptitle else "")
+            self.assertIn("diagonal support, broke out, bullish divergence A to B", title.replace("\n", " "))
+            if narrow:                                           # a phone's width holds about 40 characters of title
+                self.assertLessEqual(max(map(len, title.split("\n"))), 40, title)
+            self.assertIn("captured", title)
+            texts = " ".join(self.all_text(fig))
+            for word in ("Entry", "1R", "2R", "3R", "Now", "grade"):
+                self.assertNotIn(word, texts)
+            self.assertEqual(m.render_pattern(df, late, "ENS", "1h", narrow, divs=[(d, sig)])[:4], b"\x89PNG")
+
+    def test_without_a_divergence_the_pattern_chart_is_todays(self):
+        df, d, sig = self.hit
+        for divs in ((), [(dict(d, signal_bar=102), sig)]):                 # none, or one whose signal bar is after the capture candle
+            fig = m.pattern_figure(df, self.PAT, "ENS", "1h", divs=divs)
+            self.assertEqual(len(fig.axes), 1)
+            self.assertFalse([l for l in fig.axes[0].lines if l.get_color() == m.CHART_PAT])
+            self.assertNotIn("divergence", fig.axes[0].get_title())
+
+    def test_signal_view_ignores_the_pattern(self):
+        a = m.chart_figure(*self.hit, view="signal", pat=self.PAT)
+        b = m.chart_figure(*self.hit, view="signal")
+        self.assertEqual(len(a.axes[0].lines), len(b.axes[0].lines))
+        self.assertNotIn("violet", a.axes[1].get_xlabel())
+
     def test_signal_carries_its_score_parts(self):
         sig = self.hit[2]
         self.assertEqual(len(sig["score_parts"]), 10)
@@ -444,6 +501,69 @@ class ChartData(unittest.TestCase):
             more[k] = v
         return m.pd.concat([self.df[self.OHLCV], more])
 
+    def pattern(self, first=20, mid=55, late=80):
+        """A saved support line on the fixture's coin and timeframe, as pattern_row() saves one."""
+        ms = lambda i: int(self.df.index[i].timestamp() * 1000)
+        last = len(self.df) - 1
+        return {"id": 0, "pair": "ENS/USDT:USDT", "exchange": "binance", "tf": "1h", "kind": "support", "sub": None,
+                "side": "bearish", "state": "broke out", "name": "Diagonal support", "n_touches": 3,
+                "captured": ms(last) + 3600_000, "now": {"break_ms": ms(last) + 3600_000},
+                "geom": {"lines": [[ms(first), 99.0, ms(last), 97.0]], "anchors": [ms(first), ms(late)],
+                         "touches": [[ms(first), 99.0], [ms(mid), 98.1], [ms(late), 97.5]], "pole": None,
+                         "break_level": 97.0, "at": ms(last)}}
+
+    def test_the_now_chart_draws_the_rows_pattern_and_never_fails_over_it(self):
+        row = self.pattern()
+        m._state["patterns"] = [row]
+        try:
+            get = lambda **x: self.c.get("/chart", query_string=dict(self.Q, view="now", **x))
+            plain, both = get(), get(pat=0, pcap=row["captured"])
+            self.assertEqual((both.status_code, both.data[:4]), (200, b"\x89PNG"))
+            self.assertNotEqual(both.data, plain.data)                       # the pattern is on it
+            for stale in (dict(pat=99, pcap=row["captured"]), dict(pat=0, pcap=row["captured"] + 1), dict(pat="x", pcap=1),
+                          dict(pat=0)):
+                r = get(**stale)
+                self.assertEqual((r.status_code, r.data), (200, plain.data), stale)
+            self.assertEqual(self.c.get("/chart", query_string=dict(self.Q, view="signal", pat=0, pcap=row["captured"])).data,
+                             self.c.get("/chart", query_string=dict(self.Q, view="signal")).data)
+            m._state["patterns"] = [dict(row, tf="4h")]                      # another timeframe's pattern is not drawn
+            self.assertEqual(get(pat=0, pcap=row["captured"]).data, plain.data)
+            m._state["patterns"] = [dict(row, exchange="okx")]
+            self.assertEqual(get(pat=0, pcap=row["captured"]).data, plain.data)
+            m._state["patterns"] = [row]
+            self.frame = self.frame.iloc[30:]                                # the fresh candles start after its first touch
+            m._frames.clear()
+            r = get(pat=0, pcap=row["captured"])
+            self.assertEqual((r.status_code, r.data[:4]), (200, b"\x89PNG"))
+        finally:
+            m._state["patterns"] = []
+
+    def test_the_pattern_chart_draws_the_coins_divergence_and_never_fails_over_it(self):
+        row = self.pattern(85, 90, 95)
+        q = {k: row[k] for k in ("id", "pair", "tf", "kind", "captured")}
+        scan = m._state["results"]
+        m._state["patterns"] = [row]
+        try:
+            both = self.c.get("/pattern_chart", query_string=q)
+            self.assertEqual((both.status_code, both.data[:4]), (200, b"\x89PNG"))
+            m._state["results"] = []
+            plain = self.c.get("/pattern_chart", query_string=q)
+            self.assertNotEqual(both.data, plain.data)                       # the divergence is on it
+            m._state["results"] = [dict(scan[0], exchange="okx")]            # another exchange's row is not this coin's
+            self.assertEqual(self.c.get("/pattern_chart", query_string=q).data, plain.data)
+            m._state["results"] = [scan[0], dict(scan[0], side="bearish")]   # both sides have a signal on this timeframe
+            r = self.c.get("/pattern_chart", query_string=q)
+            self.assertEqual((r.status_code, r.data[:4]), (200, b"\x89PNG"))
+            m._state["results"] = []
+            self.frame = self.frame.iloc[70:]                                # wave A is no longer in the fresh candles
+            m._frames.clear()
+            cut = self.c.get("/pattern_chart", query_string=q)
+            m._state["results"] = scan
+            r = self.c.get("/pattern_chart", query_string=q)
+            self.assertEqual((r.status_code, r.data), (200, cut.data))       # drawn without it
+        finally:
+            m._state["patterns"] = []
+
     # ── saved times -> bars of a fresh frame ──
     def test_the_saved_signal_carries_the_time_of_every_bar_the_chart_marks(self):
         ms = lambda i: int(self.df.index[i].timestamp() * 1000)
@@ -645,15 +765,27 @@ class Page(unittest.TestCase):
     def test_patterns_tab_is_context_only(self):
         page = re.search(r'<div id="pg-patterns".*?<div id="pg-calendar"', self.html, re.S).group(0)
         for want in ("Patterns &mdash; chart setups in the last scan",
-                     "Context only, not entry signals. In the backtest the short setups beat random shorts on 1H but not on 4H, on about 60 days of 1H history: a lead, not a rule. "
+                     'id="ptWhen"',
+                     "Context only, not entry signals. Ordered by what happened most recently. In the backtest the short setups beat random shorts on 1H but not on 4H, on about 60 days of 1H history: a lead, not a rule. "
                      "See Tags for what each pattern looks like.",
                      'data-pf="all"', 'data-pf="flag"', 'data-pf="triangle"', 'data-pf="line"'):
             self.assertIn(want, page, want)
         head = re.search(r'<table id="ptT"[^>]*>\s*<thead>(.*?)</thead>', page, re.S).group(1)
         self.assertEqual(re.findall(r"<th[^>]*>([^<]+)</th>", head),
-                         ["Coin", "TF", "Pattern", "State", "Touches", "Captured"])
+                         ["Coin", "TF", "Pattern", "State", "Now", "Divergence", "Touches"])
         for word in ("Stop", "Entry"):
             self.assertNotIn(word, page, word)
+
+    def test_the_link_buttons_look_like_tags_not_browser_buttons(self):
+        rule = re.search(r"\.tag\.pchip,\.tag\.pdiv\{([^}]*)\}", self.html).group(1)
+        self.assertIn("background:none", rule)               # else the browser paints its own grey button face
+        self.assertIn("background:var(--violet-bg)", re.search(r"\n\.tag\.pchip\{([^}]*)\}", self.html).group(1))
+
+    def test_patterns_load_once_the_results_are_shown(self):
+        """Their reply redraws the Scan table, so asking earlier would show it under the dissolving progress."""
+        done = [h for h in re.findall(r"es\.addEventListener\('done'.*?\n  \}\);", self.html, re.S) if "showResults()" in h][0]
+        self.assertEqual(done.count("loadPatterns()"), 1)
+        self.assertLess(done.index("showResults()"), done.index("loadPatterns()"))
 
     def test_tags_page_lists_the_chart_patterns(self):
         groups = re.search(r"var TAG_GROUPS = \[(.*?)\n\];", self.html, re.S).group(1)
@@ -1038,13 +1170,54 @@ class PageLogic(unittest.TestCase):
         self.assertEqual(pick("all"), [2, 3, 5, 4, 1, 0])
         self.assertEqual(pick("line"), [2, 3, 5])
 
+    ORDER = ("[{id:0, pair:'B/USDT:USDT', tf:'1h', kind:'flag', state:'forming', captured:9, now:{bars:9}},"
+             " {id:1, pair:'A/USDT:USDT', tf:'1h', kind:'flag', state:'forming', captured:9, now:{bars:6}},"
+             " {id:2, pair:'C/USDT:USDT', tf:'1h', kind:'triangle', state:'forming', captured:9, now:{progress:0.6}},"
+             " {id:3, pair:'D/USDT:USDT', tf:'1h', kind:'triangle', state:'forming', captured:9, now:{progress:0.85}},"
+             " {id:4, pair:'E/USDT:USDT', tf:'1h', kind:'resistance', state:'near the line', captured:9, now:{gap_pct:1.1}},"
+             " {id:5, pair:'F/USDT:USDT', tf:'1h', kind:'support', state:'at the line', captured:9, now:{gap_pct:0.4}},"
+             " {id:6, pair:'G/USDT:USDT', tf:'1h', kind:'support', state:'at the line', captured:9, now:{gap_pct:0.2}},"
+             " {id:7, pair:'H/USDT:USDT', tf:'4h', kind:'triangle', state:'broke out', captured:9, now:{break_ms:1000}},"
+             " {id:8, pair:'I/USDT:USDT', tf:'1h', kind:'support', state:'broke out', captured:9, now:{break_ms:5000}},"
+             " {id:9, pair:'J/USDT:USDT', tf:'1h', kind:'support', state:'broke out', captured:9},"
+             " {id:10, pair:'A/USDT:USDT', tf:'1h', kind:'support', state:'at the line', captured:9, now:{gap_pct:0.2}}]")
+
+    def test_pattern_rows_are_ordered_by_freshness(self):
+        pick = lambda f: self.js_value("ptPick(" + self.ORDER + ", '" + f + "').map(function(r){ return r.id; })")
+        # broke out: latest break first, a row saved without the fact last; lines: closest first, ties coin A to Z;
+        # forming: triangles furthest along first, then flags, fewest candles first
+        self.assertEqual(pick("all"), [8, 7, 9, 10, 6, 5, 4, 3, 2, 1, 0])
+        self.assertEqual(pick("flag"), [1, 0])
+        self.assertEqual(pick("line"), [8, 9, 10, 6, 5, 4])
+
+    def test_now_says_one_fact_per_state(self):
+        H = 3600000
+        say = lambda row: self.js_value("ptNow(" + row + ")", tz="America/New_York")
+        cap = "Date.UTC(2026, 11, 14, 7, 0)"
+        self.assertEqual(say("{tf:'1h', captured:" + cap + ", now:{break_ms:" + cap + "}}"), "this candle, Dec 14, 3:00 PM")
+        self.assertEqual(say("{tf:'1h', captured:" + cap + ", now:{break_ms:" + cap + " - %d}}" % H), "1 candle ago, Dec 14, 2:00 PM")
+        self.assertEqual(say("{tf:'4h', captured:" + cap + ", now:{break_ms:" + cap + " - %d}}" % (8 * H)), "2 candles ago, Dec 14, 7:00 AM")
+        self.assertEqual(say("{tf:'1h', captured:1, now:{gap_pct:0.234}}"), "0.2% away")
+        self.assertEqual(say("{tf:'1h', captured:1, now:{progress:0.849}}"), "85% to the tip")
+        self.assertEqual(say("{tf:'1h', captured:1, now:{bars:1}}"), "1 candle")
+        self.assertEqual(say("{tf:'1h', captured:1, now:{bars:6}}"), "6 candles")
+        self.assertEqual(say("{tf:'1h', captured:1}"), "\u2014")        # a row saved before the fact existed
+
+    def test_the_scan_time_is_said_once_above_the_table(self):
+        say = lambda ts: self.js_value("(_prows = [], _pts = " + ts + ", renderPatterns(), els.ptWhen.textContent)", tz="America/New_York")
+        self.assertEqual(say("'2026-12-14T07:00:00+00:00'"), "Scanned Dec 14, 3:00 PM PHT")
+        self.assertEqual(say("null"), "")
+
     def test_pattern_row_colours_only_the_name_and_shows_pht(self):
         rows = self.js_value("(function(){ var p = " + self.PATS + "; p[0].captured = Date.UTC(2026, 11, 14, 7, 0);"
+                             " p[0].now = {break_ms: p[0].captured};"
                              " return p.map(ptRow); })()", tz="America/New_York")
         self.assertIn('<span class="up">Bull flag</span>', rows[0])
         self.assertIn('<span class="dn">Bear flag</span>', rows[1])
         self.assertIn('<td class="pn">Symmetrical triangle</td>', rows[4])
-        self.assertIn("Dec 14, 3:00 PM", rows[0])
+        self.assertIn('<td class="num" data-l="Now">this candle, Dec 14, 3:00 PM</td>', rows[0])
+        self.assertIn('<td class="num" data-l="Now">\u2014</td>', rows[1])
+        self.assertTrue(rows[0].index('data-l="Now"') < rows[0].index('data-l="Touches"'))
         self.assertEqual(sum(h.count('class="up"') + h.count('class="dn"') for h in rows), 4)
         for h in rows:
             for word in ("Stop", "Entry", "stop", "entry"):
@@ -1060,6 +1233,71 @@ class PageLogic(unittest.TestCase):
         self.assertEqual(say("[]", "'2026-12-14T07:00:00+00:00'", "all"), "No patterns in the last scan.")
         self.assertEqual(say("[{id:0, pair:'B/USDT:USDT', tf:'4h', kind:'flag', side:'bullish', state:'forming', name:'Bull flag', n_touches:4, captured:1}]",
                              "'2026-12-14T07:00:00+00:00'", "line"), "No patterns match this filter.")
+
+    # One coin with a long on 1H and a short on 4H, and three patterns: two on that coin, one on another.
+    LINKS = ("(function(){ function mk(side, tf, v){ var r = row('AAA', v, 'x'); r.side = side; r.exchange = 'binance';"
+             " r.tfs = [tf]; r.primary_tf = tf; r.signals = {}; r.signals[tf] = row('AAA', v, 'x').signals['4h'];"
+             " r.verdicts = {}; r.verdicts[tf] = {verdict: v}; return r; }"
+             " pendR = [mk('bullish', '1h', 'enter'), mk('bearish', '4h', 'skip')]; hasScanned = true; _pts = 'x';"
+             " _prows = [{id:0, pair:'AAA/USDT:USDT', exchange:'binance', tf:'1h', kind:'support', side:'bearish', state:'broke out',"
+             "            name:'Diagonal support', n_touches:3, captured:9000, now:{break_ms:9000}},"
+             "           {id:1, pair:'AAA/USDT:USDT', exchange:'binance', tf:'4h', kind:'triangle', side:null, state:'forming',"
+             "            name:'Symmetrical triangle', n_touches:5, captured:9000, now:{progress:0.7}},"
+             "           {id:2, pair:'BBB/USDT:USDT', exchange:'binance', tf:'1h', kind:'flag', side:'bullish', state:'forming',"
+             "            name:'Bull flag', n_touches:4, captured:9000, now:{bars:6}}];"
+             " return %s; })()")
+
+    def test_scan_row_shows_its_coins_first_pattern_and_the_count(self):
+        h = self.js_value(self.LINKS % "[patChips(pendR[0]), patChips(pendR[1]), patChips({pair:'ZZZ/USDT:USDT', exchange:'binance'})]")
+        for chip in h[:2]:                                   # both sides of the coin carry it
+            self.assertIn('class="tag pchip" data-pid="0"', chip)
+            self.assertIn(">Diagonal support broke out 1H</button>", chip)
+            self.assertIn('<span class="tag">+1</span>', chip)
+            self.assertIn("title=", chip)                    # the Tags text for a diagonal support
+        self.assertEqual(h[2], "")
+
+    def test_a_pattern_on_another_exchange_is_not_this_rows(self):
+        self.assertEqual(self.js_value(self.LINKS % "patChips({pair:'AAA/USDT:USDT', exchange:'okx'})"), "")
+
+    def test_collapsed_row_and_tags_card_carry_the_chips(self):
+        row, card = self.js_value(self.LINKS % "[buildRow(pendR[0]), tagsCard(pendR[0])]")
+        self.assertIn('data-pid="0"', row)
+        self.assertNotIn('data-pid="1"', row)
+        self.assertIn('data-pid="0"', card)
+        self.assertIn('data-pid="1"', card)                  # the opened row lists every pattern
+        self.assertIn(">Symmetrical triangle forming 4H</button>", card)
+
+    def test_divergence_cell_lists_the_coins_divergences_own_timeframe_first(self):
+        d = self.js_value(self.LINKS % "[ptDivs(_prows[0]), ptDivs(_prows[1]), ptDivs(_prows[2])]")
+        self.assertEqual([(x["side"], x["tf"], x["ans"]) for x in d[0]], [("bullish", "1h", "Yes"), ("bearish", "4h", "No")])
+        self.assertEqual([(x["side"], x["tf"]) for x in d[1]], [("bearish", "4h"), ("bullish", "1h")])
+        self.assertEqual(d[0][0]["k"], "AAA/USDT:USDT|bullish")
+        self.assertEqual(d[2], [])
+        rows = self.js_value(self.LINKS % "[ptRow(_prows[0]), ptRow(_prows[2])]")
+        self.assertIn('<button type="button" class="tag pdiv" data-k="AAA/USDT:USDT|bullish">Bullish 1H &middot; Yes</button>', rows[0])
+        self.assertIn('data-k="AAA/USDT:USDT|bearish">Bearish 4H &middot; No</button>', rows[0])
+        self.assertIn('<td data-l="Divergence">\u2014</td>', rows[1])
+        self.assertTrue(rows[0].index('data-l="Now"') < rows[0].index('data-l="Divergence"') < rows[0].index('data-l="Touches"'))
+        for h in rows:
+            for word in ("Stop", "Entry", "stop", "entry"):
+                self.assertNotIn(word, h)
+
+    def test_a_chip_opens_that_pattern_on_the_patterns_tab(self):
+        got = self.js_value(self.LINKS % "(function(){ var shown; showPg = function(n){ shown = n; }; _pf = 'flag';"
+                                         " openPattern(1); return [shown, _pf, _popen]; })()")
+        self.assertEqual(got, ["patterns", "all", 1])
+
+    def test_a_divergence_opens_that_scan_row(self):
+        got = self.js_value(self.LINKS % "(function(){ var shown; showPg = function(n){ shown = n; }; showNo = false; af = 'bull';"
+                                         " openScanRow('AAA/USDT:USDT|bearish');"
+                                         " return [shown, openKey, af, showNo]; })()")
+        self.assertEqual(got, ["scan", "AAA/USDT:USDT|bearish", "all", True])    # a hidden No row is unfiltered and unfolded
+
+    def test_a_scan_that_stops_early_still_loads_its_patterns(self):
+        """The server has saved the partial scan's patterns: chips from the scan before would open nothing."""
+        got = self.js_value("(function(){ var urls = []; fetch = function(u){ urls.push(u); return new Promise(function(){}); };"
+                            " setTimeout = function(f){ f(); }; pendR = [YES]; scanStopped('The connection was lost.'); return urls; })()")
+        self.assertEqual(got, ["/patterns"])
 
     def test_an_older_patterns_reply_is_dropped(self):
         got = self.js_value("(function(){ var replies = [];"
@@ -1286,6 +1524,11 @@ class OpenedRow(PageLogic):
         got = self.js_value("[chartSrc(ONE, '1h', 'now', 111, false), chartSrc(ONE, '1h', 'signal', 222, true)]")
         self.assertEqual(got, ["/chart?pair=SOL%2FUSDT%3AUSDT&side=bullish&tf=1h&view=now&v=111",
                                "/chart?pair=SOL%2FUSDT%3AUSDT&side=bullish&tf=1h&view=signal&w=narrow&v=222"])
+        pat = ("(_prows = [{id:4, pair:ONE.pair, exchange:ONE.exchange, tf:'4h', kind:'flag', state:'forming', captured:7},"
+               " {id:5, pair:ONE.pair, exchange:ONE.exchange, tf:'1h', kind:'support', state:'at the line', captured:9}],"
+               " [chartSrc(ONE, '1h', 'now', 111, false), chartSrc(ONE, '1h', 'signal', 111, false)])")
+        self.assertEqual(self.js_value(pat), ["/chart?pair=SOL%2FUSDT%3AUSDT&side=bullish&tf=1h&view=now&v=111&pat=5&pcap=9",
+                                              "/chart?pair=SOL%2FUSDT%3AUSDT&side=bullish&tf=1h&view=signal&v=111"])
         src = re.search(r"function showChart\(.*?\n\}", self.js, re.S).group(0)
         for want in ("f.as_of_ms", "zoomChart(this.href, this.dataset.cap)", "'candles as of ' + phtTime(f.as_of_ms) + ' PHT'",
                      "chartFailed(", "lvNow"):

@@ -691,7 +691,9 @@ def _diagonal(df, fits, opp, upper, rules):
     reported; a dead or distant line does not hide a live one, and neither
     does a broken line price has closed back inside of. `opp` are the swing
     points on the other side, for a breakout stop. A candle whose ATR is not a
-    positive finite number can be neither a break nor the capture candle."""
+    positive finite number can be neither a break nor the capture candle.
+    "now" is how fresh it is: the break candle, or the last close's distance
+    from the line as % of price."""
     s, last = (1 if upper else -1), len(df) - 1
     atr = df["atr"].values
     a = float(atr[last])
@@ -710,7 +712,7 @@ def _diagonal(df, fits, opp, upper, rules):
                 continue
             if s * (close[last] - level) <= 0:          # closed back inside: not broke out, nor at the line
                 continue
-            bull, state = upper, "broke out"
+            bull, state, now = upper, "broke out", {"break_bar": j}
             p = max((q for q in opp if q < j), default=None)
             ref = ext[p] if p is not None else (ext[t[-1]:j].min() if upper else ext[t[-1]:j].max())
             stop = ref - s * rules["stop_atr"] * a
@@ -718,6 +720,7 @@ def _diagonal(df, fits, opp, upper, rules):
         gap = s * (level - close[last])                 # > 0 on the unbroken side
         if abs(gap) <= rules["near_atr"] * a or 0 < gap <= rules["watch_atr"] * a:
             bull, state = not upper, "at the line" if abs(gap) <= rules["near_atr"] * a else "near the line"
+            now = {"gap_pct": float(abs(gap) / close[last] * 100)}
             stop = level + s * rules["near_atr"] * a
             break
     else:
@@ -727,7 +730,7 @@ def _diagonal(df, fits, opp, upper, rules):
     return {"kind": "resistance" if upper else "support", "side": "bullish" if bull else "bearish",
             "state": state, "sub": None, "lines": [(t[0], float(line_at(line, t[0])), last, float(level))],
             "anchors": (line["a"], line["b"]), "touches": [(b, float(vals[b])) for b in t],
-            "pole": None, "break_level": float(level), "stop_ref": float(stop), "captured_bar": last}
+            "pole": None, "break_level": float(level), "stop_ref": float(stop), "captured_bar": last, "now": now}
 
 
 def _triangle(df, ups, downs, rules):
@@ -742,7 +745,8 @@ def _triangle(df, ups, downs, rules):
     candle) is tri_window of the way from the earliest touch to the apex, and
     a breakout only while the last close is still beyond the broken line. Among the
     reportable pairs the best is kept: most touches, longest span, most
-    recent last touch."""
+    recent last touch. "now" is the break candle, or for a forming triangle
+    how far the last candle is from the earliest touch to the apex (0 to 1)."""
     need = rules["tri_min_touches"]
     if not ups or not downs or len(ups[0]["touches"]) + len(downs[0]["touches"]) < need:
         return None                                     # sorted by touches: no pair can have enough
@@ -785,6 +789,7 @@ def _triangle(df, ups, downs, rules):
                 if not bot <= close[last] <= top:
                     continue
                 side, state, level, stop = None, "forming", (float(top), float(bot)), None
+                now = {"progress": float((last - t0) / (apex - t0))}
             elif j <= last - rules["break_bars"]:       # broke long ago: the pattern is dead
                 continue
             else:
@@ -794,14 +799,15 @@ def _triangle(df, ups, downs, rules):
                     continue
                 stop = _min_risk(opp - (1 if bull else -1) * rules["stop_atr"] * a, close[last], a, bull, rules)
                 side, state, level, stop = ("bullish" if bull else "bearish"), "broke out", float(level), float(stop)
+                now = {"break_bar": j}
             best_key = key
-            best = (u, d, side, state, level, stop)
+            best = (u, d, side, state, level, stop, now)
     if best is None:
         return None
-    u, d, side, state, level, stop = best
+    u, d, side, state, level, stop, now = best
     sub = "ASCENDING" if abs(drift(u)) <= tol else "DESCENDING" if abs(drift(d)) <= tol else "SYMMETRICAL"
     return {"kind": "triangle", "side": side, "state": state, "sub": sub, **_two_lines(df, u, d),
-            "pole": None, "break_level": level, "stop_ref": stop, "captured_bar": last}
+            "pole": None, "break_level": level, "stop_ref": stop, "captured_bar": last, "now": now}
 
 
 def _two_lines(df, u, d):
@@ -825,7 +831,8 @@ def _flags(df, fhi, flo, rules):
     (length, pole size, give-back, volume) run before any line is fitted. A
     bear flag is the same picture upside down. A flag's "pole" is (start bar,
     start price, end bar, end price): low then high for a bull flag, high then
-    low for a bear flag."""
+    low for a bear flag. "now" is the break candle, or for a forming flag
+    the candles since the pole ended."""
     last, bb = len(df) - 1, rules["break_bars"]
     f0, f1 = rules["flag_bars"]
     if not any(f0 <= last - h <= f1 + bb - 1 for h in fhi + flo):
@@ -884,7 +891,8 @@ def _flags(df, fhi, flo, rules):
             u, d = (edge, base) if bull else (base, edge)
             out.append({"kind": "flag", "side": "bullish" if bull else "bearish", "state": state, "sub": None,
                         **_two_lines(df, u, d), "pole": (p0, float(bot[p0]), h, float(top[h])),
-                        "break_level": float(level), "stop_ref": float(stop), "captured_bar": last})
+                        "break_level": float(level), "stop_ref": float(stop), "captured_bar": last,
+                        "now": {"bars": last - h} if state == "forming" else {"break_bar": at}})
             break
     return out
 
@@ -2479,6 +2487,7 @@ def spread_labels(ys, gap):
 CHART_DPI = 180
 CHART_INK = ("#0C111B", "#DCE3EE", "#9AA8BD", "#222D40")      # background, text, muted, rule: the page's tokens
 CHART_HUES = ("#8FBF9F", "#D99AA0", "#D8BE8A", "#8FB4E8")     # green, red, amber, accent
+CHART_PAT = "#B3A6D6"      # violet (the page's --violet): a chart pattern on a chart that also shows a divergence
 
 
 def draw_candles(ax, v, x, body, live=False):
@@ -2552,7 +2561,25 @@ def chart_span(d, n, view, narrow):
     return start, max(d["signal_bar"] + 1, min(n, start + CHART_MAX_BARS[bool(narrow)]))
 
 
-def chart_figure(df, d, sig, narrow=False, view="signal", forming=False):
+def draw_ab(a, ia, ib, ya, yb, lbl, lo, bull, narrow):
+    """The A-to-B line on a panel whose first candle is bar `lo`, each end labelled
+    with its value: A's label ends left of A and B's starts right of B, both on the
+    side away from the line (below the troughs of a bullish one, above peaks), so
+    they can touch neither each other nor the line however close A and B are. On
+    `narrow` the values go in the panel's left title and the points carry the letter."""
+    bg, fg = CHART_INK[:2]
+    a.plot([ia - lo, ib - lo], [ya, yb], color=CHART_HUES[2], lw=1.5, marker="o")
+    k, va = (-1, "top") if bull else (1, "bottom")
+    if narrow:
+        a.set_title(f"A {lbl[0]}  \u2192  B {lbl[1]}", fontsize=10, color=fg, loc="left")
+    for txt, i, y, dx, ha in (("A" if narrow else "A " + lbl[0], ia, ya, -6, "right"),
+                              ("B" if narrow else "B " + lbl[1], ib, yb, 6, "left")):
+        a.annotate(txt, (i - lo, y), xytext=(dx, 8 * k), textcoords="offset points",
+                   color=fg, fontsize=10, ha=ha, va=va,
+                   bbox={"facecolor": bg, "edgecolor": "none", "pad": 1.5, "alpha": 0.8})      # readable over a level line
+
+
+def chart_figure(df, d, sig, narrow=False, view="signal", forming=False, pat=None):
     """The A-to-B leg as a figure: candles with the entry, stop and R lines
     (each labelled with its price) over the MACD panel with its trough and
     crossover dots; A and B carry their price and MACD value. `d` holds the bar
@@ -2570,7 +2597,13 @@ def chart_figure(df, d, sig, narrow=False, view="signal", forming=False):
     column): the same chart, taller, with the A and B values moved from the
     points into the panel titles and the level lines named without their price
     (the levels strip under the chart has them), which leaves the candles room.
-    Times are Philippine time, 12-hour."""
+    Times are Philippine time, 12-hour.
+
+    `pat`: a chart pattern of the same coin and timeframe (a detection placed
+    on `df`). The "now" view draws its lines and touches in violet, clipped
+    to the chart's own window, and names it under the axis; the window, the
+    price scale and the levels are the same as without it. The "signal" view
+    ignores it: the pattern was captured after the signal bar."""
     start, end = chart_span(d, len(df), view, narrow)
     now = view == "now"
     capped = now and end < len(df)
@@ -2603,20 +2636,7 @@ def chart_figure(df, d, sig, narrow=False, view="signal", forming=False):
         for sp in a.spines.values():
             sp.set_color(line)
 
-    def ab(a, ia, ib, ya, yb, lbl):
-        """The A-to-B line with each end labelled with its value: A's label ends
-        left of A and B's starts right of B, both on the side away from the line
-        (below the troughs of a bullish one, above peaks), so they can touch
-        neither each other nor the line however close A and B are."""
-        a.plot([ia - lo, ib - lo], [ya, yb], color=amber, lw=1.5, marker="o")
-        k, va = (-1, "top") if bull else (1, "bottom")
-        if narrow:
-            a.set_title(f"A {lbl[0]}  \u2192  B {lbl[1]}", fontsize=10, color=fg, loc="left")
-        for txt, i, y, dx, ha in (("A" if narrow else "A " + lbl[0], ia, ya, -6, "right"),
-                                  ("B" if narrow else "B " + lbl[1], ib, yb, 6, "left")):
-            a.annotate(txt, (i - lo, y), xytext=(dx, 8 * k), textcoords="offset points",
-                       color=fg, fontsize=10, ha=ha, va=va,
-                       bbox={"facecolor": bg, "edgecolor": "none", "pad": 1.5, "alpha": 0.8})      # readable over a level line
+    ab = lambda a, ia, ib, ya, yb, lbl: draw_ab(a, ia, ib, ya, yb, lbl, lo, bull, narrow)
 
     def room(a, frac):
         """Grow the panel on the side the A / B labels sit, once all its data is in."""
@@ -2665,8 +2685,10 @@ def chart_figure(df, d, sig, narrow=False, view="signal", forming=False):
                     ha="right" if late else "left", va="top" if bull else "bottom",      # clear of the level names
                     bbox={"facecolor": bg, "edgecolor": "none", "pad": 1.5, "alpha": 0.8})
     # the two lines are named under the axis: a legend box would sit on top of them
+    pat = pat if now else None
     notes = (["the last candle is still open (faded)"] if live else []) + \
-            ([f"showing the first {end - start} bars: the present is past the right edge"] if capped else [])
+            ([f"showing the first {end - start} bars: the present is past the right edge"] if capped else []) + \
+            ([f"violet: {pattern_title(pat)}"] if pat else [])
     am.set_xlabel("\n".join(["MACD blue, signal line grey", "times in PHT"] + notes) if narrow else
                   "   \u00b7   ".join(["MACD line (blue) and its signal line (grey)", "times are Philippine time (PHT)"] + notes),
                   fontsize=10, color=mut)
@@ -2675,21 +2697,28 @@ def chart_figure(df, d, sig, narrow=False, view="signal", forming=False):
     am.set_xticks(ticks)
     am.set_xticklabels([pht_tick(v.index[i]) for i in ticks])
     ax.set_xlim(left - lo, right - lo)
+    if pat:      # last, with both limits set: nothing the pattern adds can move them
+        ylim = ax.get_ylim()
+        draw_pattern(ax, pat, lo, CHART_PAT)
+        draw_touches(ax, pat, lo, CHART_PAT)
+        ax.set_xlim(left - lo, right - lo)
+        ax.set_ylim(ylim)
     return fig
 
 
-def render_chart(df, d, sig, narrow=False, view="signal", forming=False):
+def render_chart(df, d, sig, narrow=False, view="signal", forming=False, pat=None):
     """chart_figure() as PNG bytes."""
     buf = io.BytesIO()
-    chart_figure(df, d, sig, narrow, view, forming).savefig(buf, format="png")
+    chart_figure(df, d, sig, narrow, view, forming, pat).savefig(buf, format="png")
     return buf.getvalue()
 
 
-def pattern_span(pat):
+def pattern_span(pat, divs=()):
     """(first bar, one past the last bar) the chart draws: 15 candles before the earliest
-    touch (before the pole's start for a flag), ending on the capture candle."""
+    touch (before the pole's start for a flag), or 10 before wave A of a divergence in
+    `divs` ((positions, signal) pairs) when that is earlier, ending on the capture candle."""
     first = pat["pole"][0] if pat["kind"] == "flag" else pat["touches"][0][0]
-    return max(0, first - 15), pat["captured_bar"] + 1
+    return max(0, min([first - 15] + [d["a_start"] - 10 for d, _ in divs])), pat["captured_bar"] + 1
 
 
 def apex_bar(lines):
@@ -2700,44 +2729,91 @@ def apex_bar(lines):
     return b1 + (q1 - q2) / (s2 - s1) if s2 > s1 else np.inf
 
 
-def pattern_figure(df, pat, base, tf, narrow=False):
+def draw_pattern(ax, pat, start, color):
+    """A detection's lines on a price panel whose first candle is bar `start`: solid to
+    the capture candle, dashed 8 candles on (a triangle's stop at its apex, where the two
+    have crossed), and a flag's pole shaded. Returns the right-most bar drawn."""
+    apex = apex_bar(pat["lines"]) if len(pat["lines"]) == 2 else np.inf
+    right = pat["captured_bar"]
+    for a, p, b, q in pat["lines"]:
+        at = lambda bar: p + (q - p) / (b - a) * (bar - a)
+        solid, dash = min(b, apex), min(b + 8, apex)
+        ax.plot([a - start, solid - start], [p, at(solid)], color=color, lw=1.5)
+        if dash > solid:
+            ax.plot([solid - start, dash - start], [at(solid), at(dash)], color=color, lw=1.5, ls="--")
+        right = max(right, dash)
+    if pat["pole"]:
+        pb0, from_px, pb1, to_px = pat["pole"]
+        ax.fill_between([pb0 - start, pb1 - start], from_px, to_px, color=color, alpha=0.15, lw=0)
+    return right
+
+
+def draw_touches(ax, pat, start, color):
+    """A ring on every touch of a detection: the wick shows through. Drawn after the candles."""
+    tb, tp = zip(*pat["touches"])
+    ax.plot(np.array(tb) - start, tp, "o", ms=8, mfc="none", mec=color, mew=1.2)
+
+
+def pattern_title(pat):
+    """A detection in a chart's words: 'diagonal support, broke out'."""
+    name = {"flag": ("bull" if pat["side"] == "bullish" else "bear") + " flag",
+            "triangle": f"triangle ({str(pat['sub']).lower()})"}.get(pat["kind"], f"diagonal {pat['kind']}")
+    state = pat["state"]
+    if pat["kind"] == "triangle" and state == "broke out":
+        state += " upward" if pat["side"] == "bullish" else " downward"
+    return f"{name}, {state}"
+
+
+def pattern_figure(df, pat, base, tf, narrow=False, divs=()):
     """A detect_patterns() detection as it stood on its capture candle: candles up to
     and including it and nothing after, even when `df` runs on. The pattern's lines
     are solid to the capture candle and dashed 8 candles on (a triangle's stop at
     its apex), every touch is ringed, a flag's pole shaded, and the break level and
     stop (a forming triangle: its Up and Down levels) are labelled right of the
     panel; on `narrow` that label is the name only and the prices sit under the
-    axis. Sizes, colours and the PHT time axis as in chart_figure()."""
-    start, end = pattern_span(pat)
+    axis. Sizes, colours and the PHT time axis as in chart_figure().
+
+    `divs`: the same coin's divergences on this timeframe, as (positions on `df`, saved
+    signal) pairs. Each whose signal bar is not after the capture candle adds the MACD
+    panel under the price panel and its A-to-B line on both, as chart_figure() draws
+    them, with the pattern in violet so the two are told apart; the chart starts early
+    enough to show wave A and still ends on the capture candle. None of the signal's
+    levels (entry, stop, targets) is drawn. With no such divergence the chart is the
+    one-panel chart with amber lines."""
+    divs = [(d, sig) for d, sig in divs if d["signal_bar"] <= pat["captured_bar"]]
+    start, end = pattern_span(pat, divs)
     v = df.iloc[start:end]
     x = np.arange(len(v))
     cap = pat["captured_bar"]
     bg, fg, mut, line = CHART_INK
     green, red, amber, acc = CHART_HUES
     fig = Figure(figsize=(3.9, 5.2) if narrow else (10.4, 5.4), dpi=CHART_DPI, tight_layout=True, facecolor=bg)
-    ax = fig.subplots()
-    ax.set_facecolor(bg)
-    ax.tick_params(colors=mut, labelsize=10)
-    ax.yaxis.set_major_formatter(FuncFormatter(lambda val, _: _num(val, 6)))     # plain digits, no offset text
-    for sp in ax.spines.values():
-        sp.set_color(line)
+    ax, am = fig.subplots(2, 1, sharex=True, gridspec_kw={"height_ratios": [3, 2]}) if divs else (fig.subplots(), None)
+    for a in filter(None, (ax, am)):
+        a.set_facecolor(bg)
+        a.tick_params(colors=mut, labelsize=10)
+        a.yaxis.set_major_formatter(FuncFormatter(lambda val, _: _num(val, 6)))     # plain digits, no offset text
+        for sp in a.spines.values():
+            sp.set_color(line)
 
-    # past the apex the two lines have crossed: neither is drawn beyond it
-    apex = apex_bar(pat["lines"]) if len(pat["lines"]) == 2 else np.inf
-    right = cap
-    for a, p, b, q in pat["lines"]:
-        at = lambda bar: p + (q - p) / (b - a) * (bar - a)
-        solid, dash = min(b, apex), min(b + 8, apex)
-        ax.plot([a - start, solid - start], [p, at(solid)], color=amber, lw=1.5)
-        if dash > solid:
-            ax.plot([solid - start, dash - start], [at(solid), at(dash)], color=amber, lw=1.5, ls="--")
-        right = max(right, dash)
-    if pat["pole"]:
-        pb0, from_px, pb1, to_px = pat["pole"]
-        ax.fill_between([pb0 - start, pb1 - start], from_px, to_px, color=amber, alpha=0.15, lw=0)
+    right = draw_pattern(ax, pat, start, CHART_PAT if divs else amber)
     draw_candles(ax, v, x, float(np.clip(0.68 * (190 if narrow else 560) / (right - start + 2), 0.7, 5)))
-    tb, tp = zip(*pat["touches"])
-    ax.plot(np.array(tb) - start, tp, "o", ms=8, mfc="none", mec=fg, mew=1.2)      # rings: the wick shows through
+    draw_touches(ax, pat, start, fg)
+    if divs:
+        for col, name, lw in ((acc, "macd", 1.2), (mut, "signal", 1)):
+            am.plot(x, v[name].values, color=col, lw=lw)
+        am.axhline(0, color=line, lw=0.8)
+        for d, _ in divs:
+            bull = d["side"] == "bullish"
+            draw_ab(ax, d["a_p"], d["b_p"], d["a_price"], d["b_price"],
+                    [_plain(px(d["a_price"])), _plain(px(d["b_price"]))], start, bull, narrow)
+            draw_ab(am, d["a_m"], d["b_m"], d["a_macd"], d["b_macd"], [_num(d["a_macd"]), _num(d["b_macd"])], start, bull, narrow)
+            for bar, direction in d["crosses"]:
+                if start <= bar < end:
+                    am.plot(bar - start, v["signal"].values[bar - start], "o", ms=4, color=green if direction > 0 else red)
+        for a, frac in ((ax, 0.12), (am, 0.25)):      # room for the A / B labels, above and below
+            a0, a1 = a.get_ylim()
+            a.set_ylim(a0 - frac * (a1 - a0), a1 + frac * (a1 - a0))
 
     lvl = pat["break_level"]
     levels = [(lvl[0], green, "Up"), (lvl[1], red, "Down")] if isinstance(lvl, tuple) else [(lvl, acc, "Break")]
@@ -2748,33 +2824,37 @@ def pattern_figure(df, pat, base, tf, narrow=False):
     ax.set_xlim(-1, right - start + 1)
     y0, y1 = ax.get_ylim()
     priced = [f"{lbl} {_plain(px(y))}" for y, _, lbl in levels]
-    # one panel, not chart_figure's 3/5: a 10pt label is about a fifteenth of its height
-    for (y, col, lbl), txt, yl in zip(levels, priced, spread_labels([l[0] for l in levels], (y1 - y0) * 0.07)):
+    # one panel, not chart_figure's 3/5: a 10pt label is about a fifteenth of its height (a ninth with the MACD panel)
+    for (y, col, lbl), txt, yl in zip(levels, priced, spread_labels([l[0] for l in levels], (y1 - y0) * (0.11 if divs else 0.07))):
         ax.text(1.01, yl, lbl if narrow else txt, color=col, fontsize=10, va="center",
                 transform=ax.get_yaxis_transform())      # right of the panel, clear of the candles
 
-    name = {"flag": ("bull" if pat["side"] == "bullish" else "bear") + " flag",
-            "triangle": f"triangle ({str(pat['sub']).lower()})"}.get(pat["kind"], f"diagonal {pat['kind']}")
     when = (df.index[cap] + pd.Timedelta(minutes=TF_CFG[tf]["minutes"]) +
             pd.Timedelta(hours=DISPLAY_TZ_OFFSET_H)).strftime("%b %d, %I:%M %p")      # the capture candle's close
-    state = pat["state"]
-    if pat["kind"] == "triangle" and state == "broke out":
-        state += " upward" if pat["side"] == "bullish" else " downward"
     sep = "\n" if narrow else " "           # one line does not fit a phone's width
-    ax.set_title(f"{base} {TF_CFG[tf]['label']} {name}, {state},{sep}captured {when} PHT", fontsize=11, color=fg)
+    sides = " and ".join(dict.fromkeys(d["side"] for d, _ in divs))
+    head = (f"{base} {TF_CFG[tf]['label']} {pattern_title(pat)}," + (f"{sep}{sides} divergence A to B," if divs else "") +
+            f"{sep}captured {when} PHT")
+    if divs and narrow:
+        fig.suptitle(head, fontsize=11, color=fg)      # the price panel's own title carries A and B
+    else:
+        ax.set_title(head, fontsize=11, color=fg)
+    low = am or ax                           # the axis under the chart
     # on a phone a sub-cent price on the right would squeeze the panel: the prices go under the axis
-    ax.set_xlabel("   ·   ".join(priced) + "\ntimes in PHT" if narrow else "times are Philippine time (PHT)",
-                  fontsize=10, color=mut)
+    notes = ["   ·   ".join(priced)] if narrow else []
+    notes += [("MACD blue, signal line grey" if narrow else "MACD line (blue) and its signal line (grey)")] if divs else []
+    low.set_xlabel("\n".join(notes + ["times in PHT"]) if narrow else "   \u00b7   ".join(notes + ["times are Philippine time (PHT)"]),
+                   fontsize=10, color=mut)
     ticks = np.unique(np.linspace(0, len(v) - 1, 3 if narrow else 6).round().astype(int))
-    ax.set_xticks(ticks)
-    ax.set_xticklabels([pht_tick(v.index[i]) for i in ticks])
+    low.set_xticks(ticks)
+    low.set_xticklabels([pht_tick(v.index[i]) for i in ticks])
     return fig
 
 
-def render_pattern(df, pat, base, tf, narrow=False):
+def render_pattern(df, pat, base, tf, narrow=False, divs=()):
     """pattern_figure() as PNG bytes."""
     buf = io.BytesIO()
-    pattern_figure(df, pat, base, tf, narrow).savefig(buf, format="png")
+    pattern_figure(df, pat, base, tf, narrow, divs).savefig(buf, format="png")
     return buf.getvalue()
 
 
@@ -2790,12 +2870,16 @@ def pattern_name(pat):
 def pattern_row(df, pat, pair, exchange, tf):
     """A detection on `df` as a JSON-safe row the scan saves: what it is, and in `geom`
     its candles by bar-open time (ms, as signals store theirs), so place_pattern() can
-    put it back on a frame fetched later. Context only: no stop."""
+    put it back on a frame fetched later. Context only: no stop. `now` is the
+    detection's freshness fact, a break candle as its close time (break_ms)."""
     ms = lambda i: int(df.index[int(i)].timestamp() * 1000)
-    cap, lvl, pole = pat["captured_bar"], pat["break_level"], pat["pole"]
+    cap, lvl, pole, now = pat["captured_bar"], pat["break_level"], pat["pole"], dict(pat["now"])
+    if "break_bar" in now:      # the break candle's close, as `captured` is the capture candle's
+        now = {"break_ms": ms(now["break_bar"]) + TF_CFG[tf]["minutes"] * 60_000}
     return {"pair": pair, "exchange": exchange, "tf": tf, "kind": pat["kind"], "sub": pat["sub"],
             "side": pat["side"], "state": pat["state"], "name": pattern_name(pat),
             "n_touches": len(pat["touches"]), "captured": ms(cap) + TF_CFG[tf]["minutes"] * 60_000,
+            "now": {k: (int(v) if k in ("break_ms", "bars") else float(v)) for k, v in now.items()},
             "geom": {"lines": [[ms(a), float(p), ms(b), float(q)] for a, p, b, q in pat["lines"]],
                      "anchors": [ms(a) for a in pat["anchors"]],
                      "touches": [[ms(b), float(p)] for b, p in pat["touches"]],
@@ -3536,7 +3620,26 @@ def chart_route():
     view=signal ends on the signal bar; view=now (the default) runs to the present."""
     view, narrow = ("signal" if request.args.get("view") == "signal" else "now"), request.args.get("w") == "narrow"
     return _chart_reply(lambda df, d, sig, forming, as_of:
-                        Response(render_chart(df, d, sig, narrow, view, forming), mimetype="image/png"))
+                        Response(render_chart(df, d, sig, narrow, view, forming, _row_pattern(df)), mimetype="image/png"))
+
+
+def _row_pattern(df):
+    """The chart pattern a /chart request names (pat = its id, pcap = its capture time),
+    placed on `df`, or None: it must still be in the last scan and on the row's own coin,
+    exchange and timeframe, and its candles must be in `df`. The chart is drawn without a
+    pattern that fails any of that; it never fails over one."""
+    i, pair, side, tf = (request.args.get(k, "") for k in ("pat", "pair", "side", "tf"))
+    with _lock:
+        row = next((r for r in _state["results"] if r.get("pair") == pair and r.get("side") == side), None)
+        pats = _state["patterns"]
+        pat = pats[int(i)] if i.isascii() and i.isdigit() and int(i) < len(pats) else None
+    if not row or not pat or (pat.get("pair"), pat.get("exchange"), pat.get("tf"), str(pat.get("captured"))) != \
+            (pair, row.get("exchange"), tf, request.args.get("pcap")):
+        return None
+    try:
+        return place_pattern(df, pat)
+    except ChartError:
+        return None
 
 
 @app.route("/chart_facts")
@@ -3553,6 +3656,22 @@ def patterns_route():
                         "ts": _state["ts"].isoformat() if _state["ts"] else None})
 
 
+def _pattern_divs(df, row):
+    """The last scan's divergences on a pattern row's coin, exchange and timeframe, each
+    as (positions on `df`, saved signal). One whose bars `df` no longer has is left out:
+    the pattern's chart never fails over a divergence."""
+    with _lock:
+        sigs = [(r.get("signals") or {}).get(row["tf"]) for r in _state["results"]
+                if r.get("pair") == row["pair"] and r.get("exchange") == row["exchange"]]
+    out = []
+    for sig in filter(None, sigs):
+        try:
+            out.append((place_signal(df, sig), sig))
+        except ChartError:
+            pass
+    return out
+
+
 @app.route("/pattern_chart")
 def pattern_chart_route():
     """PNG of one saved pattern, placed by time on freshly fetched candles and ending on
@@ -3567,7 +3686,7 @@ def pattern_chart_route():
     try:
         df, _, _ = fresh_frame(row["exchange"], pair, row["tf"])
         return Response(render_pattern(df, place_pattern(df, row), pair.split("/")[0], row["tf"],
-                                       request.args.get("w") == "narrow"), mimetype="image/png")
+                                       request.args.get("w") == "narrow", _pattern_divs(df, row)), mimetype="image/png")
     except ChartError as e:
         return jsonify({"error": str(e)}), 502
     except Exception as e:
@@ -4359,6 +4478,10 @@ td.why{min-width:200px}
 .tag.t-mover{color:var(--teal);background:var(--teal-bg);border-color:transparent}
 .tag.t-caution{color:var(--wait);background:var(--wait-bg);border-color:transparent}
 .tag.t-venue{color:var(--yes);background:var(--yes-bg);border-color:transparent}
+/* links between the Scan and Patterns tabs: tags that are buttons */
+.tag.pchip,.tag.pdiv{font-family:inherit;cursor:pointer;background:none}   /* none: not the browser's grey button face */
+.tag.pchip{color:var(--violet);background:var(--violet-bg);border-color:transparent}
+.tag.pchip:hover,.tag.pdiv:hover{color:var(--tx)}
 tr.det td{background:var(--sf);padding:18px 16px}
 /* the table scrolls sideways on a narrow screen; the opened row stays as wide as the screen */
 .detw{position:sticky;left:16px;max-width:calc(100vw - 66px);display:flex;flex-direction:column;gap:16px}
@@ -4497,7 +4620,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
 .hit{color:var(--wait);font-weight:600}
 .lo{color:var(--tx2)}
 
-/* ── Patterns: six short columns; on a phone each row stacks, as the Scan table's do, so the chart gets the full width ── */
+/* ── Patterns: seven short columns; on a phone each row stacks, as the Scan table's do, so the chart gets the full width ── */
 #ptT{min-width:0}
 @media (max-width:640px){
   #ptT,#ptT tbody,#ptT tr.det,#ptT tr.det td{display:block}
@@ -4782,7 +4905,8 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
 <div id="pg-patterns" class="page">
   <div class="sig-hdr">
     <div><div class="sig-ttl">Patterns &mdash; chart setups in the last scan</div>
-    <div class="sig-sub">Context only, not entry signals. In the backtest the short setups beat random shorts on 1H but not on 4H, on about 60 days of 1H history: a lead, not a rule. See Tags for what each pattern looks like.</div></div>
+    <div class="sig-sub">Context only, not entry signals. Ordered by what happened most recently. In the backtest the short setups beat random shorts on 1H but not on 4H, on about 60 days of 1H history: a lead, not a rule. See Tags for what each pattern looks like.</div></div>
+    <div class="sig-sub" id="ptWhen"></div>
   </div>
   <div class="sig-filters">
     <button class="sig-ftab active" data-pf="all" onclick="setPF(this)">All</button>
@@ -4795,8 +4919,9 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
       <thead><tr>
         <th>Coin</th><th>TF</th><th>Pattern</th>
         <th title="broke out: a candle closed beyond a line in the last 3 candles and price is still beyond it. at the line: the last close is within 0.5 ATR of a diagonal. near the line: within 1.5 ATR of it, on its unbroken side. forming: price is still inside the flag or triangle.">State</th>
+        <th title="What orders the list. broke out: how many candles ago the break candle closed, and when (PHT). at the line and near the line: how far the last close is from the line, as % of price. forming triangle: how far along it is to the point where its lines meet. forming flag: how many candles the flag has lasted.">Now</th>
+        <th title="The divergences the same scan found on this coin, this pattern's timeframe first, each with the Scan tab's own answer for it. Click one to open its row on the Scan tab. A dash: none.">Divergence</th>
         <th title="Swing highs and lows on the lines.">Touches</th>
-        <th title="When the candle the pattern was found on closed, Philippine time (PHT).">Captured</th>
       </tr></thead>
       <tbody id="ptB"></tbody>
     </table>
@@ -5851,7 +5976,9 @@ function phtWhen(ms){
 }
 /* v = when the candles were fetched: the address must differ per fetch, or the browser keeps showing the first image */
 function chartSrc(r, tf, view, v, narrow){
-  return '/chart?pair=' + encodeURIComponent(r.pair) + '&side=' + r.side + '&tf=' + tf + '&view=' + view + (narrow ? '&w=narrow' : '') + '&v=' + v;
+  var p = view === 'now' ? ptFor(r, tf)[0] : null;      /* the coin's pattern on this timeframe, drawn on the Now view */
+  return '/chart?pair=' + encodeURIComponent(r.pair) + '&side=' + r.side + '&tf=' + tf + '&view=' + view + (narrow ? '&w=narrow' : '') + '&v=' + v +
+    (p ? '&pat=' + p.id + '&pcap=' + p.captured : '');
 }
 function chartLoading(r){ return '<p class="cload" role="status">Fetching candles from ' + calEsc((r.exchange || 'the exchange').toUpperCase()) + '&hellip;</p>'; }
 var SIGNAL_VIEW_SAY = 'This is the chart as it stood when the signal bar closed: nothing after it is drawn. Switch to Now to see what price has done since.';
@@ -6055,9 +6182,11 @@ function scoreCard(s, tf){
 /* Every tag of the row with the first sentence of its definition (past an 'All-exchanges scan only.' preamble);
    the full one stays in the tooltip. */
 function tagsCard(r){
-  var t = rowTags(r);
-  return '<div class="card"><span class="lbl">Tags</span>' + (t.length ? '<div class="tagl">' + t.map(function(x){
-      return '<div>' + tag(x[0], x[1]) + '<span class="m">' + firstSentence((TIP[x[0]] || '').replace(/^All-exchanges scan only\.\s*/, '')) + '</span></div>'; }).join('') + '</div>'
+  var t = rowTags(r).map(function(x){
+      return '<div>' + tag(x[0], x[1]) + '<span class="m">' + firstSentence((TIP[x[0]] || '').replace(/^All-exchanges scan only\.\s*/, '')) + '</span></div>'; })
+    .concat(ptFor(r).map(function(p){      /* every chart pattern of the coin, each a link to its chart */
+      return '<div>' + patChip(p) + '<span class="m">' + firstSentence(TIP[PT_TIP[p.kind]] || '') + '</span></div>'; }));
+  return '<div class="card"><span class="lbl">Tags</span>' + (t.length ? '<div class="tagl">' + t.join('') + '</div>'
     : '<span class="calm">No tags on this row.</span>') + '</div>';
 }
 function words(up){
@@ -6082,13 +6211,15 @@ function tfSwitch(r, tf){
     return '<button type="button" data-tf="' + t + '" aria-pressed="' + (t === tf) + '">' + tfLabel(t) +
       (t === primaryTf(r) ? '<span class="mark">gives the answer</span>' : '') + '</button>'; }).join('') + '</div>';
 }
+/* One timeframe's own answer in the Scan tab's words. */
+function ansWord(own, s){ return own.verdict === 'enter' && s.forming ? 'Yes (early)' : ANS[own.verdict]; }
 function detailRow(r){
   var tf = shownTf(r), s = r.signals[tf], ptf = primaryTf(r), own = (r.verdicts || {})[tf];
   return '<tr class="det"><td colspan="8"><div class="detw">' + tfSwitch(r, tf) + verdictStrip(r) +
     (r.tfs.length > 1 ? plain('Both ' + r.tfs.map(tfLabel).join(' and ') + ' show the same ' + r.side + ' divergence. The answer above comes from ' +
                               tfLabel(ptf) + ', the better of the two; the switch shows each one\'s chart, levels and score.') : '') +
     bothSides(r) +
-    (tf !== ptf && own ? '<p class="alone">On ' + tfLabel(tf) + ' alone this would be: <b>' + (own.verdict === 'enter' && s.forming ? 'Yes (early)' : ANS[own.verdict]) +
+    (tf !== ptf && own ? '<p class="alone">On ' + tfLabel(tf) + ' alone this would be: <b>' + ansWord(own, s) +
                          '</b>. ' + unprefixed(reasonOf(own)) + '</p>' : '') +
     chartBlock(r, tf) + contextCards(r, tf) +
     '<div class="sec"><b>The pattern</b><span>what the screener found on ' + tfLabel(tf) + ' and how it scored it</span></div>' +
@@ -6107,7 +6238,7 @@ var openKey = null, showNo = true;    /* No rows show until folded away */
 function buildRow(r){
   var p = primary(r), k = rowKey(r), tags = tagChips(r), more = tags.length - 2;
   return '<tr class="row" data-k="' + k + '" tabindex="0" aria-expanded="' + (openKey === k) + '">' +
-    '<td class="coin"><b>' + r.base + '</b><span class="sub">' + tags.slice(0, 2).join('') + (more > 0 ? '<span class="tag">+' + more + '</span>' : '') + '</span></td>' +
+    '<td class="coin"><b>' + r.base + '</b><span class="sub">' + patChips(r) + tags.slice(0, 2).join('') + (more > 0 ? '<span class="tag">+' + more + '</span>' : '') + '</span></td>' +
     '<td>' + sideHtml(r) + '</td>' +
     '<td class="num" data-l="Signal">' + (p.forming ? 'forming' : b2t(p.bars_ago, primaryTf(r)) +
       '<span class="sub">' + String(p.signal_time).replace(/ \d{4},/, ',') + '</span>') + '</td>' +
@@ -6157,6 +6288,8 @@ function toggleRow(t){
   if(rowEl(k)) rowEl(k).focus({preventScroll:true});
 }
 document.getElementById('resB').addEventListener('click', function(e){
+  var chip = e.target.closest('.pchip');
+  if(chip){ openPattern(+chip.dataset.pid); return; }      /* the row itself stays as it is */
   var view = e.target.closest('.vsw button');
   if(view){                            /* At the signal | Now */
     openView = view.dataset.view;
@@ -6238,14 +6371,18 @@ function renderBrief(){
 }
 /* A card opens its row in the table, unfolding or unfiltering whatever hides it. */
 document.getElementById('picks').addEventListener('click', function(e){
-  var b = e.target.closest('.pick'); if(!b) return;
-  var r = pendR.filter(function(x){ return rowKey(x) === b.dataset.k; })[0]; if(!r) return;
-  openKey = b.dataset.k; openTf = null; openView = 'now';
+  var b = e.target.closest('.pick'); if(b) openScanRow(b.dataset.k);
+});
+/* Open a row of the Scan table from anywhere, unfolding or unfiltering whatever hides it. */
+function openScanRow(k){
+  var r = pendR.filter(function(x){ return rowKey(x) === k; })[0]; if(!r) return;
+  showPg('scan');
+  openKey = k; openTf = null; openView = 'now';
   if(!matches(r, af)) setTab('all');
   if(verdict(r) === 'skip') showNo = true;
   renderAll(pendR);
-  rowEl(openKey).scrollIntoView({block:'start'});
-});
+  var el = rowEl(k); if(el) el.scrollIntoView({block:'start'});
+}
 
 /* The verdict is only as fresh as the scan. Past one closed 1H bar it is dimmed. */
 var scanTs = null;
@@ -6271,6 +6408,7 @@ function loadLast(){
     scanMeta = d.meta || {};
     document.getElementById('scan-audit').innerHTML = auditLine(d.meta);
     showResults(); updAge();
+    loadPatterns();                         /* the rows' pattern chips */
   }).catch(function(){});
 }
 
@@ -6279,7 +6417,7 @@ function showResults(){ renderAll(pendR); renderBrief(); }
 function scanStopped(msg){
   document.getElementById('runBtn').disabled = false;
   dissolve();
-  if(pendR.length){ scanTs = Date.now(); updAge(); setTimeout(showResults, 350); return; }
+  if(pendR.length){ scanTs = Date.now(); updAge(); setTimeout(function(){ showResults(); loadPatterns(); }, 350); return; }   /* the partial scan's own patterns */
   document.getElementById('briefH').textContent = 'The scan stopped.';
   document.getElementById('briefState').innerHTML = '<p>' + calEsc(msg) + '</p>';
 }
@@ -6342,7 +6480,6 @@ function startScan(){
     var m = d.meta || {};
     pushLog('Scan complete - ' + d.hits + ' divergence row(s) from ' + (m.scanned || 0) + ' pairs analysed', 'dn');
     scanTs = Date.now(); updAge(); scanMeta = m;
-    loadPatterns();                     /* found in the same pass */
     document.getElementById('scan-audit').innerHTML = auditLine(m);
     if(m.vol_rejected) pushLog(m.vol_rejected + ' pair(s) fell short on 7-day volume', 'in');
     if(m.no_data || m.errors) pushLog(((m.no_data||0) + (m.errors||0)) + ' pair(s) could not be analysed (no candles / error)', 'er');
@@ -6350,7 +6487,8 @@ function startScan(){
     setTimeout(function(){
       dissolve();
       /* the progress and log give way to the brief; the audit line under the table keeps the counts */
-      setTimeout(function(){ document.getElementById('pgSec').style.display = 'none'; showResults(); }, 350);
+      /* patterns after the table is shown: their reply redraws it, and they were found in the same pass */
+      setTimeout(function(){ document.getElementById('pgSec').style.display = 'none'; showResults(); loadPatterns(); }, 350);
     }, 500);
   });
   es.addEventListener('error', function(e){
@@ -6389,10 +6527,70 @@ function renderWelcome(){
 var _pf = 'all', _prows = [], _pts = null, _popen = null, ptSeq = 0;
 var PT_RANK = {'broke out': 0, 'at the line': 1, 'near the line': 2, 'forming': 3};
 function ptBase(r){ return r.pair.split('/')[0]; }
-/* Pure: the rows a filter shows: broke out, at the line, near the line, then forming; the latest capture first; coin A to Z. */
+/* Where a row sorts inside its state, smaller first: the latest break; the closest to its line; among the forming,
+   triangles furthest along, then flags with the fewest candles. A row saved before the fact existed sorts last. */
+function ptFresh(r){
+  var n = r.now || {}, flag = r.state === 'forming' && r.kind === 'flag' ? 1 : 0;
+  return [flag, n.break_ms != null ? -n.break_ms : n.gap_pct != null ? n.gap_pct : n.progress != null ? -n.progress : n.bars != null ? n.bars : Infinity];
+}
+/* Pure: the rows a filter shows: broke out, at the line, near the line, then forming; the freshest first; coin A to Z. */
 function ptPick(rows, f){
+  var cmp = function(x, y){ return x < y ? -1 : x > y ? 1 : 0; };      /* Infinity - Infinity is NaN */
   return rows.filter(function(r){ return f === 'all' || r.kind === f || (f === 'line' && (r.kind === 'resistance' || r.kind === 'support')); })
-    .sort(function(a, b){ return PT_RANK[a.state] - PT_RANK[b.state] || b.captured - a.captured || ptBase(a).localeCompare(ptBase(b)); });
+    .sort(function(a, b){ var x = ptFresh(a), y = ptFresh(b);
+      return PT_RANK[a.state] - PT_RANK[b.state] || x[0] - y[0] || cmp(x[1], y[1]) || ptBase(a).localeCompare(ptBase(b)); });
+}
+/* Pure: the row's one fact about how fresh it is, as text. */
+function ptNow(r){
+  var n = r.now || {}, s = function(k, one){ return k === 1 ? '1 ' + one : k + ' ' + one + 's'; };
+  if(n.break_ms != null){
+    var ago = Math.round((r.captured - n.break_ms) / (((TFM[r.tf] && TFM[r.tf].minutes) || 240) * 60000));
+    return (ago <= 0 ? 'this candle' : s(ago, 'candle') + ' ago') + ', ' + phtWhen(n.break_ms).replace(' PHT', '');
+  }
+  if(n.gap_pct != null) return n.gap_pct.toFixed(1) + '% away';
+  if(n.progress != null) return Math.round(n.progress * 100) + '% to the tip';
+  if(n.bars != null) return s(n.bars, 'candle');
+  return '\u2014';
+}
+var PT_TIP = {flag: 'FLAG', triangle: 'TRIANGLE', resistance: 'DIAGONAL RESISTANCE', support: 'DIAGONAL SUPPORT'};
+/* The last scan's patterns on a Scan row's coin (and timeframe, when given), in the Patterns tab's order. */
+function ptFor(r, tf){
+  return ptPick(_prows.filter(function(p){ return p.pair === r.pair && p.exchange === r.exchange && (!tf || p.tf === tf); }), 'all');
+}
+/* A pattern as a chip that opens its chart on the Patterns tab. Context only: it takes no part in the row's answer. */
+function patChip(p){
+  return '<button type="button" class="tag pchip" data-pid="' + p.id + '"' + tip(PT_TIP[p.kind]) + '>' +
+    calEsc(p.name + ' ' + p.state + ' ' + tfLabel(p.tf)) + '</button>';
+}
+/* The collapsed Scan row: the coin's first pattern, and how many more it has. */
+function patChips(r){
+  var ps = ptFor(r);
+  return ps.length ? patChip(ps[0]) + (ps.length > 1 ? '<span class="tag">+' + (ps.length - 1) + '</span>' : '') : '';
+}
+/* The divergences the scan found on a pattern's coin, its own timeframe first: [{k: the Scan row, side, tf, ans}]. */
+function ptDivs(p){
+  var out = [];
+  pendR.forEach(function(r){
+    if(r.pair !== p.pair || r.exchange !== p.exchange) return;
+    Object.keys(r.signals || {}).forEach(function(tf){
+      var own = (r.verdicts || {})[tf];
+      out.push({k: rowKey(r), side: r.side, tf: tf, ans: own ? ansWord(own, r.signals[tf]) : ''});
+    });
+  });
+  return out.filter(function(d){ return d.tf === p.tf; }).concat(out.filter(function(d){ return d.tf !== p.tf; }));
+}
+function ptDivCell(p){
+  return ptDivs(p).map(function(d){
+    return '<button type="button" class="tag pdiv" data-k="' + calEsc(d.k) + '">' + (d.side === 'bullish' ? 'Bullish ' : 'Bearish ') +
+      calEsc(tfLabel(d.tf)) + (d.ans ? ' &middot; ' + calEsc(d.ans) : '') + '</button>'; }).join('') || '\u2014';
+}
+function openPattern(id){
+  showPg('patterns');
+  _pf = 'all'; _popen = id;
+  document.querySelectorAll('.sig-ftab[data-pf]').forEach(function(b){ b.classList.toggle('active', b.dataset.pf === 'all'); });
+  renderPatterns();
+  var el = document.querySelector('#ptB tr.row[data-id="' + id + '"]');
+  if(el && el.scrollIntoView) el.scrollIntoView({block:'start'});
 }
 /* Only the name carries colour: up for bullish, down for bearish, none for a triangle that has not broken. */
 function ptRow(r){
@@ -6400,8 +6598,9 @@ function ptRow(r){
   return '<tr class="row" data-id="' + r.id + '" tabindex="0" aria-expanded="' + (_popen === r.id) + '">' +
     '<td><b>' + calEsc(ptBase(r)) + '</b></td><td>' + calEsc(tfLabel(r.tf)) + '</td>' +
     '<td class="pn">' + (c ? '<span class="' + c + '">' + calEsc(r.name) + '</span>' : calEsc(r.name)) + '</td>' +
-    '<td data-l="State">' + calEsc(r.state) + '</td><td class="num" data-l="Touches">' + r.n_touches + '</td>' +
-    '<td class="num" data-l="Captured">' + phtWhen(r.captured).replace(' PHT', '') + '</td></tr>';
+    '<td data-l="State">' + calEsc(r.state) + '</td><td class="num" data-l="Now">' + calEsc(ptNow(r)) + '</td>' +
+    '<td data-l="Divergence">' + ptDivCell(r) + '</td>' +
+    '<td class="num" data-l="Touches">' + r.n_touches + '</td></tr>';
 }
 /* tf, kind and captured too: ids are list positions, so the server checks the row is still this pattern. */
 function ptSrc(r, narrow){
@@ -6410,11 +6609,12 @@ function ptSrc(r, narrow){
 }
 /* The divergence rows' viewer with the image only: a phone gets the narrow render, chosen when the row opens. */
 function ptDetail(r){
-  return '<tr class="det"><td colspan="6"><div class="detw"><div class="chartbig"><div class="cbox' +
+  return '<tr class="det"><td colspan="7"><div class="detw"><div class="chartbig"><div class="cbox' +
     (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '" id="ptBox">' + chartLoading(r) + '</div></div></div></td></tr>';
 }
 function renderPatterns(){
   var rows = ptPick(_prows, _pf), e = document.getElementById('ptEmpty');
+  document.getElementById('ptWhen').textContent = _pts ? 'Scanned ' + phtWhen(Date.parse(_pts)) : '';
   document.getElementById('ptT').style.display = rows.length ? 'table' : 'none';
   e.style.display = rows.length ? 'none' : '';
   e.textContent = _pts === null ? 'No scan yet. Run a scan on the Scan tab; patterns are found in the same pass.'
@@ -6452,9 +6652,11 @@ function loadPatterns(){
   var seq = ++ptListSeq;
   fetch('/patterns').then(function(r){ return r.json(); }).then(function(d){
     if(seq !== ptListSeq) return;                      /* a newer request was sent: its reply wins */
-    if(d.ts !== _pts) _popen = null;                   /* a new scan numbers its patterns afresh */
+    var fresh = d.ts !== _pts;
+    if(fresh) _popen = null;                           /* a new scan numbers its patterns afresh */
     _prows = d.rows || []; _pts = d.ts;
     renderPatterns();
+    if(fresh && hasScanned) renderAll(pendR);          /* the Scan rows' pattern chips */
   }).catch(function(){ if(seq === ptListSeq) document.getElementById('ptEmpty').textContent = 'The patterns could not be loaded. Is the app still running?'; });
 }
 function setPF(btn){
@@ -6468,7 +6670,11 @@ function ptToggle(t){
   var el = document.querySelector('#ptB tr.row[data-id="' + id + '"]');
   if(el) el.focus({preventScroll:true});
 }
-document.getElementById('ptB').addEventListener('click', function(e){ var t = e.target.closest('tr.row'); if(t) ptToggle(t); });
+document.getElementById('ptB').addEventListener('click', function(e){
+  var d = e.target.closest('.pdiv');
+  if(d){ openScanRow(d.dataset.k); return; }           /* the pattern's own row stays as it is */
+  var t = e.target.closest('tr.row'); if(t) ptToggle(t);
+});
 document.getElementById('ptB').addEventListener('keydown', function(e){
   if(e.target.matches('tr.row') && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); ptToggle(e.target); }
 });

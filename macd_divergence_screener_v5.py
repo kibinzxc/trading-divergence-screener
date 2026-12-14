@@ -313,7 +313,7 @@ PATTERN = {
     "touch_atr": 0.3,                     # a swing point this close to a line touches it; also the break margin
     "near_atr": 0.5,                      # last close this close to a line = "at the line"
     "lookback": 150, "min_touches": 3, "min_span": 30, "break_bars": 3,
-    "tri_min_touches": 5, "tri_window": (0.5, 0.9), "flat_atr": 0.05,
+    "tri_min_touches": 5, "tri_window": (0.5, 0.9), "flat_atr": 0.05, "tri_flat_atr": 1.0,
     "pole_atr": 3.0, "pole_bars": 10, "flag_bars": (5, 30), "flag_retrace": 0.5, "flag_parallel": 0.25,
     "stop_atr": 0.25, "min_risk_atr": 0.5,
 }
@@ -721,8 +721,10 @@ def _triangle(df, ups, downs, rules):
     through the highs) and a rising-or-flat lower line among `downs` (through
     the lows), forming or just broken on df's last candle, else None. Two
     lines sloping the same way (a wedge) or both flat are not a triangle, nor
-    two lines whose touches do not overlap in time (one ends before the other
-    starts). Shown only while the last candle (for a breakout, its break
+    two lines that do not converge, nor two lines whose touches do not overlap
+    in time (one ends before the other starts). A line is flat when it moves
+    at most tri_flat_atr x ATR from its first touch to the last candle, judged
+    over the whole line, not per candle. Shown only while the last candle (for a breakout, its break
     candle) is tri_window of the way from the earliest touch to the apex, and
     a breakout only while the last close is still beyond the broken line. Among the
     reportable pairs the best is kept: most touches, longest span, most
@@ -735,9 +737,10 @@ def _triangle(df, ups, downs, rules):
     a = float(atr[last])
     if not (np.isfinite(a) and a > 0):
         return None
-    flat = rules["flat_atr"] * a                        # slopes are compared in ATR per candle
-    ups = [l for l in ups if l["slope"] <= flat]
-    downs = [l for l in downs if l["slope"] >= -flat] if ups else []
+    tol = rules["tri_flat_atr"] * a                     # a line's whole drift, first touch to last candle
+    drift = lambda l: l["slope"] * (last - l["touches"][0])
+    ups = [l for l in ups if drift(l) <= tol]
+    downs = [l for l in downs if drift(l) >= -tol] if ups else []
     w0, w1 = rules["tri_window"]
     best, best_key = None, None
     for u in ups:
@@ -745,8 +748,8 @@ def _triangle(df, ups, downs, rules):
             tu, td = u["touches"], d["touches"]
             if len(tu) + len(td) < need:
                 break
-            if abs(u["slope"]) <= flat and abs(d["slope"]) <= flat:
-                continue
+            if abs(drift(u)) <= tol and abs(drift(d)) <= tol or d["slope"] <= u["slope"]:
+                continue                                # both flat, or the lines do not converge
             if max(tu[0], td[0]) > min(tu[-1], td[-1]):    # one line's touches all come before the other's
                 continue
             t0 = min(tu[0], td[0])
@@ -754,7 +757,7 @@ def _triangle(df, ups, downs, rules):
             if best_key is not None and key <= best_key:
                 continue
             top, bot = line_at(u, last), line_at(d, last)
-            apex = last + (top - bot) / (d["slope"] - u["slope"])   # slopes differ: not both flat
+            apex = last + (top - bot) / (d["slope"] - u["slope"])   # the lines converge, so this is ahead
             # a live pattern is judged on a candle in early..last; clamped so any break_bars is safe
             early = min(last, max(last - rules["break_bars"] + 1, t0 + 1))
             if apex <= early or (early - t0) / (apex - t0) > w1 or (last - t0) / (apex - t0) < w0:
@@ -782,7 +785,7 @@ def _triangle(df, ups, downs, rules):
     if best is None:
         return None
     u, d, side, state, level, stop = best
-    sub = "ASCENDING" if abs(u["slope"]) <= flat else "DESCENDING" if abs(d["slope"]) <= flat else "SYMMETRICAL"
+    sub = "ASCENDING" if abs(drift(u)) <= tol else "DESCENDING" if abs(drift(d)) <= tol else "SYMMETRICAL"
     return {"kind": "triangle", "side": side, "state": state, "sub": sub, **_two_lines(df, u, d),
             "pole": None, "break_level": level, "stop_ref": stop, "captured_bar": last}
 
@@ -804,7 +807,7 @@ def _flags(df, fhi, flo, rules):
     a dead or failed flag does not hide an older live one. A breakout is judged on its break candle: the flag's
     length runs to it and its volume to the candle before it, so a break on
     the last allowed candle or on heavy volume stays reported. "Down or
-    flat" allows flat_atr x ATR per candle, as for triangles. The cheap rules
+    flat" allows flat_atr x ATR per candle, as for diagonals. The cheap rules
     (length, pole size, give-back, volume) run before any line is fitted. A
     bear flag is the same picture upside down. A flag's "pole" is (start bar,
     start price, end bar, end price): low then high for a bull flag, high then

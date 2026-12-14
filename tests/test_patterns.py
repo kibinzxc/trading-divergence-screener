@@ -170,6 +170,16 @@ class Triangles(unittest.TestCase):
         wide = {**m.PATTERN, "tri_window": (0, 1)}                                       # its 27% progress is not what rules it out
         self.assertNotIn("triangle", [k for k, _, _ in kinds(zigzag_df(pts), rules=wide)])
 
+    def test_a_slowly_rising_top_over_a_long_line_is_a_wedge(self):
+        # highs 15, 35, 55 rise 0.045 a candle (under flat_atr) but 2.1 ATR from bar 15 to 61
+        wedge = [(0, 98), (15, 104), (25, 94), (35, 104.9), (45, 98), (55, 105.8), (61, 103)]
+        self.assertNotIn("triangle", [k for k, _, _ in kinds(zigzag_df(wedge))])
+
+    def test_a_slowly_rising_bottom_over_a_long_line_is_not_flat(self):
+        # lows 15, 35, 55 rise 0.045 a candle under a falling top: the bottom rises 2.1 ATR, not flat
+        pts = [(0, 100), (15, 94), (25, 106), (35, 94.9), (45, 103), (55, 95.8), (61, 98)]
+        self.assertEqual(one(zigzag_df(pts), "triangle")["sub"], "SYMMETRICAL")
+
     def test_too_early_and_too_late_are_not_reported(self):
         df = zigzag_df(TRIANGLE)
         self.assertNotIn("triangle", [k for k, _, _ in kinds(df.iloc[:41])])     # under half way: too few touches too

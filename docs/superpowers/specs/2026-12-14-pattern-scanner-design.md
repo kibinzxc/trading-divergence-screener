@@ -91,8 +91,9 @@ real candles.
   lower line rises or is flat, and they are not both flat, so they meet ahead of price
   (the apex). Two lines sloping the same way are a wedge and are not reported. Reported while the last candle is
   between 50% and 90% of the way from the first touch to the apex. `forming` has no side;
-  `broke out` takes the side of the break. Sub-tag: ASCENDING (upper line flat: slope
-  under `0.05 x ATR` per candle), DESCENDING (lower line flat), else SYMMETRICAL.
+  `broke out` takes the side of the break. A line is flat when it moves at most `1 x ATR`
+  from its first touch to the last candle (judged over the whole line, not per candle).
+  Sub-tag: ASCENDING (upper line flat), DESCENDING (lower line flat), else SYMMETRICAL.
 - **Bull flag.** Pole: a rise of at least `3 x ATR` in 10 candles or fewer, measured low
   to high. Flag: the 5 to 30 candles after the pole's high stay between two lines that
   slope down or flat, each touched at least twice, the two slopes within 25% of each

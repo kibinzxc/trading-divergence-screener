@@ -4371,6 +4371,10 @@ td.why{min-width:200px}
 .tag.t-mover{color:var(--teal);background:var(--teal-bg);border-color:transparent}
 .tag.t-caution{color:var(--wait);background:var(--wait-bg);border-color:transparent}
 .tag.t-venue{color:var(--yes);background:var(--yes-bg);border-color:transparent}
+/* links between the Scan and Patterns tabs: tags that are buttons */
+.tag.pchip,.tag.pdiv{font-family:inherit;cursor:pointer}
+.tag.pchip{color:var(--violet);background:var(--violet-bg);border-color:transparent}
+.tag.pchip:hover,.tag.pdiv:hover{color:var(--tx)}
 tr.det td{background:var(--sf);padding:18px 16px}
 /* the table scrolls sideways on a narrow screen; the opened row stays as wide as the screen */
 .detw{position:sticky;left:16px;max-width:calc(100vw - 66px);display:flex;flex-direction:column;gap:16px}
@@ -4509,7 +4513,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
 .hit{color:var(--wait);font-weight:600}
 .lo{color:var(--tx2)}
 
-/* ── Patterns: six short columns; on a phone each row stacks, as the Scan table's do, so the chart gets the full width ── */
+/* ── Patterns: seven short columns; on a phone each row stacks, as the Scan table's do, so the chart gets the full width ── */
 #ptT{min-width:0}
 @media (max-width:640px){
   #ptT,#ptT tbody,#ptT tr.det,#ptT tr.det td{display:block}
@@ -4809,6 +4813,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
         <th>Coin</th><th>TF</th><th>Pattern</th>
         <th title="broke out: a candle closed beyond a line in the last 3 candles and price is still beyond it. at the line: the last close is within 0.5 ATR of a diagonal. near the line: within 1.5 ATR of it, on its unbroken side. forming: price is still inside the flag or triangle.">State</th>
         <th title="What orders the list. broke out: how many candles ago the break candle closed, and when (PHT). at the line and near the line: how far the last close is from the line, as % of price. forming triangle: how far along it is to the point where its lines meet. forming flag: how many candles the flag has lasted.">Now</th>
+        <th title="The divergences the same scan found on this coin, this pattern's timeframe first, each with the Scan tab's own answer for it. Click one to open its row on the Scan tab. A dash: none.">Divergence</th>
         <th title="Swing highs and lows on the lines.">Touches</th>
       </tr></thead>
       <tbody id="ptB"></tbody>
@@ -6068,9 +6073,11 @@ function scoreCard(s, tf){
 /* Every tag of the row with the first sentence of its definition (past an 'All-exchanges scan only.' preamble);
    the full one stays in the tooltip. */
 function tagsCard(r){
-  var t = rowTags(r);
-  return '<div class="card"><span class="lbl">Tags</span>' + (t.length ? '<div class="tagl">' + t.map(function(x){
-      return '<div>' + tag(x[0], x[1]) + '<span class="m">' + firstSentence((TIP[x[0]] || '').replace(/^All-exchanges scan only\.\s*/, '')) + '</span></div>'; }).join('') + '</div>'
+  var t = rowTags(r).map(function(x){
+      return '<div>' + tag(x[0], x[1]) + '<span class="m">' + firstSentence((TIP[x[0]] || '').replace(/^All-exchanges scan only\.\s*/, '')) + '</span></div>'; })
+    .concat(ptFor(r).map(function(p){      /* every chart pattern of the coin, each a link to its chart */
+      return '<div>' + patChip(p) + '<span class="m">' + firstSentence(TIP[PT_TIP[p.kind]] || '') + '</span></div>'; }));
+  return '<div class="card"><span class="lbl">Tags</span>' + (t.length ? '<div class="tagl">' + t.join('') + '</div>'
     : '<span class="calm">No tags on this row.</span>') + '</div>';
 }
 function words(up){
@@ -6095,13 +6102,15 @@ function tfSwitch(r, tf){
     return '<button type="button" data-tf="' + t + '" aria-pressed="' + (t === tf) + '">' + tfLabel(t) +
       (t === primaryTf(r) ? '<span class="mark">gives the answer</span>' : '') + '</button>'; }).join('') + '</div>';
 }
+/* One timeframe's own answer in the Scan tab's words. */
+function ansWord(own, s){ return own.verdict === 'enter' && s.forming ? 'Yes (early)' : ANS[own.verdict]; }
 function detailRow(r){
   var tf = shownTf(r), s = r.signals[tf], ptf = primaryTf(r), own = (r.verdicts || {})[tf];
   return '<tr class="det"><td colspan="8"><div class="detw">' + tfSwitch(r, tf) + verdictStrip(r) +
     (r.tfs.length > 1 ? plain('Both ' + r.tfs.map(tfLabel).join(' and ') + ' show the same ' + r.side + ' divergence. The answer above comes from ' +
                               tfLabel(ptf) + ', the better of the two; the switch shows each one\'s chart, levels and score.') : '') +
     bothSides(r) +
-    (tf !== ptf && own ? '<p class="alone">On ' + tfLabel(tf) + ' alone this would be: <b>' + (own.verdict === 'enter' && s.forming ? 'Yes (early)' : ANS[own.verdict]) +
+    (tf !== ptf && own ? '<p class="alone">On ' + tfLabel(tf) + ' alone this would be: <b>' + ansWord(own, s) +
                          '</b>. ' + unprefixed(reasonOf(own)) + '</p>' : '') +
     chartBlock(r, tf) + contextCards(r, tf) +
     '<div class="sec"><b>The pattern</b><span>what the screener found on ' + tfLabel(tf) + ' and how it scored it</span></div>' +
@@ -6120,7 +6129,7 @@ var openKey = null, showNo = true;    /* No rows show until folded away */
 function buildRow(r){
   var p = primary(r), k = rowKey(r), tags = tagChips(r), more = tags.length - 2;
   return '<tr class="row" data-k="' + k + '" tabindex="0" aria-expanded="' + (openKey === k) + '">' +
-    '<td class="coin"><b>' + r.base + '</b><span class="sub">' + tags.slice(0, 2).join('') + (more > 0 ? '<span class="tag">+' + more + '</span>' : '') + '</span></td>' +
+    '<td class="coin"><b>' + r.base + '</b><span class="sub">' + patChips(r) + tags.slice(0, 2).join('') + (more > 0 ? '<span class="tag">+' + more + '</span>' : '') + '</span></td>' +
     '<td>' + sideHtml(r) + '</td>' +
     '<td class="num" data-l="Signal">' + (p.forming ? 'forming' : b2t(p.bars_ago, primaryTf(r)) +
       '<span class="sub">' + String(p.signal_time).replace(/ \d{4},/, ',') + '</span>') + '</td>' +
@@ -6170,6 +6179,8 @@ function toggleRow(t){
   if(rowEl(k)) rowEl(k).focus({preventScroll:true});
 }
 document.getElementById('resB').addEventListener('click', function(e){
+  var chip = e.target.closest('.pchip');
+  if(chip){ openPattern(+chip.dataset.pid); return; }      /* the row itself stays as it is */
   var view = e.target.closest('.vsw button');
   if(view){                            /* At the signal | Now */
     openView = view.dataset.view;
@@ -6251,14 +6262,18 @@ function renderBrief(){
 }
 /* A card opens its row in the table, unfolding or unfiltering whatever hides it. */
 document.getElementById('picks').addEventListener('click', function(e){
-  var b = e.target.closest('.pick'); if(!b) return;
-  var r = pendR.filter(function(x){ return rowKey(x) === b.dataset.k; })[0]; if(!r) return;
-  openKey = b.dataset.k; openTf = null; openView = 'now';
+  var b = e.target.closest('.pick'); if(b) openScanRow(b.dataset.k);
+});
+/* Open a row of the Scan table from anywhere, unfolding or unfiltering whatever hides it. */
+function openScanRow(k){
+  var r = pendR.filter(function(x){ return rowKey(x) === k; })[0]; if(!r) return;
+  showPg('scan');
+  openKey = k; openTf = null; openView = 'now';
   if(!matches(r, af)) setTab('all');
   if(verdict(r) === 'skip') showNo = true;
   renderAll(pendR);
-  rowEl(openKey).scrollIntoView({block:'start'});
-});
+  var el = rowEl(k); if(el) el.scrollIntoView({block:'start'});
+}
 
 /* The verdict is only as fresh as the scan. Past one closed 1H bar it is dimmed. */
 var scanTs = null;
@@ -6284,6 +6299,7 @@ function loadLast(){
     scanMeta = d.meta || {};
     document.getElementById('scan-audit').innerHTML = auditLine(d.meta);
     showResults(); updAge();
+    loadPatterns();                         /* the rows' pattern chips */
   }).catch(function(){});
 }
 
@@ -6427,6 +6443,46 @@ function ptNow(r){
   if(n.bars != null) return s(n.bars, 'candle');
   return '\u2014';
 }
+var PT_TIP = {flag: 'FLAG', triangle: 'TRIANGLE', resistance: 'DIAGONAL RESISTANCE', support: 'DIAGONAL SUPPORT'};
+/* The last scan's patterns on a Scan row's coin (and timeframe, when given), in the Patterns tab's order. */
+function ptFor(r, tf){
+  return ptPick(_prows.filter(function(p){ return p.pair === r.pair && p.exchange === r.exchange && (!tf || p.tf === tf); }), 'all');
+}
+/* A pattern as a chip that opens its chart on the Patterns tab. Context only: it takes no part in the row's answer. */
+function patChip(p){
+  return '<button type="button" class="tag pchip" data-pid="' + p.id + '"' + tip(PT_TIP[p.kind]) + '>' +
+    calEsc(p.name + ' ' + p.state + ' ' + tfLabel(p.tf)) + '</button>';
+}
+/* The collapsed Scan row: the coin's first pattern, and how many more it has. */
+function patChips(r){
+  var ps = ptFor(r);
+  return ps.length ? patChip(ps[0]) + (ps.length > 1 ? '<span class="tag">+' + (ps.length - 1) + '</span>' : '') : '';
+}
+/* The divergences the scan found on a pattern's coin, its own timeframe first: [{k: the Scan row, side, tf, ans}]. */
+function ptDivs(p){
+  var out = [];
+  pendR.forEach(function(r){
+    if(r.pair !== p.pair || r.exchange !== p.exchange) return;
+    Object.keys(r.signals || {}).forEach(function(tf){
+      var own = (r.verdicts || {})[tf];
+      out.push({k: rowKey(r), side: r.side, tf: tf, ans: own ? ansWord(own, r.signals[tf]) : ''});
+    });
+  });
+  return out.filter(function(d){ return d.tf === p.tf; }).concat(out.filter(function(d){ return d.tf !== p.tf; }));
+}
+function ptDivCell(p){
+  return ptDivs(p).map(function(d){
+    return '<button type="button" class="tag pdiv" data-k="' + calEsc(d.k) + '">' + (d.side === 'bullish' ? 'Bullish ' : 'Bearish ') +
+      calEsc(tfLabel(d.tf)) + (d.ans ? ' &middot; ' + calEsc(d.ans) : '') + '</button>'; }).join('') || '\u2014';
+}
+function openPattern(id){
+  showPg('patterns');
+  _pf = 'all'; _popen = id;
+  document.querySelectorAll('.sig-ftab[data-pf]').forEach(function(b){ b.classList.toggle('active', b.dataset.pf === 'all'); });
+  renderPatterns();
+  var el = document.querySelector('#ptB tr.row[data-id="' + id + '"]');
+  if(el && el.scrollIntoView) el.scrollIntoView({block:'start'});
+}
 /* Only the name carries colour: up for bullish, down for bearish, none for a triangle that has not broken. */
 function ptRow(r){
   var c = r.side === 'bullish' ? 'up' : r.side === 'bearish' ? 'dn' : '';
@@ -6434,6 +6490,7 @@ function ptRow(r){
     '<td><b>' + calEsc(ptBase(r)) + '</b></td><td>' + calEsc(tfLabel(r.tf)) + '</td>' +
     '<td class="pn">' + (c ? '<span class="' + c + '">' + calEsc(r.name) + '</span>' : calEsc(r.name)) + '</td>' +
     '<td data-l="State">' + calEsc(r.state) + '</td><td class="num" data-l="Now">' + calEsc(ptNow(r)) + '</td>' +
+    '<td data-l="Divergence">' + ptDivCell(r) + '</td>' +
     '<td class="num" data-l="Touches">' + r.n_touches + '</td></tr>';
 }
 /* tf, kind and captured too: ids are list positions, so the server checks the row is still this pattern. */
@@ -6443,7 +6500,7 @@ function ptSrc(r, narrow){
 }
 /* The divergence rows' viewer with the image only: a phone gets the narrow render, chosen when the row opens. */
 function ptDetail(r){
-  return '<tr class="det"><td colspan="6"><div class="detw"><div class="chartbig"><div class="cbox' +
+  return '<tr class="det"><td colspan="7"><div class="detw"><div class="chartbig"><div class="cbox' +
     (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '" id="ptBox">' + chartLoading(r) + '</div></div></div></td></tr>';
 }
 function renderPatterns(){
@@ -6486,9 +6543,11 @@ function loadPatterns(){
   var seq = ++ptListSeq;
   fetch('/patterns').then(function(r){ return r.json(); }).then(function(d){
     if(seq !== ptListSeq) return;                      /* a newer request was sent: its reply wins */
-    if(d.ts !== _pts) _popen = null;                   /* a new scan numbers its patterns afresh */
+    var fresh = d.ts !== _pts;
+    if(fresh) _popen = null;                           /* a new scan numbers its patterns afresh */
     _prows = d.rows || []; _pts = d.ts;
     renderPatterns();
+    if(fresh && hasScanned) renderAll(pendR);          /* the Scan rows' pattern chips */
   }).catch(function(){ if(seq === ptListSeq) document.getElementById('ptEmpty').textContent = 'The patterns could not be loaded. Is the app still running?'; });
 }
 function setPF(btn){
@@ -6502,7 +6561,11 @@ function ptToggle(t){
   var el = document.querySelector('#ptB tr.row[data-id="' + id + '"]');
   if(el) el.focus({preventScroll:true});
 }
-document.getElementById('ptB').addEventListener('click', function(e){ var t = e.target.closest('tr.row'); if(t) ptToggle(t); });
+document.getElementById('ptB').addEventListener('click', function(e){
+  var d = e.target.closest('.pdiv');
+  if(d){ openScanRow(d.dataset.k); return; }           /* the pattern's own row stays as it is */
+  var t = e.target.closest('tr.row'); if(t) ptToggle(t);
+});
 document.getElementById('ptB').addEventListener('keydown', function(e){
   if(e.target.matches('tr.row') && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); ptToggle(e.target); }
 });

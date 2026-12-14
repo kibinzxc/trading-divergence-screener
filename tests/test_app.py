@@ -652,7 +652,7 @@ class Page(unittest.TestCase):
             self.assertIn(want, page, want)
         head = re.search(r'<table id="ptT"[^>]*>\s*<thead>(.*?)</thead>', page, re.S).group(1)
         self.assertEqual(re.findall(r"<th[^>]*>([^<]+)</th>", head),
-                         ["Coin", "TF", "Pattern", "State", "Now", "Touches"])
+                         ["Coin", "TF", "Pattern", "State", "Now", "Divergence", "Touches"])
         for word in ("Stop", "Entry"):
             self.assertNotIn(word, page, word)
 
@@ -1102,6 +1102,65 @@ class PageLogic(unittest.TestCase):
         self.assertEqual(say("[]", "'2026-12-14T07:00:00+00:00'", "all"), "No patterns in the last scan.")
         self.assertEqual(say("[{id:0, pair:'B/USDT:USDT', tf:'4h', kind:'flag', side:'bullish', state:'forming', name:'Bull flag', n_touches:4, captured:1}]",
                              "'2026-12-14T07:00:00+00:00'", "line"), "No patterns match this filter.")
+
+    # One coin with a long on 1H and a short on 4H, and three patterns: two on that coin, one on another.
+    LINKS = ("(function(){ function mk(side, tf, v){ var r = row('AAA', v, 'x'); r.side = side; r.exchange = 'binance';"
+             " r.tfs = [tf]; r.primary_tf = tf; r.signals = {}; r.signals[tf] = row('AAA', v, 'x').signals['4h'];"
+             " r.verdicts = {}; r.verdicts[tf] = {verdict: v}; return r; }"
+             " pendR = [mk('bullish', '1h', 'enter'), mk('bearish', '4h', 'skip')]; hasScanned = true; _pts = 'x';"
+             " _prows = [{id:0, pair:'AAA/USDT:USDT', exchange:'binance', tf:'1h', kind:'support', side:'bearish', state:'broke out',"
+             "            name:'Diagonal support', n_touches:3, captured:9000, now:{break_ms:9000}},"
+             "           {id:1, pair:'AAA/USDT:USDT', exchange:'binance', tf:'4h', kind:'triangle', side:null, state:'forming',"
+             "            name:'Symmetrical triangle', n_touches:5, captured:9000, now:{progress:0.7}},"
+             "           {id:2, pair:'BBB/USDT:USDT', exchange:'binance', tf:'1h', kind:'flag', side:'bullish', state:'forming',"
+             "            name:'Bull flag', n_touches:4, captured:9000, now:{bars:6}}];"
+             " return %s; })()")
+
+    def test_scan_row_shows_its_coins_first_pattern_and_the_count(self):
+        h = self.js_value(self.LINKS % "[patChips(pendR[0]), patChips(pendR[1]), patChips({pair:'ZZZ/USDT:USDT', exchange:'binance'})]")
+        for chip in h[:2]:                                   # both sides of the coin carry it
+            self.assertIn('class="tag pchip" data-pid="0"', chip)
+            self.assertIn(">Diagonal support broke out 1H</button>", chip)
+            self.assertIn('<span class="tag">+1</span>', chip)
+            self.assertIn("title=", chip)                    # the Tags text for a diagonal support
+        self.assertEqual(h[2], "")
+
+    def test_a_pattern_on_another_exchange_is_not_this_rows(self):
+        self.assertEqual(self.js_value(self.LINKS % "patChips({pair:'AAA/USDT:USDT', exchange:'okx'})"), "")
+
+    def test_collapsed_row_and_tags_card_carry_the_chips(self):
+        row, card = self.js_value(self.LINKS % "[buildRow(pendR[0]), tagsCard(pendR[0])]")
+        self.assertIn('data-pid="0"', row)
+        self.assertNotIn('data-pid="1"', row)
+        self.assertIn('data-pid="0"', card)
+        self.assertIn('data-pid="1"', card)                  # the opened row lists every pattern
+        self.assertIn(">Symmetrical triangle forming 4H</button>", card)
+
+    def test_divergence_cell_lists_the_coins_divergences_own_timeframe_first(self):
+        d = self.js_value(self.LINKS % "[ptDivs(_prows[0]), ptDivs(_prows[1]), ptDivs(_prows[2])]")
+        self.assertEqual([(x["side"], x["tf"], x["ans"]) for x in d[0]], [("bullish", "1h", "Yes"), ("bearish", "4h", "No")])
+        self.assertEqual([(x["side"], x["tf"]) for x in d[1]], [("bearish", "4h"), ("bullish", "1h")])
+        self.assertEqual(d[0][0]["k"], "AAA/USDT:USDT|bullish")
+        self.assertEqual(d[2], [])
+        rows = self.js_value(self.LINKS % "[ptRow(_prows[0]), ptRow(_prows[2])]")
+        self.assertIn('<button type="button" class="tag pdiv" data-k="AAA/USDT:USDT|bullish">Bullish 1H &middot; Yes</button>', rows[0])
+        self.assertIn('data-k="AAA/USDT:USDT|bearish">Bearish 4H &middot; No</button>', rows[0])
+        self.assertIn('<td data-l="Divergence">\u2014</td>', rows[1])
+        self.assertTrue(rows[0].index('data-l="Now"') < rows[0].index('data-l="Divergence"') < rows[0].index('data-l="Touches"'))
+        for h in rows:
+            for word in ("Stop", "Entry", "stop", "entry"):
+                self.assertNotIn(word, h)
+
+    def test_a_chip_opens_that_pattern_on_the_patterns_tab(self):
+        got = self.js_value(self.LINKS % "(function(){ var shown; showPg = function(n){ shown = n; }; _pf = 'flag';"
+                                         " openPattern(1); return [shown, _pf, _popen]; })()")
+        self.assertEqual(got, ["patterns", "all", 1])
+
+    def test_a_divergence_opens_that_scan_row(self):
+        got = self.js_value(self.LINKS % "(function(){ var shown; showPg = function(n){ shown = n; }; showNo = false; af = 'bull';"
+                                         " openScanRow('AAA/USDT:USDT|bearish');"
+                                         " return [shown, openKey, af, showNo]; })()")
+        self.assertEqual(got, ["scan", "AAA/USDT:USDT|bearish", "all", True])    # a hidden No row is unfiltered and unfolded
 
     def test_an_older_patterns_reply_is_dropped(self):
         got = self.js_value("(function(){ var replies = [];"

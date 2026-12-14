@@ -189,7 +189,9 @@ serves both the API and a browser dashboard.
   of it, on its unbroken side) or broke out. Rows are ordered by what happened
   most recently: the latest break first, then the diagonals closest to their line,
   then the forming triangles furthest along and the youngest flags; a Now column
-  says which. Context only, not entry signals: in the
+  says which. The two tabs point at each other: a Scan row carries a chip for
+  its coin's pattern, which opens that pattern here, and a Divergence column here
+  names the coin's divergences with the Scan tab's answer and opens that row. Context only, not entry signals: in the
   pattern backtest the short setups beat random shorts on 1H but not on 4H, on
   about 60 days of 1H history, which is a lead and not a rule, so a row has no
   entry, stop or target. Clicking a row draws its chart from candles fetched

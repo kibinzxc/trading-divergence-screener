@@ -4782,7 +4782,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
 <div id="pg-patterns" class="page">
   <div class="sig-hdr">
     <div><div class="sig-ttl">Patterns &mdash; chart setups in the last scan</div>
-    <div class="sig-sub">Context only, not entry signals. In the backtest no pattern beat random entries dependably. See Tags for what each pattern looks like.</div></div>
+    <div class="sig-sub">Context only, not entry signals. In the backtest the short setups beat random shorts on 1H but not on 4H, on about 60 days of 1H history: a lead, not a rule. See Tags for what each pattern looks like.</div></div>
   </div>
   <div class="sig-filters">
     <button class="sig-ftab active" data-pf="all" onclick="setPF(this)">All</button>

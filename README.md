@@ -187,7 +187,8 @@ serves both the API and a browser dashboard.
   resistance lines the normal scan finds on 4H and 1H in the same pass, each
   forming, at the line, near the line (a diagonal's last close within 1.5 ATR
   of it, on its unbroken side) or broke out. Context only, not entry signals: in the
-  pattern backtest no pattern beat random entries dependably, so a row has no
+  pattern backtest the short setups beat random shorts on 1H but not on 4H, on
+  about 60 days of 1H history, which is a lead and not a rule, so a row has no
   entry, stop or target. Clicking a row draws its chart from candles fetched
   then, but frozen at capture: it ends on the candle the pattern was found on.
   The Tags page shows what each pattern looks like.

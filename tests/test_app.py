@@ -645,7 +645,7 @@ class Page(unittest.TestCase):
     def test_patterns_tab_is_context_only(self):
         page = re.search(r'<div id="pg-patterns".*?<div id="pg-calendar"', self.html, re.S).group(0)
         for want in ("Patterns &mdash; chart setups in the last scan",
-                     "Context only, not entry signals. In the backtest no pattern beat random entries dependably. "
+                     "Context only, not entry signals. In the backtest the short setups beat random shorts on 1H but not on 4H, on about 60 days of 1H history: a lead, not a rule. "
                      "See Tags for what each pattern looks like.",
                      'data-pf="all"', 'data-pf="flag"', 'data-pf="triangle"', 'data-pf="line"'):
             self.assertIn(want, page, want)

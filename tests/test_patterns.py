@@ -16,7 +16,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import macd_divergence_screener_v5 as m  # noqa: E402
-from tests.helpers import FLAG, FLAG_BREAK, RESIST, RESIST_BREAK, SUPPORT, TRIANGLE, flag_volume, zigzag_df  # noqa: E402
+from tests.helpers import (CLUSTER, FLAG, FLAG_BREAK, LATE_ANCHOR, RESIST, RESIST_BREAK, SUPPORT, TRIANGLE,  # noqa: E402
+                           flag_volume, zigzag_df)
 
 
 class Lines(unittest.TestCase):
@@ -28,7 +29,7 @@ class Lines(unittest.TestCase):
     def test_falling_line_through_three_highs(self):
         df = zigzag_df(RESIST)
         best = m.fit_lines(df, [10, 32, 54], upper=True, min_touches=3)[0]
-        self.assertEqual((best["a"], best["b"], best["touches"]), (10, 32, [10, 32, 54]))
+        self.assertEqual((best["a"], best["b"], best["touches"]), (10, 54, [10, 32, 54]))   # the pair farthest apart
         self.assertAlmostEqual(best["slope"], -0.3, places=2)
         self.assertAlmostEqual(m.line_at(best, 54), df["high"].iloc[54], delta=0.3)
 
@@ -65,14 +66,14 @@ def one(df, kind):
 class Diagonals(unittest.TestCase):
     def test_resistance_at_the_line(self):
         p = one(zigzag_df(RESIST), "resistance")
-        self.assertEqual((p["side"], p["state"], p["anchors"]), ("bearish", "at the line", (10, 32)))
+        self.assertEqual((p["side"], p["state"], p["anchors"]), ("bearish", "at the line", (10, 54)))
         self.assertEqual([b for b, _ in p["touches"]], [10, 32, 54])
         self.assertEqual(p["captured_bar"], 70)
         self.assertGreater(p["stop_ref"], p["break_level"])                     # a short's stop is above the line
 
     def test_resistance_broke_out(self):
         p = one(zigzag_df(RESIST_BREAK), "resistance")
-        self.assertEqual((p["side"], p["state"], p["anchors"]), ("bullish", "broke out", (10, 32)))
+        self.assertEqual((p["side"], p["state"], p["anchors"]), ("bullish", "broke out", (10, 54)))
         self.assertLess(p["stop_ref"], zigzag_df(RESIST_BREAK)["low"].iloc[63])  # under the last swing low
 
     def test_support_at_the_line(self):
@@ -91,10 +92,15 @@ class Diagonals(unittest.TestCase):
                     continue
                 self.assertGreaterEqual(abs(df["close"].iloc[-1] - p["stop_ref"]), 0.5 - 1e-9)
 
-    def test_anchors_do_not_move_as_candles_arrive(self):                  # no repaint
-        df = zigzag_df(RESIST_BREAK)
-        seen = {p["anchors"] for i in range(60, len(df)) for p in m.detect_patterns(df.iloc[:i + 1]) if p["kind"] == "resistance"}
-        self.assertEqual(seen, {(10, 32)})
+    def test_touches_only_grow_as_candles_arrive(self):                    # no repaint; anchors may move
+        # LATE_ANCHOR: 15, 25, 60 (anchors 15, 60) from bar 65, then 15, 25, 60, 95 (anchors 25, 95) from bar 103
+        for pts in (RESIST_BREAK, LATE_ANCHOR):
+            df = zigzag_df(pts)
+            seen = [[b for b, _ in p["touches"]] for i in range(60, len(df))
+                    for p in m.detect_patterns(df.iloc[:i + 1]) if p["kind"] == "resistance"]
+            self.assertTrue(seen, pts[-1])
+            for old, new in zip(seen, seen[1:]):
+                self.assertEqual(new[:len(old)], old, pts[-1])
 
     def test_same_candles_same_answer_with_or_without_given_pivots(self):
         df = zigzag_df(RESIST_BREAK)
@@ -113,7 +119,7 @@ class Diagonals(unittest.TestCase):
         # line through 80, 96, 112 is at price now (98.95 at bar 125)
         df = zigzag_df(RESIST_BREAK + [(80, 110), (88, 102), (96, 106), (104, 98), (112, 102), (118, 96), (125, 98.8)])
         p = one(df, "resistance")
-        self.assertEqual((p["side"], p["state"], p["anchors"]), ("bearish", "at the line", (80, 96)))
+        self.assertEqual((p["side"], p["state"], p["anchors"]), ("bearish", "at the line", (80, 112)))
         self.assertEqual([b for b, _ in p["touches"]], [80, 96, 112])
 
     def test_a_zero_atr_candle_is_not_a_break(self):
@@ -124,10 +130,10 @@ class Diagonals(unittest.TestCase):
         self.assertEqual((p["side"], p["state"]), ("bearish", "at the line"))
 
     def test_a_nearly_flat_top_is_not_a_diagonal(self):
-        # highs 110.0 / 109.9 / 109.8 at 10, 32, 54: falling 0.005 a candle, under flat_atr (0.05)
+        # highs 110.0 / 109.9 / 109.8 at 10, 32, 54: 0.27 ATR from bar 10 to 70, under line_flat_atr (1.0)
         df = zigzag_df([(0, 104), (10, 109.8), (20, 104), (32, 109.7), (42, 104), (54, 109.6), (63, 105), (70, 109.4)])
         self.assertNotIn("resistance", [k for k, _, _ in kinds(df)])
-        self.assertIn("resistance", [k for k, _, _ in kinds(df, rules={**m.PATTERN, "flat_atr": 0.0})])   # the slope rule is why
+        self.assertIn("resistance", [k for k, _, _ in kinds(df, rules={**m.PATTERN, "line_flat_atr": 0.0})])   # the slope rule is why
 
     def test_a_break_that_falls_back_inside_is_not_reported(self):
         # breaks the line (101.9 at 71) at 71, then closes back under it: 101.0 under 101.6, 99.0 under 101.3
@@ -140,6 +146,52 @@ class Diagonals(unittest.TestCase):
     def test_a_break_that_holds_two_candles_is_still_reported(self):
         for pts in (RESIST + [(71, 103), (73, 103.5)], [(b, 200 - p) for b, p in RESIST + [(71, 103), (73, 103.5)]]):
             self.assertEqual([s for _, _, s in kinds(zigzag_df(pts))], ["broke out"])
+
+    def drawn_from_first_touch(self, df, p):
+        a, b = p["anchors"]
+        high = df["high"].values
+        t0 = p["touches"][0][0]
+        self.assertEqual(p["lines"][0][0], t0)
+        self.assertAlmostEqual(p["lines"][0][1], high[a] + (high[b] - high[a]) / (b - a) * (t0 - a))
+
+    def test_a_line_starting_in_a_cluster_of_highs_is_found(self):
+        df = zigzag_df(CLUSTER)
+        p = one(df, "resistance")
+        self.assertEqual((p["side"], p["state"]), ("bearish", "at the line"))
+        self.assertEqual([b for b, _ in p["touches"]], [15, 25, 95])
+        self.drawn_from_first_touch(df, p)
+
+    def test_a_line_anchored_after_its_first_touch_is_drawn_from_the_first_touch(self):
+        df = zigzag_df(LATE_ANCHOR)
+        p = one(df, "resistance")
+        self.assertEqual(([b for b, _ in p["touches"]], p["anchors"]), ([15, 25, 60, 95], (25, 95)))
+        self.drawn_from_first_touch(df, p)
+        self.assertAlmostEqual(p["lines"][0][1], 120.4)                         # not the anchor's high, 119.6
+
+    def test_slope_is_judged_over_the_whole_line(self):
+        # highs at 10, 40, 70 falling t a candle; the frame ends at 90, 0.2 under the line
+        def frame(t):
+            h = lambda b: 120 - t * (b - 10)
+            return zigzag_df([(0, 115), (10, h(10) - 0.2), (25, 114), (40, h(40) - 0.2), (55, 113), (70, h(70) - 0.2),
+                              (80, 112), (90, h(90) - 0.4)])
+        self.assertIn(("resistance", "bearish", "at the line"), kinds(frame(0.04)))     # 3.2 ATR over 80 candles
+        self.assertNotIn("resistance", [k for k, _, _ in kinds(frame(0.01))])          # 0.8 ATR: a level
+        self.assertIn("resistance", [k for k, _, _ in kinds(frame(0.01), rules={**m.PATTERN, "line_flat_atr": 0.5})])
+
+    def test_near_the_line(self):
+        # RESIST's line is at 102.2 on bar 70; the close there 0.3, 1.0 and 2.0 under it (over, for the mirror)
+        for under, want in ((0.3, "at the line"), (1.0, "near the line"), (2.0, None)):
+            for mirror in (False, True):
+                pts = RESIST[:-1] + [(70, 102.2 - under)]
+                pts = [(b, 200 - q) for b, q in pts] if mirror else pts
+                kind, side = ("support", "bullish") if mirror else ("resistance", "bearish")
+                got = [p for p in m.detect_patterns(zigzag_df(pts)) if p["kind"] == kind]
+                if want is None:
+                    self.assertEqual(got, [], under)
+                    continue
+                self.assertEqual([(p["side"], p["state"]) for p in got], [(side, want)], (under, mirror))
+                p = got[0]
+                self.assertAlmostEqual(p["stop_ref"], p["break_level"] + (-0.5 if mirror else 0.5))   # as for at the line
 
     def test_tied_highs_make_no_line(self):                                # Review Focus 3
         df = zigzag_df([(0, 100), (80, 100)])                                   # dead flat: every high equal
@@ -298,7 +350,8 @@ class Flags(unittest.TestCase):
 
     def test_fixtures_do_not_bleed_into_each_other(self):
         self.assertEqual({k for k, _, _ in kinds(flag_df(FLAG))}, {"flag"})
-        self.assertEqual({k for k, _, _ in kinds(zigzag_df(TRIANGLE))}, {"triangle"})
+        # the triangle's top line (3 touches, 40 candles) is also a falling resistance, 1.2 ATR over the close
+        self.assertEqual(set(kinds(zigzag_df(TRIANGLE))), {("triangle", None, "forming"), ("resistance", "bearish", "near the line")})
         self.assertEqual({k for k, _, _ in kinds(zigzag_df(RESIST))}, {"resistance"})
         self.assertEqual({k for k, _, _ in kinds(zigzag_df(SUPPORT))}, {"support"})
 
@@ -454,6 +507,15 @@ class PatternReplay(unittest.TestCase):
         got = [(r["kind"], r["side"], r["state"]) for r in recs]
         self.assertEqual(got.count(("resistance", "bullish", "broke out")), 1)
         self.assertLessEqual(got.count(("resistance", "bearish", "at the line")), 1)
+
+    def test_near_the_line_is_its_own_row(self):
+        # RESIST comes within 1.5 ATR of its line on bar 69 and within 0.5 ATR on bar 70, then breaks out
+        recs = [r for r in m.pattern_replay(self.frame(RESIST_BREAK, 125), "4h") if r["kind"] == "resistance"]
+        got = [(r["state"], r["bar"] - 300) for r in recs]
+        self.assertEqual([s for s, _ in got], ["near the line", "at the line", "broke out"])
+        near = recs[0]
+        self.assertEqual(m.pattern_label(near), "resistance line, near the line, short")
+        self.assertIsNotNone(near["r2"])                                   # traded like at the line
 
     def test_breakout_that_runs_wins_2r(self):
         r = [r for r in m.pattern_replay(self.frame(RESIST_BREAK, 125), "4h") if r["state"] == "broke out"][0]

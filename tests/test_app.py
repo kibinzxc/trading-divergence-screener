@@ -1031,6 +1031,13 @@ class PageLogic(unittest.TestCase):
         self.assertEqual(pick("triangle"), [4])
         self.assertEqual(pick("line"), [2, 3])
 
+    def test_near_the_line_sorts_between_at_the_line_and_forming(self):
+        near = (self.PATS[:-1] + ", {id:5, pair:'FFF/USDT:USDT', tf:'1h', kind:'resistance', side:'bearish',"
+                " state:'near the line', name:'Diagonal resistance', n_touches:3, captured:9000}]")
+        pick = lambda f: self.js_value("ptPick(" + near + ", '" + f + "').map(function(r){ return r.id; })")
+        self.assertEqual(pick("all"), [2, 3, 5, 4, 1, 0])
+        self.assertEqual(pick("line"), [2, 3, 5])
+
     def test_pattern_row_colours_only_the_name_and_shows_pht(self):
         rows = self.js_value("(function(){ var p = " + self.PATS + "; p[0].captured = Date.UTC(2026, 11, 14, 7, 0);"
                              " return p.map(ptRow); })()", tz="America/New_York")

@@ -185,7 +185,8 @@ serves both the API and a browser dashboard.
   thin-coin filters are not replayed.
 - **Patterns tab** (`/patterns`): the flags, triangles and diagonal support /
   resistance lines the normal scan finds on 4H and 1H in the same pass, each
-  forming, at the line or broke out. Context only, not entry signals: in the
+  forming, at the line, near the line (a diagonal's last close within 1.5 ATR
+  of it, on its unbroken side) or broke out. Context only, not entry signals: in the
   pattern backtest no pattern beat random entries dependably, so a row has no
   entry, stop or target. Clicking a row draws its chart from candles fetched
   then, but frozen at capture: it ends on the candle the pattern was found on.

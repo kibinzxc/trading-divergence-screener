@@ -312,8 +312,9 @@ PATTERN = {
     "pivot": 5, "flag_pivot": 2,          # closed candles each side of a swing point
     "touch_atr": 0.3,                     # a swing point this close to a line touches it; also the break margin
     "near_atr": 0.5,                      # last close this close to a line = "at the line"
+    "watch_atr": 1.5,                     # farther, but this close on the unbroken side = "near the line" (diagonals)
     "lookback": 150, "min_touches": 3, "min_span": 30, "break_bars": 3,
-    "tri_min_touches": 5, "tri_window": (0.5, 0.9), "flat_atr": 0.05, "tri_flat_atr": 1.0,
+    "tri_min_touches": 5, "tri_window": (0.5, 0.9), "flat_atr": 0.05, "line_flat_atr": 1.0,
     "pole_atr": 3.0, "pole_bars": 10, "flag_bars": (5, 30), "flag_retrace": 0.5, "flag_parallel": 0.25,
     "stop_atr": 0.25, "min_risk_atr": 0.5,
 }
@@ -602,10 +603,11 @@ def fit_lines(df, pivots, upper, min_touches, rules=PATTERN, first=0):
     the mirror through lows. A bar whose ATR is not a positive finite number
     can neither touch nor pass the clean check, so a dead frame gives nothing.
 
-    Each line is {"a", "b", "pa", "pb", "slope", "touches"}; a and b are its
-    two EARLIEST touches, so a line found again from a later pivot pair is
-    not returned twice. Sorted best first: most touches, longest span, most
-    recent last touch.
+    Each line is {"a", "b", "pa", "pb", "slope", "touches"}, a and b the pivot
+    pair it was drawn through. Lines with the same touches are one line, kept
+    once: through the clean pair farthest apart (tie: the earliest a), so a is
+    not always the first touch. Sorted best first: most touches, longest span,
+    most recent last touch.
     """
     s = 1 if upper else -1
     vals = (df["high"] if upper else df["low"]).values
@@ -613,19 +615,26 @@ def fit_lines(df, pivots, upper, min_touches, rules=PATTERN, first=0):
     ok = np.isfinite(atr) & (atr > 0)
     tol = rules["touch_atr"] * np.where(ok, atr, 0.0)
     piv = sorted(p for p in pivots if p >= first)
-    out = []
+    pts = [(p, float(vals[p]), float(tol[p])) for p in piv if ok[p]]
+    pairs = {}                                          # touches -> [(a, b), ...]
     for i, a in enumerate(piv):
         for b in piv[i + 1:]:
+            pa, slope = float(vals[a]), float((vals[b] - vals[a]) / (b - a))
+            touches = tuple(p for p, v, t in pts if abs(v - (pa + slope * (p - a))) <= t)
+            if len(touches) >= min_touches:
+                pairs.setdefault(touches, []).append((a, b))
+    out = []
+    for touches, cands in pairs.items():
+        span = np.arange(touches[0], touches[-1] + 1)
+        if not ok[span].all():
+            continue
+        for a, b in sorted(cands, key=lambda ab: (ab[0] - ab[1], ab[0])):    # farthest apart first
             line = {"a": a, "b": b, "pa": float(vals[a]), "pb": float(vals[b]),
                     "slope": float((vals[b] - vals[a]) / (b - a))}
-            touches = [p for p in piv if ok[p] and abs(vals[p] - line_at(line, p)) <= tol[p]]
-            if len(touches) < min_touches or touches[:2] != [a, b]:
-                continue
-            span = np.arange(touches[0], touches[-1] + 1)
-            if not ok[span].all() or (s * (close[span] - line_at(line, span)) > tol[span]).any():
-                continue
-            line["touches"] = touches
-            out.append(line)
+            if not (s * (close[span] - line_at(line, span)) > tol[span]).any():
+                line["touches"] = list(touches)
+                out.append(line)
+                break
     out.sort(key=lambda l: (-len(l["touches"]), -(l["touches"][-1] - l["touches"][0]), -l["touches"][-1]))
     return out
 
@@ -672,21 +681,25 @@ def _min_risk(stop, close, a, bull, rules):
 
 def _diagonal(df, fits, opp, upper, rules):
     """Falling resistance among `fits`, the fit_lines() through the highs
-    (upper), or rising support among those through the lows, at the line or
-    just broken on df's last candle, else None. Falling (rising) means by
-    more than flat_atr x ATR a candle: a flatter line is a horizontal level,
-    not a diagonal. The best-ranked such line is reported; a dead or distant
-    line does not hide a live one, and neither does a broken line price has
-    closed back inside of. `opp` are the swing points on the other side, for
-    a breakout stop. A candle whose ATR is not a positive finite number can
-    be neither a break nor the capture candle."""
+    (upper), or rising support among those through the lows, at the line,
+    near the line or just broken on df's last candle, else None. Falling
+    (rising) means by more than line_flat_atr x ATR from the first touch to
+    the last candle, judged over the whole line as for a triangle's flat side:
+    a flatter line is a horizontal level, not a diagonal. At the line: the
+    last close within near_atr x ATR of it; near the line: farther, but within
+    watch_atr x ATR on its unbroken side. The best-ranked such line is
+    reported; a dead or distant line does not hide a live one, and neither
+    does a broken line price has closed back inside of. `opp` are the swing
+    points on the other side, for a breakout stop. A candle whose ATR is not a
+    positive finite number can be neither a break nor the capture candle."""
     s, last = (1 if upper else -1), len(df) - 1
     atr = df["atr"].values
     a = float(atr[last])
     if not (np.isfinite(a) and a > 0):
         return None
     lines = [l for l in fits if len(l["touches"]) >= rules["min_touches"]
-             and -s * l["slope"] > rules["flat_atr"] * a and l["touches"][-1] - l["touches"][0] >= rules["min_span"]]
+             and -s * l["slope"] * (last - l["touches"][0]) > rules["line_flat_atr"] * a
+             and l["touches"][-1] - l["touches"][0] >= rules["min_span"]]
     close = df["close"].values
     ext = df["low" if upper else "high"].values         # the side a breakout stop sits under (over)
     for line in lines:
@@ -702,8 +715,9 @@ def _diagonal(df, fits, opp, upper, rules):
             ref = ext[p] if p is not None else (ext[t[-1]:j].min() if upper else ext[t[-1]:j].max())
             stop = ref - s * rules["stop_atr"] * a
             break
-        if abs(close[last] - level) <= rules["near_atr"] * a:
-            bull, state = not upper, "at the line"
+        gap = s * (level - close[last])                 # > 0 on the unbroken side
+        if abs(gap) <= rules["near_atr"] * a or 0 < gap <= rules["watch_atr"] * a:
+            bull, state = not upper, "at the line" if abs(gap) <= rules["near_atr"] * a else "near the line"
             stop = level + s * rules["near_atr"] * a
             break
     else:
@@ -711,7 +725,7 @@ def _diagonal(df, fits, opp, upper, rules):
     stop = _min_risk(stop, close[last], a, bull, rules)
     vals = df["high" if upper else "low"].values
     return {"kind": "resistance" if upper else "support", "side": "bullish" if bull else "bearish",
-            "state": state, "sub": None, "lines": [(t[0], line["pa"], last, float(level))],
+            "state": state, "sub": None, "lines": [(t[0], float(line_at(line, t[0])), last, float(level))],
             "anchors": (line["a"], line["b"]), "touches": [(b, float(vals[b])) for b in t],
             "pole": None, "break_level": float(level), "stop_ref": float(stop), "captured_bar": last}
 
@@ -723,7 +737,7 @@ def _triangle(df, ups, downs, rules):
     lines sloping the same way (a wedge) or both flat are not a triangle, nor
     two lines that do not converge, nor two lines whose touches do not overlap
     in time (one ends before the other starts). A line is flat when it moves
-    at most tri_flat_atr x ATR from its first touch to the last candle, judged
+    at most line_flat_atr x ATR from its first touch to the last candle, judged
     over the whole line, not per candle. Shown only while the last candle (for a breakout, its break
     candle) is tri_window of the way from the earliest touch to the apex, and
     a breakout only while the last close is still beyond the broken line. Among the
@@ -737,7 +751,7 @@ def _triangle(df, ups, downs, rules):
     a = float(atr[last])
     if not (np.isfinite(a) and a > 0):
         return None
-    tol = rules["tri_flat_atr"] * a                     # a line's whole drift, first touch to last candle
+    tol = rules["line_flat_atr"] * a                    # a line's whole drift, first touch to last candle
     drift = lambda l: l["slope"] * (last - l["touches"][0])
     ups = [l for l in ups if drift(l) <= tol]
     downs = [l for l in downs if drift(l) >= -tol] if ups else []
@@ -793,7 +807,7 @@ def _triangle(df, ups, downs, rules):
 def _two_lines(df, u, d):
     """The lines, anchors and touches of a detection made of an upper line u and a lower line d."""
     last, high, low = len(df) - 1, df["high"].values, df["low"].values
-    return {"lines": [(l["touches"][0], l["pa"], last, float(line_at(l, last))) for l in (u, d)],
+    return {"lines": [(l["touches"][0], float(line_at(l, l["touches"][0])), last, float(line_at(l, last))) for l in (u, d)],
             "anchors": (u["a"], u["b"], d["a"], d["b"]),
             "touches": sorted([(b, float(high[b])) for b in u["touches"]] + [(b, float(low[b])) for b in d["touches"]])}
 
@@ -807,7 +821,7 @@ def _flags(df, fhi, flo, rules):
     a dead or failed flag does not hide an older live one. A breakout is judged on its break candle: the flag's
     length runs to it and its volume to the candle before it, so a break on
     the last allowed candle or on heavy volume stays reported. "Down or
-    flat" allows flat_atr x ATR per candle, as for diagonals. The cheap rules
+    flat" allows flat_atr x ATR per candle. The cheap rules
     (length, pole size, give-back, volume) run before any line is fitted. A
     bear flag is the same picture upside down. A flag's "pole" is (start bar,
     start price, end bar, end price): low then high for a bull flag, high then
@@ -3366,6 +3380,9 @@ Each row is one pattern in one state. A pattern is counted once, on the first ca
 appears in that state (the same lines seen again on later candles are not counted again).
 Rows can share candles (a triangle's top line with three touches is also a diagonal resistance),
 so rows must not be added together.
+A diagonal line can appear once in each of its states: near the line (the close within {PATTERN['watch_atr']} ATR of it,
+on its unbroken side), at the line (within {PATTERN['near_atr']} ATR) and broke out. Near the line and at the line
+are traded alike: short under a resistance line, long over a support line, stop {PATTERN['near_atr']} ATR beyond it.
 n = trades that finished. win1R% / win2R% = share of trades that ended above zero, and
 avg1R / avg2R = average result in R (R = the distance from entry to the stop actually used), when
 taking profit at 1 x or 2 x that distance, after fees. nofee2R = avg2R before fees. stop% = how far
@@ -4777,7 +4794,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
     <table id="ptT" style="display:none">
       <thead><tr>
         <th>Coin</th><th>TF</th><th>Pattern</th>
-        <th title="broke out: a candle closed beyond a line in the last 3 candles and price is still beyond it. at the line: the last close is within 0.5 ATR of a diagonal. forming: price is still inside the flag or triangle.">State</th>
+        <th title="broke out: a candle closed beyond a line in the last 3 candles and price is still beyond it. at the line: the last close is within 0.5 ATR of a diagonal. near the line: within 1.5 ATR of it, on its unbroken side. forming: price is still inside the flag or triangle.">State</th>
         <th title="Swing highs and lows on the lines.">Touches</th>
         <th title="When the candle the pattern was found on closed, Philippine time (PHT).">Captured</th>
       </tr></thead>
@@ -5094,7 +5111,7 @@ var TH = {chg:__MOVER_CHG__, vol:__MOVER_VOL__, rng:__MOVER_RNG__, edge:__MOVER_
           build:__MOVER_BUILD__, buildPos:__MOVER_BUILD_POS__,
           oiVol:__OI_VOL__, fundSpot:__FUND_SPOT__, fundCrowd:__FUND_CROWD__, fundSqueeze:__FUND_SQUEEZE__};
 var PT_ONLY = ' Context only, not an entry signal.';
-var PT_DIAG = ' On the Patterns tab it is at the line (the last close within 0.5 ATR of it) or broke out (a close beyond it in the last 3 candles, and still beyond it).' + PT_ONLY;
+var PT_DIAG = ' On the Patterns tab it is at the line (the last close within 0.5 ATR of it), near the line (the last close within 1.5 ATR of it, on its unbroken side) or broke out (a close beyond it in the last 3 candles, and still beyond it).' + PT_ONLY;
 var TIP = {
   'NEW LONGS':       'Price up + OI up: new money opening longs. A real trend if funding is not rich.',
   'NEW SHORTS':      'Price down + OI up: new money opening shorts. A real downtrend, or a squeeze being loaded.',
@@ -5129,8 +5146,8 @@ var TIP = {
   'ALSO ON':         'All-exchanges scan only. The same divergence, same side and timeframe, also fires on the named venue(s) within one bar of this one. Confirmation only: it adds no points. A venue that could not be fetched is simply not named.',
   'FLAG':            'A sharp move of 3 ATR within 10 candles (the pole), then 5 to 30 candles drifting against it or sideways between two near-parallel lines, giving back under half of the move, on lower average volume than the pole (counted up to the candle before any break). A bull flag follows a rise, a bear flag a fall. On the Patterns tab it is forming (price inside the flag) or broke out (a close above a bull flag\'s top line or below a bear flag\'s bottom line in the last 3 candles, and still beyond it).' + PT_ONLY,
   'TRIANGLE':        'Two lines closing in, with 5 touches or more between them, shown from halfway to nine tenths of the way to the point where they meet. A flat top makes it ascending, a flat bottom descending, neither symmetrical. On the Patterns tab it is forming (price inside the triangle) or broke out (a close beyond either line in the last 3 candles, and still beyond it).' + PT_ONLY,
-  'DIAGONAL RESISTANCE': 'A falling line through 3 swing highs or more, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG,
-  'DIAGONAL SUPPORT':    'A rising line through 3 swing lows or more, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG
+  'DIAGONAL RESISTANCE': 'A line through 3 swing highs or more, falling by more than 1 ATR from its first touch to the last candle, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG,
+  'DIAGONAL SUPPORT':    'A line through 3 swing lows or more, rising by more than 1 ATR from its first touch to the last candle, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG
 };
 function tip(k){ return TIP[k] ? ' title="' + TIP[k] + '"' : ''; }
 
@@ -6370,9 +6387,9 @@ function renderWelcome(){
 
 /* ── Patterns: the last scan's chart setups, context only ──────────────────── */
 var _pf = 'all', _prows = [], _pts = null, _popen = null, ptSeq = 0;
-var PT_RANK = {'broke out': 0, 'at the line': 1, 'forming': 2};
+var PT_RANK = {'broke out': 0, 'at the line': 1, 'near the line': 2, 'forming': 3};
 function ptBase(r){ return r.pair.split('/')[0]; }
-/* Pure: the rows a filter shows: broke out, then at the line, then forming; the latest capture first; coin A to Z. */
+/* Pure: the rows a filter shows: broke out, at the line, near the line, then forming; the latest capture first; coin A to Z. */
 function ptPick(rows, f){
   return rows.filter(function(r){ return f === 'all' || r.kind === f || (f === 'line' && (r.kind === 'resistance' || r.kind === 'support')); })
     .sort(function(a, b){ return PT_RANK[a.state] - PT_RANK[b.state] || b.captured - a.captured || ptBase(a).localeCompare(ptBase(b)); });

@@ -77,6 +77,8 @@ real candles.
   - `broke out`: a close beyond the line by more than `0.3 x ATR` within the last 3
     candles, and none before that since the last touch.
   - `at the line`: the last close is within `0.5 x ATR` of the line, not broken.
+  - `near the line`: diagonals only, the last close farther than that but within
+    `1.5 x ATR` (`watch_atr`) on the unbroken side; side and stop as for `at the line`.
   - `forming`: flags and triangles only, price inside the pattern.
 - **Side:** bullish when the expected or actual break is upward, bearish when downward.
 
@@ -86,6 +88,8 @@ real candles.
   rejection is expected) or `broke out` (bullish).
 - **Diagonal support.** A rising line with at least 3 touching swing lows, same span and
   clean rule. `at the line` (bullish) or `broke out` downward (bearish).
+  Falling (rising) means by more than `1 x ATR` (`line_flat_atr`) from the first touch to
+  the last candle, judged over the whole line as for a triangle's flat side.
 - **Triangle.** An upper line through at least 2 swing highs and a lower line through at
   least 2 swing lows, at least 5 touches in total. The upper line falls or is flat, the
   lower line rises or is flat, and they are not both flat, so they meet ahead of price
@@ -111,6 +115,9 @@ touches to it. "No repaint" means two things: the same candles always give the s
 answer, and a line reported on one scan keeps its anchors on the next for as long as it
 still qualifies. A line stops being reported when it breaks and the break is more than
 3 candles old, or when its first anchor leaves the 150-candle look-back.
+Superseded: lines with the same touches are one line, anchored on the pair farthest apart,
+because the earliest pair can be too flat to reach a later touch; anchors may move, the
+touch list of an unbroken line only grows.
 
 ### What a detection is
 `detect_patterns(df, rules=PATTERN)` returns a list of dicts, one per pattern found on
@@ -215,7 +222,7 @@ The owner saw the phase 1 numbers (no pattern beat same-side random entries depe
 and chose a tab that shows the setups as context, to judge by eye. Plan:
 `docs/superpowers/plans/2026-12-14-patterns-tab.md`.
 - Before the tab: a triangle line counts as flat only when it moves at most
-  `tri_flat_atr` (1.0) x ATR over its whole drawn length, because the per-candle rule let
+  `line_flat_atr` (1.0) x ATR over its whole drawn length, because the per-candle rule let
   wedges through as ascending / descending triangles. The backtest is rerun after it.
 - A "Patterns" tab beside Movers and Calendar. The scan runs `detect_patterns` on the 4H
   and 1H frames it already fetches, for coins passing the $70M / week gate. All four

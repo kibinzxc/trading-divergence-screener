@@ -210,16 +210,22 @@ The two samples the owner was shown are on the sketch page linked above.
   stacking under the text on a phone.
 - Test: every tag in the list above has a sample on the Tags page, and no other tag does.
 
-## Phase 2 outline (not planned yet)
+## Phase 2 design: the Patterns tab (context only)
+The owner saw the phase 1 numbers (no pattern beat same-side random entries dependably)
+and chose a tab that shows the setups as context, to judge by eye. Plan:
+`docs/superpowers/plans/2026-12-14-patterns-tab.md`.
+- Before the tab: a triangle line counts as flat only when it moves at most
+  `tri_flat_atr` (1.0) x ATR over its whole drawn length, because the per-candle rule let
+  wedges through as ascending / descending triangles. The backtest is rerun after it.
 - A "Patterns" tab beside Movers and Calendar. The scan runs `detect_patterns` on the 4H
-  and 1H frames it already fetches, for coins passing the $70M / week gate.
-- One row per coin, pattern and timeframe: coin, TF, pattern, side, state, break level,
-  stop reference, touches, captured time. Clicking a row opens the frozen chart.
+  and 1H frames it already fetches, for coins passing the $70M / week gate. All four
+  patterns are shown.
+- One row per detection: coin, TF, pattern, state, touches, captured time. Clicking a row
+  opens the frozen chart (ends on the capture candle; the line's price is labelled).
+- No entry, stop, target, verdict or odds anywhere on the tab or its chart (builder's
+  call, from the numbers). The tab says so in one sentence.
 - Each pattern name gets a Tags page entry with a sample chart, like the others.
-- Wording and any odds shown come from the phase 1 numbers. Patterns the owner drops are
-  not scanned.
-- Pattern names may also appear as context tags on divergence rows; they never change an
-  answer.
+- Not built: pattern names as tags on divergence rows; tracking a pattern across scans.
 
 ## Left to the builder
 - The line search itself (which pivot pairs to try, how to keep it fast).

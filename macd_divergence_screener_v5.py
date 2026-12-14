@@ -4776,7 +4776,6 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
     <div class="picks" id="briefPicks" style="display:none">
       <span class="lbl" id="briefLbl"></span>
       <div class="picks" id="picks"></div>
-      <span class="calm">Passing the checklist is not a prediction: the backtest has not shown an edge yet, so size accordingly.</span>
     </div>
   </section>
   <section class="scan-sec">

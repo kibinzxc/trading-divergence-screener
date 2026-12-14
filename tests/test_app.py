@@ -861,7 +861,6 @@ class Page(unittest.TestCase):
     def test_brief_and_fold(self):
         for want in ('id="briefH"', 'id="briefState"', 'id="picks"', "function renderBrief",
                      "Worth a look", "Closest to qualifying", "No trade is a fine answer",
-                     "the backtest has not shown an edge yet",
                      '<button class="fold" id="fold"', "that did not pass, newest first",
                      # rows open with click, Enter or Space
                      'tabindex="0"', "e.key === 'Enter' || e.key === ' '",

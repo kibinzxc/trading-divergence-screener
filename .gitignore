@@ -6,6 +6,7 @@ scan_state.json
 movers_state.json
 calendar_state.json
 mentor_picks.json
+pattern_samples/
 
 # python
 __pycache__/

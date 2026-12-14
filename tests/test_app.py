@@ -12,7 +12,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import macd_divergence_screener_v5 as m  # noqa: E402
-from tests.helpers import LONG, wave_df  # noqa: E402
+from tests.helpers import LONG, RESIST_BREAK, wave_df, zigzag_df  # noqa: E402
 
 
 class Routes(unittest.TestCase):
@@ -41,16 +41,71 @@ class Routes(unittest.TestCase):
         finally:
             m._state.update({"results": [], "ts": None, "meta": {}})
 
+    def test_patterns_returns_rows_without_their_geometry(self):
+        row = {"id": 0, "pair": "ENS/USDT:USDT", "tf": "4h", "kind": "flag", "captured": 5, "name": "Bull flag", "geom": {"at": 1}}
+        m._state.update({"patterns": [row], "ts": None})
+        try:
+            d = self.c.get("/patterns").get_json()
+            self.assertEqual(d, {"rows": [{k: v for k, v in row.items() if k != "geom"}], "ts": None})
+            gone = {"error": "This pattern is not in the last scan any more. Scan again."}
+            ok = {"id": 0, "pair": "ENS/USDT:USDT", "tf": "4h", "kind": "flag", "captured": 5}
+            for q in (dict(ok, id=99), dict(ok, pair="BTC/USDT:USDT"), dict(ok, id="x"), dict(ok, id="²"),
+                      dict(ok, id="-1"), dict(ok, tf="1h"), dict(ok, kind="triangle"), dict(ok, captured=6),
+                      {"id": 0, "pair": "ENS/USDT:USDT"}):
+                r = self.c.get("/pattern_chart", query_string=q)
+                self.assertEqual((r.status_code, r.get_json()), (404, gone), q)
+        finally:
+            m._state["patterns"] = []
+
+    def test_pattern_chart_refuses_another_pattern_of_the_same_coin(self):
+        """After a newer scan the old page's id can name another pattern of the same coin: not served."""
+        df = zigzag_df(RESIST_BREAK)
+        pat = [p for p in m.detect_patterns(df) if p["kind"] == "resistance"][0]
+        old = dict(m.pattern_row(df, pat, "ENS/USDT:USDT", "binance", "4h"), id=0)
+        new = dict(old, kind="support", name="Diagonal support", captured=old["captured"] + 4 * 3600_000)
+        fetch, m._fetch_frame = m._fetch_frame, lambda exid, pair, tf: df[["open", "high", "low", "close", "volume"]]
+        m._state["patterns"] = [new]
+        m._frames.clear()
+        try:
+            r = self.c.get("/pattern_chart", query_string={k: old[k] for k in ("id", "pair", "tf", "kind", "captured")})
+            self.assertEqual((r.status_code, r.get_json()),
+                             (404, {"error": "This pattern is not in the last scan any more. Scan again."}))
+        finally:
+            m._fetch_frame = fetch
+            m._frames.clear()
+            m._state["patterns"] = []
+
+    def test_pattern_chart_is_drawn_on_fresh_candles(self):
+        df = zigzag_df(RESIST_BREAK)
+        pat = [p for p in m.detect_patterns(df) if p["kind"] == "resistance"][0]
+        row = dict(m.pattern_row(df, pat, "ENS/USDT:USDT", "binance", "4h"), id=0)
+        frames = [df[["open", "high", "low", "close", "volume"]]]
+        fetch, m._fetch_frame = m._fetch_frame, lambda exid, pair, tf: frames[0]
+        m._state["patterns"], q = [row], {k: row[k] for k in ("id", "pair", "tf", "kind", "captured")}
+        m._frames.clear()
+        try:
+            r = self.c.get("/pattern_chart", query_string=q)
+            self.assertEqual((r.status_code, r.mimetype, r.data[:4]), (200, "image/png", b"\x89PNG"))
+            frames[0] = frames[0].iloc[60:]                 # the fresh candles no longer reach the first touch
+            m._frames.clear()
+            r = self.c.get("/pattern_chart", query_string=dict(q, w="narrow"))
+            self.assertEqual((r.status_code, r.get_json()),
+                             (502, {"error": "This pattern's candles are no longer in the chart's range. Scan again."}))
+        finally:
+            m._fetch_frame = fetch
+            m._frames.clear()
+            m._state["patterns"] = []
+
 
 class SavedState(unittest.TestCase):
     def setUp(self):
         self._orig = m.STATE_FILE
         m.STATE_FILE = os.path.join(tempfile.mkdtemp(), "scan_state.json")
-        m._state.update({"results": [], "ts": None, "meta": {}})
+        m._state.update({"results": [], "ts": None, "meta": {}, "patterns": []})
 
     def tearDown(self):
         m.STATE_FILE = self._orig
-        m._state.update({"results": [], "ts": None, "meta": {}})
+        m._state.update({"results": [], "ts": None, "meta": {}, "patterns": []})
 
     def write(self, data):
         with open(m.STATE_FILE, "w") as f:
@@ -65,13 +120,23 @@ class SavedState(unittest.TestCase):
     def test_row_state_round_trips(self):
         self.write({"results": [{"pair": "X", "tfs": ["4h"]}],
                     "ts": "2026-11-19T00:00:00+00:00", "meta": {"tfs": ["4h", "1h"], "v": m.STATE_VERSION}})
+        m._state["patterns"] = [{"id": 0, "pair": "STALE"}]
         m.load_state()
         self.assertEqual(m._state["results"], [{"pair": "X", "tfs": ["4h"]}])
         m.save_state()
         with open(m.STATE_FILE) as f:
             saved = json.load(f)
-        self.assertEqual(sorted(saved), ["meta", "results", "ts"])
+        self.assertEqual(sorted(saved), ["meta", "patterns", "results", "ts"])
         self.assertEqual(saved["meta"]["v"], 5)
+        self.assertEqual(m._state["patterns"], [])           # a file from before patterns has none
+
+    def test_pattern_rows_round_trip(self):
+        rows = [{"id": 0, "pair": "X", "geom": {"break_level": [2.0, 1.0], "pole": None}}]
+        m._state.update({"patterns": rows, "meta": {"v": m.STATE_VERSION}})
+        m.save_state()
+        m._state["patterns"] = []
+        m.load_state()
+        self.assertEqual(m._state["patterns"], rows)
 
     def test_state_from_before_the_bar_times_is_ignored(self):
         self.write({"results": [{"pair": "X", "tfs": ["4h"]}],
@@ -571,11 +636,32 @@ class Page(unittest.TestCase):
     def setUp(self):
         self.html = m.app.test_client().get("/").get_data(as_text=True)
 
-    def test_five_pages(self):
+    def test_six_pages(self):
         self.assertEqual(re.findall(r'class="nav-btn[^"]*" data-pg="(\w+)"', self.html),
-                         ["scan", "movers", "calendar", "tags", "learn"])
+                         ["scan", "movers", "patterns", "calendar", "tags", "learn"])
         self.assertEqual(sorted(re.findall(r'<div id="pg-(\w+)"', self.html)),
-                         ["calendar", "learn", "movers", "scan", "tags"])
+                         ["calendar", "learn", "movers", "patterns", "scan", "tags"])
+
+    def test_patterns_tab_is_context_only(self):
+        page = re.search(r'<div id="pg-patterns".*?<div id="pg-calendar"', self.html, re.S).group(0)
+        for want in ("Patterns &mdash; chart setups in the last scan",
+                     "Context only, not entry signals. In the backtest the short setups beat random shorts on 1H but not on 4H, on about 60 days of 1H history: a lead, not a rule. "
+                     "See Tags for what each pattern looks like.",
+                     'data-pf="all"', 'data-pf="flag"', 'data-pf="triangle"', 'data-pf="line"'):
+            self.assertIn(want, page, want)
+        head = re.search(r'<table id="ptT"[^>]*>\s*<thead>(.*?)</thead>', page, re.S).group(1)
+        self.assertEqual(re.findall(r"<th[^>]*>([^<]+)</th>", head),
+                         ["Coin", "TF", "Pattern", "State", "Touches", "Captured"])
+        for word in ("Stop", "Entry"):
+            self.assertNotIn(word, page, word)
+
+    def test_tags_page_lists_the_chart_patterns(self):
+        groups = re.search(r"var TAG_GROUPS = \[(.*?)\n\];", self.html, re.S).group(1)
+        line = [l for l in groups.splitlines() if "Chart patterns" in l][0]
+        self.assertIn("['FLAG','TRIANGLE','DIAGONAL RESISTANCE','DIAGONAL SUPPORT']", line)
+        tip = re.search(r"var TIP = \{(.*?)\n\};", self.html, re.S).group(1)
+        for k in ("FLAG", "TRIANGLE", "DIAGONAL RESISTANCE", "DIAGONAL SUPPORT"):
+            self.assertIn("'" + k + "':", tip, k)
 
     def test_oi_column_and_tags_page(self):
         for want in ('data-sort="oi"', "function oiCell", 'id="tagsBody"', 'colspan="8"'):
@@ -604,6 +690,10 @@ class Page(unittest.TestCase):
         for text in (self.html, readme):
             self.assertNotIn("usually have", text)
             self.assertNotIn("22-29%", text)
+
+    def test_tags_page_rows_hold_a_sample(self):
+        for want in ("function tagSample(", "var TAG_SAMPLES", ".rule-s", "Example, made-up data"):
+            self.assertIn(want, self.html, want)
 
     def test_chart_enlarges_in_the_page_not_a_new_tab(self):
         for want in ('<dialog id="zoom"', "function zoomChart", 'onclick="return zoomChart(this.href, this.dataset.cap)"', 'id="zoomCap"', "dialog.zoom{margin:auto"):
@@ -766,11 +856,56 @@ class PageLogic(unittest.TestCase):
     def js_value(self, expr, tz=None):
         path = os.path.join(tempfile.mkdtemp(), "page.js")
         with open(path, "w", encoding="utf-8") as f:
-            f.write(self.js + "\nprocess.stdout.write(JSON.stringify(" + expr + "));")
+            # a promise is waited for, so replies arriving out of order can be tested
+            f.write(self.js + "\nPromise.resolve(" + expr + ").then(function(v){ process.stdout.write(JSON.stringify(v)); });")
         out = subprocess.run(["node", path], capture_output=True, text=True, encoding="utf-8", timeout=60,
                              env=dict(os.environ, TZ=tz) if tz else None)
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
+
+    def test_every_chart_shaped_tag_has_a_sample_and_no_other(self):
+        want = ['VOLUME SPIKE', 'RANGE EXPANSION', 'BIG MOVE', 'AT RANGE HIGH', 'ABOVE 7D HIGH', 'AT RANGE LOW',
+                'BELOW 7D LOW', 'BUILDING', 'BUILDING AT HIGHS', 'TRIPLE', 'W-PATTERN', 'ZERO-LINE CROSS',
+                'NEW LONGS', 'NEW SHORTS', 'SHORT COVERING', 'CAPITULATION',
+                'FLAG', 'TRIANGLE', 'DIAGONAL RESISTANCE', 'DIAGONAL SUPPORT']
+        self.assertEqual(self.js_value("TAG_SAMPLES"), want)
+        svgs = self.js_value("TAG_SAMPLES.map(tagSample)")
+        for k, s in zip(want, svgs):
+            self.assertTrue(s.startswith("<svg") and 'role="img"' in s and "aria-label=" in s, k)
+        self.assertEqual(self.js_value("[tagSample('MACRO'), tagSample('ALSO ON'), tagSample('WITH TREND')]"), ["", "", ""])
+
+    def test_sample_numbers_meet_the_real_thresholds(self):
+        f = self.js_value("{th: TH, b: tagSampleData('BUILDING').facts, bh: tagSampleData('BUILDING AT HIGHS').facts,"
+                          " vs: tagSampleData('VOLUME SPIKE').facts, bm: tagSampleData('BIG MOVE').facts}")
+        self.assertGreaterEqual(f["b"]["vol3_mult"], f["th"]["build"])
+        self.assertLess(f["b"]["pos_in_20d"], f["th"]["buildPos"])
+        self.assertGreaterEqual(f["bh"]["vol3_mult"], f["th"]["build"])
+        self.assertGreaterEqual(f["bh"]["pos_in_20d"], f["th"]["buildPos"])
+        self.assertGreaterEqual(f["vs"]["vol_mult"], f["th"]["vol"])
+        self.assertGreaterEqual(f["bm"]["chg_pct"], f["th"]["chg"])
+
+    def test_divergence_samples_meet_the_detector_rules(self):
+        # consecutive troughs 8 to 80 bars apart; price lower and MACD higher at each
+        tags = ['TRIPLE', 'W-PATTERN', 'ZERO-LINE CROSS']
+        for k, d in zip(tags, self.js_value("['TRIPLE', 'W-PATTERN', 'ZERO-LINE CROSS'].map(tagSampleData)")):
+            m = d["marks"]
+            self.assertTrue(all(8 <= b - a <= 80 for a, b in zip(m, m[1:])), (k, m))
+            self.assertTrue(all(d["price"][b] < d["price"][a] and d["macd"][b] > d["macd"][a]
+                                for a, b in zip(m, m[1:])), k)
+
+    def test_the_other_mover_samples_meet_their_rules_too(self):
+        f = self.js_value("(function(){ var o = {}; TAG_SAMPLES.slice(0, 7).forEach(function(k){"
+                          " o[k] = tagSampleData(k).facts; }); return o; })()")
+        th = self.js_value("TH")
+        self.assertGreaterEqual(f["RANGE EXPANSION"]["range_mult"], th["rng"])
+        self.assertTrue(0 < f["AT RANGE HIGH"]["to_r_hi_pct"] <= th["edge"], f["AT RANGE HIGH"])
+        self.assertLessEqual(f["ABOVE 7D HIGH"]["to_r_hi_pct"], 0)
+        self.assertTrue(0 < f["AT RANGE LOW"]["to_r_lo_pct"] <= th["edge"], f["AT RANGE LOW"])
+        self.assertLessEqual(f["BELOW 7D LOW"]["to_r_lo_pct"], 0)
+        # a BUILDING coin is quiet: none of the three mover triggers fires on it
+        for q in self.js_value("['BUILDING', 'BUILDING AT HIGHS'].map(function(k){ var d = tagSampleData(k);"
+                               " return moverFacts(d.candles, d.vols); })"):
+            self.assertTrue(q["vol_mult"] < th["vol"] and q["range_mult"] < th["rng"] and q["chg_pct"] < th["chg"], q)
 
     def test_tag_family_comes_from_the_tags_page_groups(self):
         got = self.js_value("[tag('TRIPLE'), tag('CAPITULATION'), tag('HIGH OI/VOL'), tag('BIG MOVE'), "
@@ -882,6 +1017,87 @@ class PageLogic(unittest.TestCase):
         self.assertEqual(say("[{base:'M', score:5, flags:['VOLUME SPIKE']}]", "hi"), "No pairs match this filter.")
         self.assertEqual(say("[{base:'M', score:5, flags:['VOLUME SPIKE']}]", "build"), "No pairs match this filter.")
         self.assertEqual(say("[]", "all"), "No movers scan yet - hit Scan Movers.")
+
+    PATS = ("[{id:0, pair:'BBB/USDT:USDT', tf:'4h', kind:'flag', side:'bullish', state:'forming', name:'Bull flag', n_touches:4, captured:3000},"
+            " {id:1, pair:'AAA/USDT:USDT', tf:'1h', kind:'flag', side:'bearish', state:'forming', name:'Bear flag', n_touches:5, captured:3000},"
+            " {id:2, pair:'CCC/USDT:USDT', tf:'4h', kind:'resistance', side:'bullish', state:'broke out', name:'Diagonal resistance', n_touches:3, captured:1000},"
+            " {id:3, pair:'DDD/USDT:USDT', tf:'4h', kind:'support', side:'bullish', state:'at the line', name:'Diagonal support', n_touches:3, captured:5000},"
+            " {id:4, pair:'EEE/USDT:USDT', tf:'1h', kind:'triangle', side:null, state:'forming', name:'Symmetrical triangle', n_touches:5, captured:4000}]")
+
+    def test_pattern_rows_order_and_filters(self):
+        pick = lambda f: self.js_value("ptPick(" + self.PATS + ", '" + f + "').map(function(r){ return r.id; })")
+        self.assertEqual(pick("all"), [2, 3, 4, 1, 0])     # broke out, at the line, forming; newest; coin A to Z
+        self.assertEqual(pick("flag"), [1, 0])
+        self.assertEqual(pick("triangle"), [4])
+        self.assertEqual(pick("line"), [2, 3])
+
+    def test_near_the_line_sorts_between_at_the_line_and_forming(self):
+        near = (self.PATS[:-1] + ", {id:5, pair:'FFF/USDT:USDT', tf:'1h', kind:'resistance', side:'bearish',"
+                " state:'near the line', name:'Diagonal resistance', n_touches:3, captured:9000}]")
+        pick = lambda f: self.js_value("ptPick(" + near + ", '" + f + "').map(function(r){ return r.id; })")
+        self.assertEqual(pick("all"), [2, 3, 5, 4, 1, 0])
+        self.assertEqual(pick("line"), [2, 3, 5])
+
+    def test_pattern_row_colours_only_the_name_and_shows_pht(self):
+        rows = self.js_value("(function(){ var p = " + self.PATS + "; p[0].captured = Date.UTC(2026, 11, 14, 7, 0);"
+                             " return p.map(ptRow); })()", tz="America/New_York")
+        self.assertIn('<span class="up">Bull flag</span>', rows[0])
+        self.assertIn('<span class="dn">Bear flag</span>', rows[1])
+        self.assertIn('<td class="pn">Symmetrical triangle</td>', rows[4])
+        self.assertIn("Dec 14, 3:00 PM", rows[0])
+        self.assertEqual(sum(h.count('class="up"') + h.count('class="dn"') for h in rows), 4)
+        for h in rows:
+            for word in ("Stop", "Entry", "stop", "entry"):
+                self.assertNotIn(word, h)
+
+    def test_pattern_chart_address_and_empty_states(self):
+        self.assertEqual(self.js_value("[ptSrc({id:3, pair:'DDD/USDT:USDT', tf:'4h', kind:'support', captured:5000}, true),"
+                                       " ptSrc({id:0, pair:'B/USDT:USDT', tf:'1h', kind:'flag', captured:7}, false)]"),
+                         ["/pattern_chart?id=3&pair=DDD%2FUSDT%3AUSDT&tf=4h&kind=support&captured=5000&w=narrow",
+                          "/pattern_chart?id=0&pair=B%2FUSDT%3AUSDT&tf=1h&kind=flag&captured=7"])
+        say = lambda rows, ts, f: self.js_value("(_prows = " + rows + ", _pts = " + ts + ", _pf = '" + f + "', renderPatterns(), els.ptEmpty.textContent)")
+        self.assertEqual(say("[]", "null", "all"), "No scan yet. Run a scan on the Scan tab; patterns are found in the same pass.")
+        self.assertEqual(say("[]", "'2026-12-14T07:00:00+00:00'", "all"), "No patterns in the last scan.")
+        self.assertEqual(say("[{id:0, pair:'B/USDT:USDT', tf:'4h', kind:'flag', side:'bullish', state:'forming', name:'Bull flag', n_touches:4, captured:1}]",
+                             "'2026-12-14T07:00:00+00:00'", "line"), "No patterns match this filter.")
+
+    def test_an_older_patterns_reply_is_dropped(self):
+        got = self.js_value("(function(){ var replies = [];"
+                            " fetch = function(){ return new Promise(function(ok){ replies.push(ok); }); };"
+                            " var reply = function(ts){ return {json: function(){ return {rows: [{id: 0, pair: ts + '/USDT:USDT'}], ts: ts}; }}; };"
+                            " loadPatterns(); loadPatterns();"
+                            " replies[1](reply('NEW'));"
+                            " return new Promise(function(done){ setTimeout(function(){ replies[0](reply('OLD'));"
+                            " setTimeout(function(){ done([_pts, _prows[0].pair]); }, 0); }, 0); }); })()")
+        self.assertEqual(got, ["NEW", "NEW/USDT:USDT"])
+
+    def test_pattern_samples_meet_the_scanner_rules(self):
+        names = ['FLAG', 'TRIANGLE', 'DIAGONAL RESISTANCE', 'DIAGONAL SUPPORT']
+        d = dict(zip(names, self.js_value(json.dumps(names) + ".map(tagSampleData)")))
+        at = lambda l, i: l[1] + (l[3] - l[1]) * (i - l[0]) / (l[2] - l[0])
+        for k, s in d.items():
+            self.assertTrue(s["rings"], k)
+            for i, p in s["rings"]:      # every ring sits on a line
+                self.assertTrue(any(abs(at(l, i) - p) < 1e-9 for l in s["lines"]), (k, i))
+        cs = d["FLAG"]["candles"]
+        p0, lo, p1, hi = d["FLAG"]["pole"]
+        rng = sum(c["h"] - c["l"] for c in cs) / len(cs)
+        self.assertTrue(p1 - p0 <= 10 and hi - lo >= 3 * rng)                       # 3 ATR within 10 candles
+        self.assertTrue(5 <= len(cs) - 1 - p1 <= 30)                                  # then 5 to 30 candles
+        self.assertLess(hi - min(c["l"] for c in cs[p1:]), 0.5 * (hi - lo))          # giving back under half
+        tri = d["TRIANGLE"]
+        self.assertEqual(len(tri["rings"]), 5)
+        (a1, p1_, b1, q1, _), (a2, p2, b2, q2, _) = tri["lines"]
+        s1, s2 = (q1 - p1_) / (b1 - a1), (q2 - p2) / (b2 - a2)
+        apex = a1 + (at(tri["lines"][1], a1) - p1_) / (s1 - s2)
+        t0, last = min(i for i, _ in tri["rings"]), len(tri["candles"]) - 1
+        self.assertTrue(0.5 <= (last - t0) / (apex - t0) <= 0.9, (last, t0, apex))
+        for k, upper in (("DIAGONAL RESISTANCE", True), ("DIAGONAL SUPPORT", False)):
+            s, line = d[k], d[k]["lines"][0]
+            t = [i for i, _ in s["rings"]]
+            self.assertTrue(len(t) == 3 and t[-1] - t[0] >= 30, k)
+            for i in range(t[0], t[-1] + 1):                                          # no close beyond it
+                self.assertTrue((s["candles"][i]["c"] <= at(line, i)) if upper else (s["candles"][i]["c"] >= at(line, i)), (k, i))
 
 
 def real_rows():

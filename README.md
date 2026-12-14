@@ -183,6 +183,15 @@ serves both the API and a browser dashboard.
   as likely as a 5% down day. These tags carry no entry, stop or target.
   Limits: only coins liquid today (survivorship), Binance only, the scan's
   thin-coin filters are not replayed.
+- **Patterns tab** (`/patterns`): the flags, triangles and diagonal support /
+  resistance lines the normal scan finds on 4H and 1H in the same pass, each
+  forming, at the line, near the line (a diagonal's last close within 1.5 ATR
+  of it, on its unbroken side) or broke out. Context only, not entry signals: in the
+  pattern backtest the short setups beat random shorts on 1H but not on 4H, on
+  about 60 days of 1H history, which is a lead and not a rule, so a row has no
+  entry, stop or target. Clicking a row draws its chart from candles fetched
+  then, but frozen at capture: it ends on the candle the pattern was found on.
+  The Tags page shows what each pattern looks like.
 - **News calendar** (`/calendar`): the scheduled macro prints that actually
   move crypto perps — US CPI/PCE/PPI, the jobs report, FOMC and Powell, GDP,
   retail sales, ISM, plus the BoJ/ECB/BoE rate decisions — on a two-week grid
@@ -282,6 +291,26 @@ only. It prints all quiet days, `BUILDING` (either tag) and `BUILDING AT
 HIGHS`, earlier 70% of quiet days next to the later 30%. Binance and Bybit only
 (OKX's candle volume is in contracts). Direction is not measured.
 
+```bash
+python macd_divergence_screener_v5.py --backtest-patterns --pairs 150
+python macd_divergence_screener_v5.py --backtest-patterns --pairs 150 --skip 150   # the next 150 by volume
+python macd_divergence_screener_v5.py --backtest-patterns --symbols BTC,ETH,SOL --samples 2
+```
+
+Replays the chart-pattern rules (diagonal support / resistance, triangles,
+flags) bar by bar on 1500 bars of 4H and of 1H and prints, per pattern and
+state, the win rate and average R at 1R and 2R next to a random-entry baseline
+(long and short every 20th bar), the average at 2R before fees and the average
+stop distance (fees cost more R on a tight stop, so judge an edge on the
+before-fee number against the random entry's), earlier 70% of patterns beside
+the later 30%, and for patterns still forming where price went next (a flag:
+the expected way, the other way, or neither). `--pairs` sets how many of the
+most liquid pairs, `--skip` skips that many first, `--samples N` also writes up
+to N example charts per table row to `pattern_samples/`. The
+pattern rule numbers (`PATTERN`) are untuned starting values until its results
+are in. `--pairs 150` takes about half an hour (the detector runs on every
+replayed candle, about 4 ms each).
+
 ## API
 
 The scan endpoint streams progress via SSE (`log`, `progress`, `result`,
@@ -298,6 +327,8 @@ without re-scanning.
 | `/universe` | GET | Size of the tradable universe at a given volume floor (no scan) |
 | `/chart` | GET | PNG of one row of the last scan, drawn from candles fetched now (`pair`, `side`, `tf`; `view=now` or `signal`; `w=narrow`; `refresh=1`) |
 | `/chart_facts` | GET | JSON from the same candles: as-of time, last price, change since the signal in % and R, high / low, stop touched and when, best R, open-candle flag |
+| `/patterns` | GET | The last scan's chart patterns, 4H and 1H (`rows`, `ts`); context only, no entry or stop |
+| `/pattern_chart` | GET | PNG of one pattern of the last scan, drawn from candles fetched now (`id`, `pair`, `tf`, `kind`, `captured`, all matching the row or a 404; `w=narrow`) |
 | `/calendar` | GET | Upcoming economic events, cached; `refresh=1` forces a re-fetch (at most every 5 min) |
 
 Common query params (all optional, sane defaults apply):

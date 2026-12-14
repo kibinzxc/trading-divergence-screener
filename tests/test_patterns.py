@@ -413,6 +413,45 @@ class PatternChart(unittest.TestCase):
             self.assertIn(f"triangle (symmetrical), {way},", m.pattern_figure(df, one(df, "triangle"), "TEST", "4h").axes[0].get_title())
 
 
+class NowFact(unittest.TestCase):
+    """Each detection carries one fact about how fresh it is; the Patterns tab orders by it."""
+
+    def test_broke_out_names_its_break_candle(self):
+        pat = one(zigzag_df(RESIST_BREAK), "resistance")
+        self.assertEqual(pat["state"], "broke out")
+        self.assertEqual(list(pat["now"]), ["break_bar"])
+        self.assertTrue(pat["captured_bar"] - 3 < pat["now"]["break_bar"] <= pat["captured_bar"])
+        flag = one(flag_df(FLAG_BREAK), "flag")
+        self.assertEqual((flag["state"], flag["now"]), ("broke out", {"break_bar": 69}))
+
+    def test_at_and_near_the_line_give_the_distance_in_percent(self):
+        for df, state in ((zigzag_df(RESIST), "at the line"), (zigzag_df(TRIANGLE), "near the line")):
+            pat = one(df, "resistance")
+            close = float(df["close"].iloc[-1])
+            self.assertEqual(pat["state"], state)
+            self.assertEqual(list(pat["now"]), ["gap_pct"])
+            self.assertAlmostEqual(pat["now"]["gap_pct"], abs(pat["break_level"] - close) / close * 100)
+
+    def test_forming_triangle_gives_its_progress(self):
+        pat = one(zigzag_df(TRIANGLE), "triangle")
+        self.assertEqual((pat["state"], list(pat["now"])), ("forming", ["progress"]))
+        self.assertTrue(0.5 <= pat["now"]["progress"] <= 0.9)
+
+    def test_forming_flag_counts_candles_since_the_pole(self):
+        pat = one(flag_df(FLAG), "flag")
+        self.assertEqual((pat["state"], pat["now"]), ("forming", {"bars": 68 - 40}))
+
+    def test_row_keeps_the_fact_through_json(self):
+        df = zigzag_df(RESIST_BREAK)
+        pat = one(df, "resistance")
+        row = json.loads(json.dumps(m.pattern_row(df, pat, "ENS/USDT:USDT", "binance", "4h")))
+        close_ms = int(df.index[pat["now"]["break_bar"]].timestamp() * 1000) + 240 * 60_000
+        self.assertEqual(row["now"], {"break_ms": close_ms})
+        tri = one(zigzag_df(TRIANGLE), "triangle")
+        row = json.loads(json.dumps(m.pattern_row(zigzag_df(TRIANGLE), tri, "ENS/USDT:USDT", "binance", "4h")))
+        self.assertEqual(row["now"], tri["now"])
+
+
 class PatternRows(unittest.TestCase):
     """A scan's pattern is saved by candle time and drawn later on a freshly fetched frame."""
     CASES = ((RESIST_BREAK, zigzag_df), (TRIANGLE, zigzag_df), (FLAG_BREAK, flag_df))

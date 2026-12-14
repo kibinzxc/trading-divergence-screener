@@ -691,7 +691,9 @@ def _diagonal(df, fits, opp, upper, rules):
     reported; a dead or distant line does not hide a live one, and neither
     does a broken line price has closed back inside of. `opp` are the swing
     points on the other side, for a breakout stop. A candle whose ATR is not a
-    positive finite number can be neither a break nor the capture candle."""
+    positive finite number can be neither a break nor the capture candle.
+    "now" is how fresh it is: the break candle, or the last close's distance
+    from the line as % of price."""
     s, last = (1 if upper else -1), len(df) - 1
     atr = df["atr"].values
     a = float(atr[last])
@@ -710,7 +712,7 @@ def _diagonal(df, fits, opp, upper, rules):
                 continue
             if s * (close[last] - level) <= 0:          # closed back inside: not broke out, nor at the line
                 continue
-            bull, state = upper, "broke out"
+            bull, state, now = upper, "broke out", {"break_bar": j}
             p = max((q for q in opp if q < j), default=None)
             ref = ext[p] if p is not None else (ext[t[-1]:j].min() if upper else ext[t[-1]:j].max())
             stop = ref - s * rules["stop_atr"] * a
@@ -718,6 +720,7 @@ def _diagonal(df, fits, opp, upper, rules):
         gap = s * (level - close[last])                 # > 0 on the unbroken side
         if abs(gap) <= rules["near_atr"] * a or 0 < gap <= rules["watch_atr"] * a:
             bull, state = not upper, "at the line" if abs(gap) <= rules["near_atr"] * a else "near the line"
+            now = {"gap_pct": float(abs(gap) / close[last] * 100)}
             stop = level + s * rules["near_atr"] * a
             break
     else:
@@ -727,7 +730,7 @@ def _diagonal(df, fits, opp, upper, rules):
     return {"kind": "resistance" if upper else "support", "side": "bullish" if bull else "bearish",
             "state": state, "sub": None, "lines": [(t[0], float(line_at(line, t[0])), last, float(level))],
             "anchors": (line["a"], line["b"]), "touches": [(b, float(vals[b])) for b in t],
-            "pole": None, "break_level": float(level), "stop_ref": float(stop), "captured_bar": last}
+            "pole": None, "break_level": float(level), "stop_ref": float(stop), "captured_bar": last, "now": now}
 
 
 def _triangle(df, ups, downs, rules):
@@ -742,7 +745,8 @@ def _triangle(df, ups, downs, rules):
     candle) is tri_window of the way from the earliest touch to the apex, and
     a breakout only while the last close is still beyond the broken line. Among the
     reportable pairs the best is kept: most touches, longest span, most
-    recent last touch."""
+    recent last touch. "now" is the break candle, or for a forming triangle
+    how far the last candle is from the earliest touch to the apex (0 to 1)."""
     need = rules["tri_min_touches"]
     if not ups or not downs or len(ups[0]["touches"]) + len(downs[0]["touches"]) < need:
         return None                                     # sorted by touches: no pair can have enough
@@ -785,6 +789,7 @@ def _triangle(df, ups, downs, rules):
                 if not bot <= close[last] <= top:
                     continue
                 side, state, level, stop = None, "forming", (float(top), float(bot)), None
+                now = {"progress": float((last - t0) / (apex - t0))}
             elif j <= last - rules["break_bars"]:       # broke long ago: the pattern is dead
                 continue
             else:
@@ -794,14 +799,15 @@ def _triangle(df, ups, downs, rules):
                     continue
                 stop = _min_risk(opp - (1 if bull else -1) * rules["stop_atr"] * a, close[last], a, bull, rules)
                 side, state, level, stop = ("bullish" if bull else "bearish"), "broke out", float(level), float(stop)
+                now = {"break_bar": j}
             best_key = key
-            best = (u, d, side, state, level, stop)
+            best = (u, d, side, state, level, stop, now)
     if best is None:
         return None
-    u, d, side, state, level, stop = best
+    u, d, side, state, level, stop, now = best
     sub = "ASCENDING" if abs(drift(u)) <= tol else "DESCENDING" if abs(drift(d)) <= tol else "SYMMETRICAL"
     return {"kind": "triangle", "side": side, "state": state, "sub": sub, **_two_lines(df, u, d),
-            "pole": None, "break_level": level, "stop_ref": stop, "captured_bar": last}
+            "pole": None, "break_level": level, "stop_ref": stop, "captured_bar": last, "now": now}
 
 
 def _two_lines(df, u, d):
@@ -825,7 +831,8 @@ def _flags(df, fhi, flo, rules):
     (length, pole size, give-back, volume) run before any line is fitted. A
     bear flag is the same picture upside down. A flag's "pole" is (start bar,
     start price, end bar, end price): low then high for a bull flag, high then
-    low for a bear flag."""
+    low for a bear flag. "now" is the break candle, or for a forming flag
+    the candles since the pole ended."""
     last, bb = len(df) - 1, rules["break_bars"]
     f0, f1 = rules["flag_bars"]
     if not any(f0 <= last - h <= f1 + bb - 1 for h in fhi + flo):
@@ -884,7 +891,8 @@ def _flags(df, fhi, flo, rules):
             u, d = (edge, base) if bull else (base, edge)
             out.append({"kind": "flag", "side": "bullish" if bull else "bearish", "state": state, "sub": None,
                         **_two_lines(df, u, d), "pole": (p0, float(bot[p0]), h, float(top[h])),
-                        "break_level": float(level), "stop_ref": float(stop), "captured_bar": last})
+                        "break_level": float(level), "stop_ref": float(stop), "captured_bar": last,
+                        "now": {"bars": last - h} if state == "forming" else {"break_bar": at}})
             break
     return out
 
@@ -2790,12 +2798,16 @@ def pattern_name(pat):
 def pattern_row(df, pat, pair, exchange, tf):
     """A detection on `df` as a JSON-safe row the scan saves: what it is, and in `geom`
     its candles by bar-open time (ms, as signals store theirs), so place_pattern() can
-    put it back on a frame fetched later. Context only: no stop."""
+    put it back on a frame fetched later. Context only: no stop. `now` is the
+    detection's freshness fact, a break candle as its close time (break_ms)."""
     ms = lambda i: int(df.index[int(i)].timestamp() * 1000)
-    cap, lvl, pole = pat["captured_bar"], pat["break_level"], pat["pole"]
+    cap, lvl, pole, now = pat["captured_bar"], pat["break_level"], pat["pole"], dict(pat["now"])
+    if "break_bar" in now:      # the break candle's close, as `captured` is the capture candle's
+        now = {"break_ms": ms(now["break_bar"]) + TF_CFG[tf]["minutes"] * 60_000}
     return {"pair": pair, "exchange": exchange, "tf": tf, "kind": pat["kind"], "sub": pat["sub"],
             "side": pat["side"], "state": pat["state"], "name": pattern_name(pat),
             "n_touches": len(pat["touches"]), "captured": ms(cap) + TF_CFG[tf]["minutes"] * 60_000,
+            "now": {k: (int(v) if k in ("break_ms", "bars") else float(v)) for k, v in now.items()},
             "geom": {"lines": [[ms(a), float(p), ms(b), float(q)] for a, p, b, q in pat["lines"]],
                      "anchors": [ms(a) for a in pat["anchors"]],
                      "touches": [[ms(b), float(p)] for b, p in pat["touches"]],

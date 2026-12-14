@@ -12,7 +12,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import macd_divergence_screener_v5 as m  # noqa: E402
-from tests.helpers import LONG, wave_df  # noqa: E402
+from tests.helpers import LONG, RESIST_BREAK, wave_df, zigzag_df  # noqa: E402
 
 
 class Routes(unittest.TestCase):
@@ -41,16 +41,50 @@ class Routes(unittest.TestCase):
         finally:
             m._state.update({"results": [], "ts": None, "meta": {}})
 
+    def test_patterns_returns_rows_without_their_geometry(self):
+        row = {"id": 0, "pair": "ENS/USDT:USDT", "name": "Bull flag", "geom": {"at": 1}}
+        m._state.update({"patterns": [row], "ts": None})
+        try:
+            d = self.c.get("/patterns").get_json()
+            self.assertEqual(d, {"rows": [{"id": 0, "pair": "ENS/USDT:USDT", "name": "Bull flag"}], "ts": None})
+            gone = {"error": "This pattern is not in the last scan any more. Scan again."}
+            for q in ({"id": 99, "pair": "X"}, {"id": 0, "pair": "BTC/USDT:USDT"}, {"id": "x", "pair": "X"}):
+                r = self.c.get("/pattern_chart", query_string=q)
+                self.assertEqual((r.status_code, r.get_json()), (404, gone), q)
+        finally:
+            m._state["patterns"] = []
+
+    def test_pattern_chart_is_drawn_on_fresh_candles(self):
+        df = zigzag_df(RESIST_BREAK)
+        pat = [p for p in m.detect_patterns(df) if p["kind"] == "resistance"][0]
+        row = dict(m.pattern_row(df, pat, "ENS/USDT:USDT", "binance", "4h"), id=0)
+        frames = [df[["open", "high", "low", "close", "volume"]]]
+        fetch, m._fetch_frame = m._fetch_frame, lambda exid, pair, tf: frames[0]
+        m._state["patterns"], q = [row], {"id": 0, "pair": "ENS/USDT:USDT"}
+        m._frames.clear()
+        try:
+            r = self.c.get("/pattern_chart", query_string=q)
+            self.assertEqual((r.status_code, r.mimetype, r.data[:4]), (200, "image/png", b"\x89PNG"))
+            frames[0] = frames[0].iloc[60:]                 # the fresh candles no longer reach the first touch
+            m._frames.clear()
+            r = self.c.get("/pattern_chart", query_string=dict(q, w="narrow"))
+            self.assertEqual((r.status_code, r.get_json()),
+                             (502, {"error": "This pattern's candles are no longer in the chart's range. Scan again."}))
+        finally:
+            m._fetch_frame = fetch
+            m._frames.clear()
+            m._state["patterns"] = []
+
 
 class SavedState(unittest.TestCase):
     def setUp(self):
         self._orig = m.STATE_FILE
         m.STATE_FILE = os.path.join(tempfile.mkdtemp(), "scan_state.json")
-        m._state.update({"results": [], "ts": None, "meta": {}})
+        m._state.update({"results": [], "ts": None, "meta": {}, "patterns": []})
 
     def tearDown(self):
         m.STATE_FILE = self._orig
-        m._state.update({"results": [], "ts": None, "meta": {}})
+        m._state.update({"results": [], "ts": None, "meta": {}, "patterns": []})
 
     def write(self, data):
         with open(m.STATE_FILE, "w") as f:
@@ -65,13 +99,23 @@ class SavedState(unittest.TestCase):
     def test_row_state_round_trips(self):
         self.write({"results": [{"pair": "X", "tfs": ["4h"]}],
                     "ts": "2026-11-19T00:00:00+00:00", "meta": {"tfs": ["4h", "1h"], "v": m.STATE_VERSION}})
+        m._state["patterns"] = [{"id": 0, "pair": "STALE"}]
         m.load_state()
         self.assertEqual(m._state["results"], [{"pair": "X", "tfs": ["4h"]}])
         m.save_state()
         with open(m.STATE_FILE) as f:
             saved = json.load(f)
-        self.assertEqual(sorted(saved), ["meta", "results", "ts"])
+        self.assertEqual(sorted(saved), ["meta", "patterns", "results", "ts"])
         self.assertEqual(saved["meta"]["v"], 5)
+        self.assertEqual(m._state["patterns"], [])           # a file from before patterns has none
+
+    def test_pattern_rows_round_trip(self):
+        rows = [{"id": 0, "pair": "X", "geom": {"break_level": [2.0, 1.0], "pole": None}}]
+        m._state.update({"patterns": rows, "meta": {"v": m.STATE_VERSION}})
+        m.save_state()
+        m._state["patterns"] = []
+        m.load_state()
+        self.assertEqual(m._state["patterns"], rows)
 
     def test_state_from_before_the_bar_times_is_ignored(self):
         self.write({"results": [{"pair": "X", "tfs": ["4h"]}],

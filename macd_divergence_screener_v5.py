@@ -381,7 +381,7 @@ MACRO_BLOCKERS = [re.compile(p, re.I) for p in (
     r"^fed chair \w+ (speaks|testifies)")]
 
 # ── Server state ───────────────────────────────────────────────────────────────
-_state = {"results": [], "ts": None, "meta": {}}
+_state = {"results": [], "ts": None, "meta": {}, "patterns": []}
 _lock  = threading.Lock()
 _movers_state = {"rows": [], "ts": None, "meta": {}}
 _cal_state = {"events": [], "ts": None, "attempt": None, "meta": {},
@@ -2764,6 +2764,53 @@ def render_pattern(df, pat, base, tf, narrow=False):
     return buf.getvalue()
 
 
+def pattern_name(pat):
+    """What a detection is called on the page."""
+    if pat["kind"] == "flag":
+        return ("Bull" if pat["side"] == "bullish" else "Bear") + " flag"
+    if pat["kind"] == "triangle":
+        return pat["sub"].capitalize() + " triangle"
+    return "Diagonal " + pat["kind"]
+
+
+def pattern_row(df, pat, pair, exchange, tf):
+    """A detection on `df` as a JSON-safe row the scan saves: what it is, and in `geom`
+    its candles by bar-open time (ms, as signals store theirs), so place_pattern() can
+    put it back on a frame fetched later. Context only: no stop."""
+    ms = lambda i: int(df.index[i].timestamp() * 1000)
+    cap, lvl, pole = pat["captured_bar"], pat["break_level"], pat["pole"]
+    return {"pair": pair, "exchange": exchange, "tf": tf, "kind": pat["kind"], "sub": pat["sub"],
+            "side": pat["side"], "state": pat["state"], "name": pattern_name(pat),
+            "n_touches": len(pat["touches"]), "captured": ms(cap) + TF_CFG[tf]["minutes"] * 60_000,
+            "geom": {"lines": [[ms(a), p, ms(b), q] for a, p, b, q in pat["lines"]],
+                     "anchors": [ms(a) for a in pat["anchors"]],
+                     "touches": [[ms(b), p] for b, p in pat["touches"]],
+                     "pole": [ms(pole[0]), pole[1], ms(pole[2]), pole[3]] if pole else None,
+                     "break_level": list(lvl) if isinstance(lvl, tuple) else lvl, "at": ms(cap)}}
+
+
+def place_pattern(df, row):
+    """A saved pattern_row() as a detect_patterns() detection on `df`, found by TIME like
+    place_signal(). stop_ref is None: the chart shows context, not a trade. A candle the
+    frame no longer has raises ChartError."""
+    g = row["geom"]
+
+    def at(t):
+        i = int(df.index.get_indexer([pd.Timestamp(t, unit="ms")])[0])
+        if i < 0:
+            raise ChartError("This pattern's candles are no longer in the chart's range. Scan again.")
+        return i
+
+    lvl, pole = g["break_level"], g["pole"]
+    return {"kind": row["kind"], "side": row["side"], "state": row["state"], "sub": row["sub"],
+            "lines": [(at(a), p, at(b), q) for a, p, b, q in g["lines"]],
+            "anchors": tuple(at(t) for t in g["anchors"]),
+            "touches": [(at(b), p) for b, p in g["touches"]],
+            "pole": (at(pole[0]), pole[1], at(pole[2]), pole[3]) if pole else None,
+            "break_level": tuple(lvl) if isinstance(lvl, list) else lvl,     # pattern_figure tests for a tuple
+            "stop_ref": None, "captured_bar": at(g["at"])}
+
+
 def chart_facts(df, d, sig, forming, as_of_ms):
     """What price has done since the signal bar, from the frame a Now chart is
     drawn from. R is measured from the entry reference, like the chart's lines.
@@ -3364,7 +3411,7 @@ def save_state():
         with _lock:
             data = {"results": list(_state["results"]),
                     "ts": _state["ts"].isoformat() if _state["ts"] else None,
-                    "meta": dict(_state["meta"])}
+                    "meta": dict(_state["meta"]), "patterns": list(_state["patterns"])}
         with open(STATE_FILE, "w") as f:
             json.dump(data, f)
     except Exception as e:
@@ -3386,6 +3433,7 @@ def load_state():
             ts = data.get("ts")
             _state["ts"] = datetime.datetime.fromisoformat(ts) if ts else None
             _state["meta"] = meta
+            _state["patterns"] = data.get("patterns", [])     # a file from before patterns has none
         print(f"[state] restored {len(_state['results'])} row(s) from last scan")
     except FileNotFoundError:
         pass
@@ -3478,6 +3526,34 @@ def chart_route():
 def chart_facts_route():
     """What price has done since the signal bar, from the same candles as the chart."""
     return _chart_reply(lambda df, d, sig, forming, as_of: jsonify(chart_facts(df, d, sig, forming, as_of)))
+
+
+@app.route("/patterns")
+def patterns_route():
+    """The last scan's chart patterns, without the geometry their charts are drawn from."""
+    with _lock:
+        return jsonify({"rows": [{k: v for k, v in r.items() if k != "geom"} for r in _state["patterns"]],
+                        "ts": _state["ts"].isoformat() if _state["ts"] else None})
+
+
+@app.route("/pattern_chart")
+def pattern_chart_route():
+    """PNG of one saved pattern, placed by time on freshly fetched candles and ending on
+    its capture candle. Errors as _chart_reply gives them."""
+    i, pair = request.args.get("id", ""), request.args.get("pair", "")
+    with _lock:
+        pats = _state["patterns"]
+        row = pats[int(i)] if i.isdigit() and int(i) < len(pats) else None
+    if row is None or row.get("pair") != pair:
+        return jsonify({"error": "This pattern is not in the last scan any more. Scan again."}), 404
+    try:
+        df, _, _ = fresh_frame(row["exchange"], pair, row["tf"])
+        return Response(render_pattern(df, place_pattern(df, row), pair.split("/")[0], row["tf"],
+                                       request.args.get("w") == "narrow"), mimetype="image/png")
+    except ChartError as e:
+        return jsonify({"error": str(e)}), 502
+    except Exception as e:
+        return jsonify({"error": f"The chart could not be made: {e}"}), 500
 
 
 @app.route("/universe")
@@ -3744,6 +3820,13 @@ def scan_route():
                     return
                 with clock:
                     counter["analysed"] += 1
+                try:        # its own guard: a pattern failure never costs the coin its divergence rows
+                    for frame, tf in ((df4, "4h"), (df1, "1h")):
+                        if frame is not None and len(frame) >= hist_min:
+                            for pat in detect_patterns(frame):
+                                q.put(("pattern", pattern_row(frame, pat, sym, v, tf)))
+                except Exception as e:
+                    q.put(("log", {"msg": f"[{base}] patterns skipped: {e}"}))
 
                 sigs = (signals_for_tf(df4 if len(df4) >= hist_min else None, "4h", rules,
                                        live_price, sym, wk_vol, f4) +
@@ -3804,7 +3887,7 @@ def scan_route():
 
         threading.Thread(target=runner, daemon=True).start()
 
-        results = []
+        results, patterns = [], []
 
         def persist():
             # `scanned` used to be len(pairs) — the number DISPATCHED. Pairs
@@ -3827,6 +3910,7 @@ def scan_route():
                     **brief_meta(btc, window, cal_now)}
             with _lock:
                 _state["results"] = results
+                _state["patterns"] = patterns
                 _state["ts"] = datetime.datetime.now(datetime.timezone.utc)
                 _state["meta"] = meta
             save_state()
@@ -3840,6 +3924,9 @@ def scan_route():
                 try:
                     kind, payload = q.get(timeout=0.2)
                 except queue.Empty:
+                    continue
+                if kind == "pattern":       # kept for the Patterns tab, not streamed to the page
+                    patterns.append(dict(payload, id=len(patterns)))
                     continue
                 if kind == "result":
                     results.append(payload)

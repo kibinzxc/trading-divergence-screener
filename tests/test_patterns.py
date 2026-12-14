@@ -4,6 +4,7 @@ Run with:  python -m unittest tests.test_patterns -v
 """
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -355,6 +356,60 @@ class PatternChart(unittest.TestCase):
         for frame, way in ((pts, "broke out upward"), ([(b, 200 - p) for b, p in pts], "broke out downward")):
             df = zigzag_df(frame)
             self.assertIn(f"triangle (symmetrical), {way},", m.pattern_figure(df, one(df, "triangle"), "TEST", "4h").axes[0].get_title())
+
+
+class PatternRows(unittest.TestCase):
+    """A scan's pattern is saved by candle time and drawn later on a freshly fetched frame."""
+    CASES = ((RESIST_BREAK, zigzag_df), (TRIANGLE, zigzag_df), (FLAG_BREAK, flag_df))
+
+    def detections(self, extra=0):
+        for pts, make in self.CASES:
+            df = make(pts)
+            longer = make(pts + [(pts[-1][0] + extra, pts[-1][1])]) if extra else df
+            for pat in m.detect_patterns(df):
+                yield df, longer, pat
+
+    def test_pattern_row_survives_json(self):
+        keys = ("kind", "side", "state", "sub", "lines", "touches", "pole", "captured_bar")
+        seen = set()
+        for df, _, pat in self.detections():
+            row = json.loads(json.dumps(m.pattern_row(df, pat, "X/USDT:USDT", "binance", "4h")))
+            got = m.place_pattern(df, row)
+            self.assertEqual({k: got[k] for k in keys}, {k: pat[k] for k in keys}, pat["kind"])
+            self.assertIsNone(got["stop_ref"])
+            self.assertEqual((row["pair"], row["exchange"], row["tf"], row["n_touches"]),
+                             ("X/USDT:USDT", "binance", "4h", len(pat["touches"])))
+            self.assertEqual(row["captured"], int(df.index[pat["captured_bar"]].timestamp() * 1000) + 4 * 3600_000)
+            if pat["state"] == "forming" and pat["kind"] == "triangle":
+                self.assertIsInstance(got["break_level"], tuple)
+                self.assertEqual(got["break_level"], pat["break_level"])
+            seen.add(pat["kind"])
+        self.assertEqual(seen, {"resistance", "triangle", "flag"})
+
+    def test_pattern_chart_is_frozen(self):
+        for df, longer, pat in self.detections(extra=20):
+            placed = m.place_pattern(longer, m.pattern_row(df, pat, "X/USDT:USDT", "binance", "4h"))
+            self.assertEqual((placed["lines"], placed["touches"], placed["pole"], placed["captured_bar"]),
+                             (pat["lines"], pat["touches"], pat["pole"], pat["captured_bar"]))
+            self.assertEqual(m.render_pattern(longer, placed, "X", "4h"),
+                             m.render_pattern(df, dict(pat, stop_ref=None), "X", "4h"), pat["kind"])
+
+    def test_place_pattern_needs_its_candles(self):
+        df = zigzag_df(RESIST_BREAK)
+        row = m.pattern_row(df, one(df, "resistance"), "X/USDT:USDT", "binance", "4h")
+        with self.assertRaises(m.ChartError) as e:
+            m.place_pattern(df.iloc[60:], row)
+        self.assertEqual(str(e.exception), "This pattern's candles are no longer in the chart's range. Scan again.")
+
+    def test_pattern_name(self):
+        cases = {("flag", "bullish", None): "Bull flag", ("flag", "bearish", None): "Bear flag",
+                 ("triangle", None, "ASCENDING"): "Ascending triangle",
+                 ("triangle", "bullish", "DESCENDING"): "Descending triangle",
+                 ("triangle", "bearish", "SYMMETRICAL"): "Symmetrical triangle",
+                 ("resistance", "bearish", None): "Diagonal resistance",
+                 ("support", "bullish", None): "Diagonal support"}
+        for (kind, side, sub), name in cases.items():
+            self.assertEqual(m.pattern_name({"kind": kind, "side": side, "sub": sub}), name)
 
 
 def padded(points, pad):

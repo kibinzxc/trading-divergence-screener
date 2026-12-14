@@ -1287,6 +1287,16 @@ class PageLogic(unittest.TestCase):
                                          " openPattern(1); return [shown, _pf, _popen]; })()")
         self.assertEqual(got, ["patterns", "all", 1])
 
+    def test_patterns_list_shows_the_first_40_until_unfolded_or_a_later_row_is_opened(self):
+        many = ("_prows = Array.from({length: 50}, function(_, i){ return {id:i, pair:'C' + (100 + i) + '/USDT:USDT', exchange:'binance',"
+                " tf:'1h', kind:'flag', name:'Bull flag', side:'bullish', state:'forming', age:i, n_touches:4, captured:7}; }),"
+                " _pts = '2026-12-14T00:00:00Z', _popen = null, _pall = false,")
+        shown = "[(els.ptB.innerHTML.match(/class=\"row\"/g) || []).length, els.ptFold.textContent, els.ptFold.style.display]"
+        self.assertEqual(self.js_value("(" + many + " renderPatterns(), " + shown + ")"), [40, "Show all 50 patterns", ""])
+        self.assertEqual(self.js_value("(" + many + " _pall = true, renderPatterns(), " + shown + ")"), [50, "Show the first 40 only", ""])
+        self.assertEqual(self.js_value("(" + many + " _popen = 49, renderPatterns(), " + shown + ")")[0], 50)   # row 49 sorts last
+        self.assertEqual(self.js_value("(" + many + " _prows = _prows.slice(0, 40), renderPatterns(), " + shown + ")")[2], "none")
+
     def test_a_divergence_opens_that_scan_row(self):
         got = self.js_value(self.LINKS % "(function(){ var shown; showPg = function(n){ shown = n; }; showNo = false; af = 'bull';"
                                          " openScanRow('AAA/USDT:USDT|bearish');"

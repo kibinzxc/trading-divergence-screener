@@ -4465,9 +4465,9 @@ tr.row{cursor:pointer}
 tr.row:hover td{background:var(--sf)}
 td .sub{display:block;font-size:13px;color:var(--tx3)}
 td.none{color:var(--tx3);cursor:default}
-td.coin{white-space:nowrap}
 td.why{min-width:200px}
 #resT th,#resT td{padding-inline:18px}
+@media (max-width:1200px){#resT th,#resT td{padding-inline:10px}}
 #resT tr.row td{padding-block:16px}
 .tf{font-size:12px;color:var(--tx3);margin-left:6px}
 .tf.on{color:var(--tx2)}
@@ -4516,11 +4516,11 @@ tr.det td{background:var(--sf);padding:18px 16px}
 .cbox a{position:absolute;inset:0;display:block}
 img.chart{display:block;width:100%;height:100%;border-radius:8px;cursor:zoom-in}
 .cload{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;color:var(--tx3);font-size:14px}
-.cfail,.stale{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;border-radius:8px;padding:10px 14px;font-size:14px}
+.cfail,p.stale{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;border-radius:8px;padding:10px 14px;font-size:14px}
 .cfail{border:1px dashed var(--line);color:var(--tx2)}
-.stale{background:var(--wait-bg);color:var(--tx)}
-.stale b{color:var(--wait);font-weight:600}
-.cfail button,.stale button{background:var(--sf2);border:1px solid var(--line);border-radius:8px;padding:5px 14px;margin-left:auto}
+p.stale{background:var(--wait-bg);color:var(--tx)}
+p.stale b{color:var(--wait);font-weight:600}
+.cfail button,p.stale button{background:var(--sf2);border:1px solid var(--line);border-radius:8px;padding:5px 14px;margin-left:auto}
 #chSay{display:flex;flex-direction:column;gap:8px}
 #chSay:empty{display:none}
 .how{font-size:14px;color:var(--tx2)}
@@ -4612,6 +4612,17 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
 #mvT th{white-space:normal}
 #mvT .sub,td.num .sub{white-space:nowrap}
 .mlv small{font-family:var(--sans);color:var(--tx3);font-size:12px}
+@media (max-width:640px){
+  #mvT{min-width:0}
+  #mvT tbody,#mvT tr.mv-note,#mvT tr.mv-sep,#mvT tr.mv-note td,#mvT tr.mv-sep td{display:block}
+  #mvT thead{display:none}
+  #mvT tr.mvr{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px 12px;padding:14px 12px;border-bottom:1px solid var(--line)}
+  #mvT tr.mvr td{display:block;padding:0;border:0}
+  #mvT td.mvc{flex:1 1 40%}
+  #mvT td[data-l]{flex:1 1 28%}
+  #mvT td.mvw{flex:1 1 100%}
+  #mvT td[data-l]::before{content:attr(data-l);display:block;font-family:var(--sans);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+}
 .qc{display:flex;flex-direction:column;gap:4px;min-width:56px}
 .qbar{height:3px;background:var(--sf2);border-radius:2px;overflow:hidden}
 .qfill{height:100%;border-radius:2px;background:var(--tx3)}
@@ -4925,6 +4936,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
       </tr></thead>
       <tbody id="ptB"></tbody>
     </table>
+    <button class="fold" id="ptFold" aria-expanded="false" style="display:none"></button>
     <div class="no-sig" id="ptEmpty">Loading&hellip;</div>
   </div>
   <p class="note">Click a row for its chart. The chart ends on the candle the pattern was found on; nothing after it is drawn. Times are Philippine time (PHT).</p>
@@ -5588,21 +5600,22 @@ function mvRow(r, i, thin){
   var badge = thin ? '<span class="thin-badge" title="Below the volume floor. Thin book: expect worse fills and slippage through stops. Size down.">THIN &middot; ' +
                      fmtVol(r.daily_volume) + '/day</span>' : '';
   var tr = document.createElement('tr');
+  tr.className = 'mvr';
   tr.innerHTML =
     '<td><span class="mrank' + (!thin && !r.building && i < 4 ? ' top' : '') + '">' + (i + 1) + '</span></td>' +
-    '<td><b>' + r.base + '</b><span class="sub num">' + fmtPx(r.current_price) + '</span>' + badge + '</td>' +
-    '<td>' + qcell(r.score) + '</td>' +
-    '<td class="num"><span class="' + hit(Math.abs(r.chg_1d_pct || 0) >= TH.chg, r.chg_1d_pct >= 0 ? 'up' : 'dn') + '">' + fmtPct(r.chg_1d_pct) + '</span>' +
+    '<td class="mvc"><b>' + r.base + '</b><span class="sub num">' + fmtPx(r.current_price) + '</span>' + badge + '</td>' +
+    '<td data-l="Standout">' + qcell(r.score) + '</td>' +
+    '<td class="num" data-l="1 day"><span class="' + hit(Math.abs(r.chg_1d_pct || 0) >= TH.chg, r.chg_1d_pct >= 0 ? 'up' : 'dn') + '">' + fmtPct(r.chg_1d_pct) + '</span>' +
       '<span class="sub">today ' + fmtPct(r.chg_live_pct) + '</span></td>' +
-    '<td class="num ' + hit((r.vol_mult || 0) >= TH.vol, 'lo') + '">' + fmtX(r.vol_mult) +
+    '<td class="num ' + hit((r.vol_mult || 0) >= TH.vol, 'lo') + '" data-l="Vol vs 20d">' + fmtX(r.vol_mult) +
       (r.building && r.vol3_mult != null ? '<span class="sub">3-day ' + r.vol3_mult + 'x</span>' : '') + '</td>' +
-    '<td class="num ' + hit((r.range_mult || 0) >= TH.rng, 'lo') + '">' + fmtX(r.range_mult) + '</td>' +
-    '<td><div class="mpos"><i style="left:' + r.pos_in_range + '%"></i></div>' +
+    '<td class="num ' + hit((r.range_mult || 0) >= TH.rng, 'lo') + '" data-l="Range vs ATR20">' + fmtX(r.range_mult) + '</td>' +
+    '<td data-l="In 7d range"><div class="mpos"><i style="left:' + r.pos_in_range + '%"></i></div>' +
       '<span class="sub num">' + r.pos_in_range + '% of range</span>' +
       (r.building && r.pos_in_20d != null ? '<span class="sub num">20-day ' + r.pos_in_20d + '%</span>' : '') + '</td>' +
-    '<td><div class="mlv"><small>PDH</small> ' + fmtPx(r.pdh) + '</div><div class="mlv"><small>PDL</small> ' + fmtPx(r.pdl) + '</div>' +
+    '<td class="mvw" data-l="Levels"><div class="mlv"><small>PDH</small> ' + fmtPx(r.pdh) + '</div><div class="mlv"><small>PDL</small> ' + fmtPx(r.pdl) + '</div>' +
       '<div class="mlv"><small>7D</small> ' + fmtPx(r.r_lo) + ' &ndash; ' + fmtPx(r.r_hi) + '</div></td>' +
-    '<td>' + flags + '</td>';
+    '<td class="mvw">' + flags + '</td>';
   return tr;
 }
 /* Thin rows never share a ranking with the main list: a $3M/day coin with a
@@ -6524,7 +6537,7 @@ function renderWelcome(){
 }
 
 /* ── Patterns: the last scan's chart setups, context only ──────────────────── */
-var _pf = 'all', _prows = [], _pts = null, _popen = null, ptSeq = 0;
+var _pf = 'all', _prows = [], _pts = null, _popen = null, ptSeq = 0, _pall = false, PT_CAP = 40;
 var PT_RANK = {'broke out': 0, 'at the line': 1, 'near the line': 2, 'forming': 3};
 function ptBase(r){ return r.pair.split('/')[0]; }
 /* Where a row sorts inside its state, smaller first: the latest break; the closest to its line; among the forming,
@@ -6613,7 +6626,12 @@ function ptDetail(r){
     (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '" id="ptBox">' + chartLoading(r) + '</div></div></div></td></tr>';
 }
 function renderPatterns(){
-  var rows = ptPick(_prows, _pf), e = document.getElementById('ptEmpty');
+  var all = ptPick(_prows, _pf), e = document.getElementById('ptEmpty'), f = document.getElementById('ptFold');
+  if(all.slice(PT_CAP).some(function(r){ return r.id === _popen; })) _pall = true;   /* an opened row is never folded away */
+  var rows = _pall ? all : all.slice(0, PT_CAP);
+  f.style.display = all.length > PT_CAP ? '' : 'none';
+  f.textContent = _pall ? 'Show the first ' + PT_CAP + ' only' : 'Show all ' + all.length + ' patterns';
+  f.setAttribute('aria-expanded', _pall);
   document.getElementById('ptWhen').textContent = _pts ? 'Scanned ' + phtWhen(Date.parse(_pts)) : '';
   document.getElementById('ptT').style.display = rows.length ? 'table' : 'none';
   e.style.display = rows.length ? 'none' : '';
@@ -6663,6 +6681,7 @@ function setPF(btn){
   document.querySelectorAll('.sig-ftab[data-pf]').forEach(function(b){ b.classList.remove('active'); });
   btn.classList.add('active'); _pf = btn.dataset.pf; renderPatterns();
 }
+document.getElementById('ptFold').addEventListener('click', function(){ _pall = !_pall; renderPatterns(); });
 function ptToggle(t){
   var id = +t.dataset.id;
   _popen = _popen === id ? null : id;

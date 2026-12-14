@@ -291,10 +291,13 @@ python macd_divergence_screener_v5.py --backtest-patterns --symbols BTC,ETH,SOL 
 Replays the chart-pattern rules (diagonal support / resistance, triangles,
 flags) bar by bar on 1500 bars of 4H and of 1H and prints, per pattern and
 state, the win rate and average R at 1R and 2R next to a random-entry baseline
-(long and short every 20th bar), earlier 70% of patterns beside the later 30%,
-and for patterns still forming where price went next. `--pairs` sets how many
-of the most liquid pairs, `--skip` skips that many first, `--samples N` also
-writes up to N example charts per pattern and state to `pattern_samples/`. The
+(long and short every 20th bar), the average at 2R before fees and the average
+stop distance (fees cost more R on a tight stop, so judge an edge on the
+before-fee number against the random entry's), earlier 70% of patterns beside
+the later 30%, and for patterns still forming where price went next (a flag:
+the expected way, the other way, or neither). `--pairs` sets how many of the
+most liquid pairs, `--skip` skips that many first, `--samples N` also writes up
+to N example charts per table row to `pattern_samples/`. The
 pattern rule numbers (`PATTERN`) are untuned starting values until its results
 are in. `--pairs 150` takes about half an hour (the detector runs on every
 replayed candle, about 4 ms each).

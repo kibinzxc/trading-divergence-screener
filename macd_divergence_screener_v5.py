@@ -673,18 +673,20 @@ def _min_risk(stop, close, a, bull, rules):
 def _diagonal(df, fits, opp, upper, rules):
     """Falling resistance among `fits`, the fit_lines() through the highs
     (upper), or rising support among those through the lows, at the line or
-    just broken on df's last candle, else None. The best-ranked such line is
-    reported; a dead or distant line does not hide a live one. `opp` are the
-    swing points on the other side, for a breakout stop. A candle whose ATR
-    is not a positive finite number can be neither a break nor the capture
-    candle."""
+    just broken on df's last candle, else None. Falling (rising) means by
+    more than flat_atr x ATR a candle: a flatter line is a horizontal level,
+    not a diagonal. The best-ranked such line is reported; a dead or distant
+    line does not hide a live one, and neither does a broken line price has
+    closed back inside of. `opp` are the swing points on the other side, for
+    a breakout stop. A candle whose ATR is not a positive finite number can
+    be neither a break nor the capture candle."""
     s, last = (1 if upper else -1), len(df) - 1
-    lines = [l for l in fits if len(l["touches"]) >= rules["min_touches"]
-             and -s * l["slope"] > 0 and l["touches"][-1] - l["touches"][0] >= rules["min_span"]]
     atr = df["atr"].values
-    a = float(atr[last]) if lines else 0.0
+    a = float(atr[last])
     if not (np.isfinite(a) and a > 0):
         return None
+    lines = [l for l in fits if len(l["touches"]) >= rules["min_touches"]
+             and -s * l["slope"] > rules["flat_atr"] * a and l["touches"][-1] - l["touches"][0] >= rules["min_span"]]
     close = df["close"].values
     ext = df["low" if upper else "high"].values         # the side a breakout stop sits under (over)
     for line in lines:
@@ -692,6 +694,8 @@ def _diagonal(df, fits, opp, upper, rules):
         j = _break_bar(close, atr, line, upper, rules)
         if j is not None:
             if j <= last - rules["break_bars"]:         # broke long ago: the line is dead
+                continue
+            if s * (close[last] - level) <= 0:          # closed back inside: not broke out, nor at the line
                 continue
             bull, state = upper, "broke out"
             p = max((q for q in opp if q < j), default=None)
@@ -716,9 +720,11 @@ def _triangle(df, ups, downs, rules):
     """A triangle between a falling-or-flat upper line among `ups` (fit_lines
     through the highs) and a rising-or-flat lower line among `downs` (through
     the lows), forming or just broken on df's last candle, else None. Two
-    lines sloping the same way (a wedge) or both flat are not a triangle.
-    Shown only while the last candle (for a breakout, its break candle) is
-    tri_window of the way from the earliest touch to the apex. Among the
+    lines sloping the same way (a wedge) or both flat are not a triangle, nor
+    two lines whose touches do not overlap in time (one ends before the other
+    starts). Shown only while the last candle (for a breakout, its break
+    candle) is tri_window of the way from the earliest touch to the apex, and
+    a breakout only while the last close is still beyond the broken line. Among the
     reportable pairs the best is kept: most touches, longest span, most
     recent last touch."""
     need = rules["tri_min_touches"]
@@ -741,13 +747,16 @@ def _triangle(df, ups, downs, rules):
                 break
             if abs(u["slope"]) <= flat and abs(d["slope"]) <= flat:
                 continue
+            if max(tu[0], td[0]) > min(tu[-1], td[-1]):    # one line's touches all come before the other's
+                continue
             t0 = min(tu[0], td[0])
             key = (len(tu) + len(td), max(tu[-1], td[-1]) - t0, max(tu[-1], td[-1]))
             if best_key is not None and key <= best_key:
                 continue
             top, bot = line_at(u, last), line_at(d, last)
             apex = last + (top - bot) / (d["slope"] - u["slope"])   # slopes differ: not both flat
-            early = last - rules["break_bars"] + 1      # a live pattern is judged on a candle in early..last
+            # a live pattern is judged on a candle in early..last; clamped so any break_bars is safe
+            early = min(last, max(last - rules["break_bars"] + 1, t0 + 1))
             if apex <= early or (early - t0) / (apex - t0) > w1 or (last - t0) / (apex - t0) < w0:
                 continue                                # no such candle can be in the window: skip the break check
             ju, jd = _break_bar(close, atr, u, True, rules), _break_bar(close, atr, d, False, rules)
@@ -764,6 +773,8 @@ def _triangle(df, ups, downs, rules):
             else:
                 bull = j == ju
                 level, opp = (top, bot) if bull else (bot, top)
+                if (1 if bull else -1) * (close[last] - level) <= 0:     # closed back inside the broken line
+                    continue
                 stop = _min_risk(opp - (1 if bull else -1) * rules["stop_atr"] * a, close[last], a, bull, rules)
                 side, state, level, stop = ("bullish" if bull else "bearish"), "broke out", float(level), float(stop)
             best_key = key
@@ -789,8 +800,8 @@ def _flags(df, fhi, flo, rules):
     one of each. `fhi` / `flo` are the 2/2 swing highs and lows: a bull pole
     ends on a swing high, a bear pole on a swing low. Poles are tried newest
     first and the first one whose flag passes every rule and is forming or
-    just broken out is reported, so a dead or failed flag does not hide an
-    older live one. A breakout is judged on its break candle: the flag's
+    just broken out (the last close still beyond the edge) is reported, so
+    a dead or failed flag does not hide an older live one. A breakout is judged on its break candle: the flag's
     length runs to it and its volume to the candle before it, so a break on
     the last allowed candle or on heavy volume stays reported. "Down or
     flat" allows flat_atr x ATR per candle, as for triangles. The cheap rules
@@ -845,6 +856,8 @@ def _flags(df, fhi, flo, rules):
                     continue
                 state, at, flag_vol = "forming", last, means[-1]
             elif j <= last - bb:                        # broke out long ago: the flag is dead
+                continue
+            elif s * (close[last] - level) <= 0:        # closed back inside the broken edge
                 continue
             else:
                 state, at, flag_vol = "broke out", j, means[j - h - 2]
@@ -2662,6 +2675,14 @@ def pattern_span(pat):
     return max(0, first - 15), pat["captured_bar"] + 1
 
 
+def apex_bar(lines):
+    """Bar where a detection's upper and lower lines (its "lines", both ending on the capture
+    candle) meet, or inf when they do not close in."""
+    (a1, p1, b1, q1), (a2, p2, b2, q2) = lines
+    s1, s2 = (q1 - p1) / (b1 - a1), (q2 - p2) / (b2 - a2)
+    return b1 + (q1 - q2) / (s2 - s1) if s2 > s1 else np.inf
+
+
 def pattern_figure(df, pat, base, tf, narrow=False):
     """A detect_patterns() detection as it stood on its capture candle: candles up to
     and including it and nothing after, even when `df` runs on. The pattern's lines
@@ -2684,10 +2705,8 @@ def pattern_figure(df, pat, base, tf, narrow=False):
     for sp in ax.spines.values():
         sp.set_color(line)
 
-    apex = np.inf
-    if pat["kind"] == "triangle":           # past the apex the two lines have crossed: neither is drawn beyond it
-        (a1, p1, b1, q1), (a2, p2, b2, q2) = pat["lines"]
-        apex = b1 + (q1 - q2) / ((q2 - p2) / (b2 - a2) - (q1 - p1) / (b1 - a1))
+    # past the apex the two lines have crossed: neither is drawn beyond it
+    apex = apex_bar(pat["lines"]) if len(pat["lines"]) == 2 else np.inf
     right = cap
     for a, p, b, q in pat["lines"]:
         at = lambda bar: p + (q - p) / (b - a) * (bar - a)
@@ -2721,8 +2740,11 @@ def pattern_figure(df, pat, base, tf, narrow=False):
             "triangle": f"triangle ({str(pat['sub']).lower()})"}.get(pat["kind"], f"diagonal {pat['kind']}")
     when = (df.index[cap] + pd.Timedelta(minutes=TF_CFG[tf]["minutes"]) +
             pd.Timedelta(hours=DISPLAY_TZ_OFFSET_H)).strftime("%b %d, %I:%M %p")      # the capture candle's close
+    state = pat["state"]
+    if pat["kind"] == "triangle" and state == "broke out":
+        state += " upward" if pat["side"] == "bullish" else " downward"
     sep = "\n" if narrow else " "           # one line does not fit a phone's width
-    ax.set_title(f"{base} {TF_CFG[tf]['label']} {name}, {pat['state']},{sep}captured {when} PHT", fontsize=11, color=fg)
+    ax.set_title(f"{base} {TF_CFG[tf]['label']} {name}, {state},{sep}captured {when} PHT", fontsize=11, color=fg)
     # on a phone a sub-cent price on the right would squeeze the panel: the prices go under the axis
     ax.set_xlabel("   ·   ".join(priced) + "\ntimes in PHT" if narrow else "times are Philippine time (PHT)",
                   fontsize=10, color=mut)
@@ -3101,12 +3123,23 @@ def min_risk_stop(entry, stop, k):
     return min(stop, entry * (1 - BT_MIN_RISK)) if k > 0 else max(stop, entry * (1 + BT_MIN_RISK))
 
 
+def trade_cost(entry, stop, k):
+    """For a stop from min_risk_stop(): risk_pct, entry to stop as % of the entry, and fee_r,
+    the fee trade_result() takes off, in R."""
+    risk = (entry - stop) * k
+    return {"risk_pct": 100 * risk / entry, "fee_r": entry * BT_FEE / risk}
+
+
 def resolution(df, i, pat, max_bars, rules=PATTERN):
     """For a forming pattern captured at bar i: the first close within max_bars beyond a line
-    (extended at its slope) by more than touch_atr x ATR. "up", "down" or "neither"."""
+    (extended at its slope) by more than touch_atr x ATR. "up", "down" or "neither"; "neither"
+    too once the lines meet (a triangle's apex), past which upper and lower have swapped."""
     close, atr = df["close"].values, df["atr"].values
     (a1, p1, b1, q1), (a2, p2, b2, q2) = pat["lines"]          # upper line, then lower
+    apex = apex_bar(pat["lines"])
     for j in range(i + 1, min(i + max_bars + 1, len(df))):
+        if j >= apex:
+            return "neither"
         tol = rules["touch_atr"] * atr[j]
         if close[j] - (p1 + (q1 - p1) / (b1 - a1) * (j - a1)) > tol:
             return "up"
@@ -3129,15 +3162,16 @@ def pattern_replay(df, tf, rules=PATTERN):
             if any(anc == p["anchors"] or bars & tb for anc, tb in seen.get(key, ())):
                 continue                                 # the same structure, already recorded
             seen.setdefault(key, []).append((p["anchors"], bars))
-            res = {n: None for n in (1, 2)}
+            res, cost = {n: None for n in (1, 2)}, {"risk_pct": None, "fee_r": None}
             if p["side"]:
                 k = 1 if p["side"] == "bullish" else -1
                 entry = float(close[i]) * (1 + k * BT_SLIP)
                 stop = min_risk_stop(entry, p["stop_ref"], k)
                 res = {n: trade_result(df, i, p["side"], entry, stop, n, wait) for n in (1, 2)}
+                cost = trade_cost(entry, stop, k)
             recs.append({"kind": p["kind"], "side": p["side"], "state": p["state"], "sub": p["sub"],
                          "tf": tf, "bar": i, "time": df.index[i], "r1": res[1] and res[1]["r"],
-                         "r2": res[2] and res[2]["r"],
+                         "r2": res[2] and res[2]["r"], **cost,
                          "resolved": resolution(df, i, p, wait, rules) if p["state"] == "forming" else None, "pat": p})
     return recs
 
@@ -3152,26 +3186,32 @@ def baseline_replay(df, tf, every=20):
             stop = min_risk_stop(entry, float(close[i] - k * atr[i]), k)
             res = {n: trade_result(df, i, side, entry, stop, n, wait) for n in (1, 2)}
             recs.append({"kind": "baseline", "state": "every 20th bar", "side": side, "tf": tf,
-                         "time": df.index[i], "r1": res[1] and res[1]["r"], "r2": res[2] and res[2]["r"]})
+                         "time": df.index[i], "r1": res[1] and res[1]["r"], "r2": res[2] and res[2]["r"],
+                         **trade_cost(entry, stop, k)})
     return recs
 
 
 def pattern_stats(records):
     """{"n"} below BT_MIN_N resolved trades, else n, win1, win2 (% of trades above zero),
-    exp1, exp2 (mean R), over records whose r2 is not None."""
+    exp1, exp2 (mean R), gross2 (mean R at 2R before fees) and risk (mean stop distance,
+    % of price), over records whose r2 is not None."""
     ts = [r for r in records if r["r2"] is not None]
     if len(ts) < BT_MIN_N:
         return {"n": len(ts)}
     r1, r2 = [t["r1"] for t in ts], [t["r2"] for t in ts]
     return {"n": len(ts), "win1": round(100 * sum(r > 0 for r in r1) / len(ts), 1),
             "win2": round(100 * sum(r > 0 for r in r2) / len(ts), 1),
-            "exp1": round(statistics.mean(r1), 2), "exp2": round(statistics.mean(r2), 2)}
+            "exp1": round(statistics.mean(r1), 2), "exp2": round(statistics.mean(r2), 2),
+            "gross2": round(statistics.mean(t["r2"] + t["fee_r"] for t in ts), 2),
+            "risk": round(statistics.mean(t["risk_pct"] for t in ts), 2)}
 
 
 def sample_name(rec, n, pair, tf):
-    """File name of a sample chart, ASCII only (some bases are not), no spaces."""
+    """File name of a sample chart, ASCII only (some bases are not), no spaces: kind, sub
+    (triangles), state, side ("noside" for a forming triangle), n, base, timeframe."""
     base = pair.split("/")[0].encode("ascii", "replace").decode().replace("?", "_")
-    return f"{rec['kind']}_{rec['state']}_{n}_{base}_{tf}.png".replace(" ", "-")
+    sub = f"_{rec['sub'].lower()}" if rec["sub"] else ""
+    return f"{rec['kind']}{sub}_{rec['state']}_{rec['side'] or 'noside'}_{n}_{base}_{tf}.png".replace(" ", "-")
 
 
 def pattern_label(r):
@@ -3203,11 +3243,12 @@ def run_pattern_backtest(exid="binance", n_pairs=150, symbols=(), samples=0, ski
 
     recs, base, frames = [], [], {}
     for n, sym in enumerate(pairs, 1):
-        got = 0
+        got, fetched = 0, 0
         for tf, minutes in (("4h", 240), ("1h", 60)):
             df = drop_forming_candle(fetch_df_deep(ex, limiter, sym, tf, BT_BARS), minutes)
             if df is None or len(df) < 80:
                 continue
+            fetched += 1
             df = with_indicators(df).iloc[-BT_BARS:]     # Binance pages give ~2000 bars; ATR settled on all of them
             rs = pattern_replay(df, tf)
             for r in rs:
@@ -3217,22 +3258,25 @@ def run_pattern_backtest(exid="binance", n_pairs=150, symbols=(), samples=0, ski
             got += len(rs)
             if samples:
                 frames[sym, tf] = df                   # shortcut: every frame is kept; ~50 MB at 150 pairs
-        print(f"[{n}/{len(pairs)}] {sym.encode('ascii', 'replace').decode()}: {got} pattern(s)")
+        print(f"[{n}/{len(pairs)}] {sym.encode('ascii', 'replace').decode()}: "
+              + (f"{got} pattern(s)" if fetched else "skipped (no data)"))
+
+    W = 57                                               # width of one half of the main table
 
     def half(rs):
         s = pattern_stats(rs)
         if "exp2" not in s:
-            return f"{s['n']:>5}  insufficient".ljust(40)
-        return f"{s['n']:>5}{s['win1']:>8.1f}{s['win2']:>8.1f}{s['exp1']:>+9.2f}{s['exp2']:>+9.2f}".ljust(40)
+            return f"{s['n']:>5}  insufficient".ljust(W)
+        return (f"{s['n']:>5}{s['win1']:>8.1f}{s['win2']:>8.1f}{s['exp1']:>+9.2f}{s['exp2']:>+9.2f}"
+                f"{s['gross2']:>+10.2f}{s['risk']:>7.2f}").ljust(W)
 
-    def shares(rs):
+    def shares(rs, ways):
         if len(rs) < BT_MIN_N:
-            return f"{len(rs):>5}  insufficient".ljust(29)
-        return f"{len(rs):>5}" + "".join(f"{100 * sum(r['resolved'] == w for r in rs) / len(rs):>8.1f}"
-                                         for w in ("up", "down", "neither"))
+            return f"{len(rs):>5}  insufficient".ljust(41)
+        return f"{len(rs):>5}" + "".join(f"{100 * sum(r['resolved'] == w for r in rs) / len(rs):>12.1f}" for w in ways)
 
-    cols = f"{'n':>5}{'win1R%':>8}{'win2R%':>8}{'avg1R':>9}{'avg2R':>9}"
-    rcols = f"{'n':>5}{'up %':>8}{'down %':>8}{'neither':>8}"
+    row = lambda r: (r["kind"], r["sub"] or "", r["state"], r["side"] or "")     # one table row
+    cols = f"{'n':>5}{'win1R%':>8}{'win2R%':>8}{'avg1R':>9}{'avg2R':>9}{'nofee2R':>10}{'stop%':>7}"
     print(f"\nCHART PATTERNS, {len(recs)} patterns on {len(pairs)} pairs ({exid.upper()})")
     for tf in ("4h", "1h"):
         ps, bs = [r for r in recs if r["tf"] == tf], [r for r in base if r["tf"] == tf]
@@ -3244,31 +3288,38 @@ def run_pattern_backtest(exid="binance", n_pairs=150, symbols=(), samples=0, ski
         late = lambda g: [r for r in g if r["time"] >= cut]
         groups = {}
         for r in ps:
-            groups.setdefault((r["kind"], r["sub"] or "", r["state"], r["side"] or ""), []).append(r)
+            groups.setdefault(row(r), []).append(r)
         print(f"\n{TF_CFG[tf]['label']}, split at {cut:%Y-%m-%d %H:%M}")
-        print(f"{'':<42}{'earlier 70% of patterns':<40} | later 30% of patterns")
-        print(f"{'pattern, state':<42}{cols:<40} | {cols}")
+        print(f"{'':<42}{'earlier 70% of patterns':<{W}} | later 30% of patterns")
+        print(f"{'pattern, state':<42}{cols:<{W}} | {cols}")
         for side in ("bullish", "bearish"):
             g = [r for r in bs if r["side"] == side]
             print(f"{pattern_label(g[0]) if g else '':<42}{half(early(g))} | {half(late(g))}")
         for key in sorted(groups):
             g = groups[key]
             if g[0]["side"] is None:
-                print(f"{pattern_label(g[0]):<42}{'no trade: see where it went below':<40} | ")
+                print(f"{pattern_label(g[0]):<42}{'no trade: see where it went below':<{W}} | ")
             else:
                 print(f"{pattern_label(g[0]):<42}{half(early(g))} | {half(late(g))}")
-        forming = [k for k in sorted(groups) if k[2] == "forming"]
-        if forming:
-            print(f"\n{'forming: where price went next':<42}{rcols:<40} | {rcols}")
-            for key in forming:
-                g = groups[key]
-                print(f"{pattern_label(g[0]):<42}{shares(early(g)):<40} | {shares(late(g))}")
+        head = None
+        for key in (k for k in sorted(groups) if k[2] == "forming"):
+            g = groups[key]
+            names = ("expected", "other way", "neither") if key[0] == "flag" else ("up", "down", "neither")
+            if names != head:                            # flags and triangles name their columns differently
+                head = names
+                rcols = f"{'n':>5}" + "".join(f"{c + ' %':>12}" for c in names)
+                print(f"\n{'forming ' + key[0] + 's: where price went next':<42}{rcols:<42} | {rcols}")
+            ways = ("down", "up", "neither") if key[3] == "bearish" else ("up", "down", "neither")
+            print(f"{pattern_label(g[0]):<42}{shares(early(g), ways):<42} | {shares(late(g), ways)}")
     print(f"""
 Each row is one pattern in one state. A pattern is counted once, on the first candle it
 appears in that state (the same lines seen again on later candles are not counted again).
+Rows can share candles (a triangle's top line with three touches is also a diagonal resistance),
+so rows must not be added together.
 n = trades that finished. win1R% / win2R% = share of trades that ended above zero, and
 avg1R / avg2R = average result in R (R = the distance from entry to the stop actually used), when
-taking profit at 1 x or 2 x that distance. Entry: the close of the candle the pattern appears on,
+taking profit at 1 x or 2 x that distance, after fees. nofee2R = avg2R before fees. stop% = how far
+the stop was from the entry on average, as % of price. Entry: the close of the candle the pattern appears on,
 {BT_SLIP:.2%} slippage against the trade; stop: the pattern's own stop, but a stop closer than
 {BT_MIN_RISK:.1%} of price is moved out to {BT_MIN_RISK:.1%}, for patterns and random entries alike; fees {BT_FEE:.2%} of price round trip,
 in R; a trade still open {BT_TIME_EXIT['4h']} candles (4H) / {BT_TIME_EXIT['1h']} candles (1H) later is closed at that
@@ -3276,10 +3327,15 @@ candle's close. A candle touching both the stop and the target counts as the sto
 {BT_MIN_N} finished trades -> insufficient.
 Random entry rows: the same trade test entered long and short on every 20th candle with a stop
 1 ATR away. A pattern is worth having only if it beats the random entry on the same side, and
-not merely zero: a row near the random entry's numbers is a coin toss.
+not merely zero: a row near the random entry's numbers is a coin toss. Fees weigh more on a tight
+stop (they are the same share of price, so more R when R is small), so to judge whether a pattern
+has an edge compare its before-fee average (nofee2R) with the random entry's nofee2R on the same
+side; the after-fee avg2R is what would have been kept.
 Forming rows (triangles and flags not yet broken) also show where price went next: up = a close
 above the upper line by {PATTERN['touch_atr']} ATR, down = below the lower line, within the same {BT_TIME_EXIT['4h']} / {BT_TIME_EXIT['1h']}
-candles; neither = it did not break out either way in time. A forming triangle has no side, so no trade.
+candles; neither = it did not break out either way in time, or a triangle reached its tip first.
+Flags show expected (up for a bull flag, down for a bear flag), the other way, or neither.
+A forming triangle has no side, so no trade.
 Earlier / later: records split at the date 70% of each timeframe's patterns had appeared; the
 random entry rows are split at that same date, so earlier is compared with earlier and later with later.
 
@@ -3290,7 +3346,7 @@ are not replayed; the pattern rule numbers are untuned starting values.""")
         os.makedirs(out_dir, exist_ok=True)
         rng, kinds = random.Random(7), {}
         for r in recs:
-            kinds.setdefault((r["kind"], r["state"]), []).append(r)
+            kinds.setdefault(row(r), []).append(r)
         for key in sorted(kinds):
             for n, r in enumerate(rng.sample(kinds[key], min(samples, len(kinds[key]))), 1):
                 png = render_pattern(frames[r["pair"], r["tf"]], r["pat"], r["pair"].split("/")[0], r["tf"])
@@ -6325,6 +6381,12 @@ document.addEventListener('DOMContentLoaded', function(){
 
 if __name__ == "__main__":
     import argparse
+
+    def count(s):
+        if not s.lstrip("-").isdigit() or int(s) < 0:
+            raise argparse.ArgumentTypeError(f"must be a whole number, 0 or more (got {s})")
+        return int(s)
+
     ap = argparse.ArgumentParser(description="MACD wave divergence screener")
     ap.add_argument("--backtest", action="store_true",
                     help="replay the stored history and print win rates instead of starting the dashboard")
@@ -6332,9 +6394,9 @@ if __name__ == "__main__":
                     help="measure how often BUILDING coins become movers the next day")
     ap.add_argument("--backtest-patterns", action="store_true",
                     help="replay the chart-pattern rules and print what followed each pattern")
-    ap.add_argument("--samples", type=int, default=0,
-                    help="with --backtest-patterns: write up to N example charts per pattern and state")
-    ap.add_argument("--skip", type=int, default=0,
+    ap.add_argument("--samples", type=count, default=0,
+                    help="with --backtest-patterns: write up to N example charts per table row")
+    ap.add_argument("--skip", type=count, default=0,
                     help="with --backtest-patterns: skip the N most liquid pairs first")
     ap.add_argument("--exchange", default="binance", choices=sorted(ALLOWED_EXCHANGES))
     ap.add_argument("--pairs", type=int, default=30,

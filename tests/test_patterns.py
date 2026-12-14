@@ -2,9 +2,14 @@
 
 Run with:  python -m unittest tests.test_patterns -v
 """
+import contextlib
+import io
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import macd_divergence_screener_v5 as m  # noqa: E402
@@ -115,6 +120,24 @@ class Diagonals(unittest.TestCase):
         p = one(df, "resistance")
         self.assertEqual((p["side"], p["state"]), ("bearish", "at the line"))
 
+    def test_a_nearly_flat_top_is_not_a_diagonal(self):
+        # highs 110.0 / 109.9 / 109.8 at 10, 32, 54: falling 0.005 a candle, under flat_atr (0.05)
+        df = zigzag_df([(0, 104), (10, 109.8), (20, 104), (32, 109.7), (42, 104), (54, 109.6), (63, 105), (70, 109.4)])
+        self.assertNotIn("resistance", [k for k, _, _ in kinds(df)])
+        self.assertIn("resistance", [k for k, _, _ in kinds(df, rules={**m.PATTERN, "flat_atr": 0.0})])   # the slope rule is why
+
+    def test_a_break_that_falls_back_inside_is_not_reported(self):
+        # breaks the line (101.9 at 71) at 71, then closes back under it: 101.0 under 101.6, 99.0 under 101.3
+        for pts in (RESIST + [(71, 103), (73, 99)], [(b, 200 - p) for b, p in RESIST + [(71, 103), (73, 99)]]):
+            df = zigzag_df(pts)
+            self.assertEqual([s for _, _, s in kinds(df.iloc[:72])], ["broke out"])
+            for i in (72, 73):
+                self.assertEqual(kinds(df.iloc[:i + 1]), [], i)                 # not broke out, not at the line
+
+    def test_a_break_that_holds_two_candles_is_still_reported(self):
+        for pts in (RESIST + [(71, 103), (73, 103.5)], [(b, 200 - p) for b, p in RESIST + [(71, 103), (73, 103.5)]]):
+            self.assertEqual([s for _, _, s in kinds(zigzag_df(pts))], ["broke out"])
+
     def test_tied_highs_make_no_line(self):                                # Review Focus 3
         df = zigzag_df([(0, 100), (80, 100)])                                   # dead flat: every high equal
         self.assertEqual(m.detect_patterns(df), [])
@@ -167,6 +190,25 @@ class Triangles(unittest.TestCase):
         p = one(zigzag_df(TRIANGLE[:-1] + [(65, 98.5), (66, 100.2), (68, 101)]), "triangle")
         self.assertEqual((p["side"], p["state"], p["captured_bar"]), ("bullish", "broke out", 68))
 
+    def test_a_break_that_falls_back_inside_is_not_reported(self):
+        # breaks the top at 66, then closes 98.0 at 68, under the top line (98.9)
+        df = zigzag_df(TRIANGLE[:-1] + [(65, 98.5), (66, 100.2), (68, 98.0)])
+        self.assertIn(("triangle", "bullish", "broke out"), kinds(df.iloc[:67]))
+        self.assertNotIn("triangle", [k for k, _, _ in kinds(df)])
+
+    def test_lines_that_do_not_overlap_in_time_are_not_a_triangle(self):
+        # a falling top touched at 15, 25, 35 only, a rising bottom touched at 45, 55 only
+        df = zigzag_df([(0, 100), (15, 110), (20, 105), (25, 109), (30, 103), (35, 108), (45, 100), (50, 104),
+                        (55, 101), (61, 103)])
+        self.assertNotIn("triangle", [k for k, _, _ in kinds(df)])
+
+    def test_any_break_bars_keeps_a_forming_triangle(self):
+        # the second frame ends at 66, 89.5% of the way to the apex (72)
+        for pts in (TRIANGLE, TRIANGLE[:-1] + [(66, 98.5)]):
+            for bb in (0, 6):
+                got = kinds(zigzag_df(pts), rules={**m.PATTERN, "break_bars": bb})
+                self.assertIn(("triangle", None, "forming"), got, (pts[-1], bb))
+
 
 def flag_df(points, **kw):
     n = points[-1][0] + 1
@@ -213,6 +255,12 @@ class Flags(unittest.TestCase):
         # breaks the top (113.7 at bar 70) on the 30th candle after the pole; bar 72 is 32 candles after it
         p = one(flag_df(FLAG + [(69, 113.5), (70, 117), (72, 118)]), "flag")
         self.assertEqual((p["state"], p["captured_bar"]), ("broke out", 72))
+
+    def test_a_break_that_falls_back_inside_is_not_reported(self):
+        # breaks the top at 69, then closes 113.0 at 71, under the top line (113.55)
+        df = flag_df(FLAG + [(70, 117), (71, 113)])
+        self.assertEqual(kinds(df.iloc[:71]), [("flag", "bullish", "broke out")])
+        self.assertNotIn("flag", [k for k, _, _ in kinds(df)])
 
     def test_a_breakout_on_heavy_volume_is_still_reported(self):
         df = flag_df(FLAG_BREAK)
@@ -292,6 +340,12 @@ class PatternChart(unittest.TestCase):
         self.assertAlmostEqual(ends[0][0], ends[1][0])                    # both stop where they meet
         self.assertAlmostEqual(ends[0][1], ends[1][1])
 
+    def test_a_broke_out_triangle_title_says_which_way(self):
+        pts = TRIANGLE + [(64, 102)]
+        for frame, way in ((pts, "broke out upward"), ([(b, 200 - p) for b, p in pts], "broke out downward")):
+            df = zigzag_df(frame)
+            self.assertIn(f"triangle (symmetrical), {way},", m.pattern_figure(df, one(df, "triangle"), "TEST", "4h").axes[0].get_title())
+
 
 def padded(points, pad):
     """The fixture after `pad` quiet bars, so the replay (which starts at MIN_HISTORY - 1) reaches it."""
@@ -329,10 +383,44 @@ class PatternReplay(unittest.TestCase):
         self.assertEqual(first(a), first(b))                               # identical up to bar 373, different after
 
     def test_unresolved_trades_are_left_out_of_the_stats(self):            # Review Focus 5
-        recs = [{"r1": 1.0, "r2": 2.0}] * 20 + [{"r1": -1.0, "r2": -1.0}] * 20 + [{"r1": None, "r2": None}] * 9
+        cost = {"fee_r": 0.0, "risk_pct": 1.0}
+        recs = [{"r1": 1.0, "r2": 2.0, **cost}] * 20 + [{"r1": -1.0, "r2": -1.0, **cost}] * 20 + [{"r1": None, "r2": None}] * 9
         s = m.pattern_stats(recs)
         self.assertEqual((s["n"], s["win2"], s["exp2"]), (40, 50.0, 0.5))
         self.assertEqual(m.pattern_stats(recs[:29]), {"n": 29})
+
+    def test_stats_give_the_result_before_fees_and_the_stop_distance(self):
+        # 20 wins of 2R and 20 losses of 1R, each less a 0.1R fee; stops 1% and 2% from entry
+        recs = [{"r1": 0.9, "r2": 1.9, "fee_r": 0.1, "risk_pct": 1.0}] * 20 + [{"r1": -1.1, "r2": -1.1, "fee_r": 0.1, "risk_pct": 2.0}] * 20
+        s = m.pattern_stats(recs)
+        self.assertEqual((s["exp2"], s["gross2"], s["risk"]), (0.4, 0.5, 1.5))
+
+    def test_a_record_keeps_its_fee_in_r_and_its_stop_distance(self):
+        df = self.frame(RESIST_BREAK, 125)
+        r = [r for r in m.pattern_replay(df, "4h") if r["state"] == "broke out"][0]
+        entry = df["close"].iloc[r["bar"]] * (1 + m.BT_SLIP)
+        stop = m.min_risk_stop(entry, r["pat"]["stop_ref"], 1)
+        self.assertAlmostEqual(r["fee_r"], entry * m.BT_FEE / (entry - stop))
+        self.assertAlmostEqual(r["risk_pct"], 100 * (entry - stop) / entry)
+        b = m.baseline_replay(df, "4h")[0]                                  # long, 1 ATR stop (above 0.5% here)
+        i = m.MIN_HISTORY - 1
+        entry = df["close"].iloc[i] * (1 + m.BT_SLIP)
+        stop = m.min_risk_stop(entry, df["close"].iloc[i] - df["atr"].iloc[i], 1)
+        self.assertAlmostEqual(b["fee_r"], entry * m.BT_FEE / (entry - stop))
+        self.assertAlmostEqual(b["risk_pct"], 100 * (entry - stop) / entry)
+
+    def test_a_triangle_that_drifts_through_its_apex_resolves_neither(self):
+        # the apex is at bar 72, price 98.5; capture at 61
+        p = one(zigzag_df(TRIANGLE), "triangle")
+        flat = TRIANGLE + [(62, 98.5), (100, 98.5)]
+        down = TRIANGLE + [(64, 96), (100, 96)]
+        mirror = lambda pts: [(b, 200 - q) for b, q in pts]
+        pm = one(zigzag_df(mirror(TRIANGLE)), "triangle")
+        self.assertEqual(m.resolution(zigzag_df(flat), 61, p, 30), "neither")
+        self.assertEqual(m.resolution(zigzag_df(mirror(flat)), 61, pm, 30), "neither")
+        self.assertEqual(m.resolution(zigzag_df(down), 61, p, 30), "down")
+        self.assertEqual(m.resolution(zigzag_df(mirror(down)), 61, pm, 30), "up")
+        self.assertEqual(m.resolution(zigzag_df(flat), 61, p, 5), "neither")   # nothing within 5 candles
 
     def test_baseline_enters_both_ways_every_20_bars(self):
         df = self.frame(RESIST_BREAK, 125)
@@ -362,8 +450,60 @@ class PatternReplay(unittest.TestCase):
         self.assertAlmostEqual(m.min_risk_stop(100.0, 100.1, -1), 100.5)
 
     def test_sample_file_name_is_ascii(self):                              # Review Focus 6
-        name = m.sample_name({"kind": "flag", "state": "broke out"}, 3, "币安人生/USDT:USDT", "4h")
+        name = m.sample_name({"kind": "flag", "sub": None, "state": "broke out", "side": "bearish"}, 3, "币安人生/USDT:USDT", "4h")
         self.assertTrue(name.isascii() and name.endswith("_4h.png") and " " not in name, name)
+        self.assertIn("bearish", name)
+        name = m.sample_name({"kind": "triangle", "sub": "SYMMETRICAL", "state": "forming", "side": None}, 1, "BTC/USDT:USDT", "1h")
+        self.assertTrue("symmetrical" in name and "noside" in name and name.endswith("_1h.png") and " " not in name, name)
+
+
+class PatternBacktestRun(unittest.TestCase):
+    """run_pattern_backtest with the exchange and the replay mocked: no network."""
+
+    def test_output_and_samples(self):
+        raw = zigzag_df([(0, 100), (40, 110), (120, 100)]).drop(columns="atr")
+        t = raw.index[100]
+        def rec(kind, sub, side, state, resolved=None, r=None):
+            cost = {"fee_r": 0.1, "risk_pct": 1.0} if r is not None else {}
+            return {"kind": kind, "sub": sub, "side": side, "state": state, "tf": "4h", "bar": 100, "time": t,
+                    "r1": r, "r2": r, "resolved": resolved, "pat": None, **cost}
+        recs = ([rec("flag", None, "bearish", "forming", w, -1.1) for w in ("down", "down", "down", "up")]
+                + [rec("triangle", "SYMMETRICAL", None, "forming", "up"), rec("flag", None, "bullish", "broke out", r=1.9)])
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(m, "make_exchange", return_value=mock.Mock()), \
+             mock.patch.object(m, "usdt_perps", return_value=["AAA/USDT:USDT", "BBB/USDT:USDT"]), \
+             mock.patch.object(m, "fetch_df_deep", side_effect=lambda ex, lim, sym, tf, n: raw if sym[0] == "A" else None), \
+             mock.patch.object(m, "pattern_replay", side_effect=lambda df, tf: [dict(r) for r in recs] if tf == "4h" else []), \
+             mock.patch.object(m, "baseline_replay", return_value=[]), \
+             mock.patch.object(m, "render_pattern", return_value=b"png"), \
+             mock.patch.object(m, "BT_MIN_N", 1), contextlib.redirect_stdout(out):
+            m.run_pattern_backtest(symbols={"AAA", "BBB"}, samples=2, out_dir=tmp)
+            files = sorted(os.listdir(tmp))
+        text = out.getvalue()
+        self.assertIn("BBB/USDT:USDT: skipped (no data)", text)
+        self.assertIn("AAA/USDT:USDT: 6 pattern(s)", text)
+        self.assertIn("must not be added together", text)
+        self.assertIn("before-fee", text)
+        flag = [l for l in text.splitlines() if l.startswith("bear flag, forming") and "|" in l][-1]   # the where-it-went row
+        self.assertEqual(flag.split("|")[1].split(), ["4", "75.0", "25.0", "0.0"])                   # expected way, other way, neither
+        tri = [l for l in text.splitlines() if l.startswith("symmetrical triangle, forming") and "|" in l][-1]
+        self.assertEqual(tri.split("|")[1].split(), ["1", "100.0", "0.0", "0.0"])                    # up, down, neither
+        self.assertIn("expected", text)
+        row = [l for l in text.splitlines() if l.startswith("bull flag, broke out")][0]
+        self.assertEqual(row.split("|")[1].split(), ["1", "100.0", "100.0", "+1.90", "+1.90", "+2.00", "1.00"])
+        self.assertEqual(files, [
+            "flag_broke-out_bullish_1_AAA_4h.png", "flag_forming_bearish_1_AAA_4h.png", "flag_forming_bearish_2_AAA_4h.png",
+            "triangle_symmetrical_forming_noside_1_AAA_4h.png"])
+
+    def test_negative_samples_or_skip_are_refused_before_any_fetch(self):
+        script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "macd_divergence_screener_v5.py")
+        for flag in ("--samples", "--skip"):
+            out = subprocess.run([sys.executable, script, "--backtest-patterns", flag, "-1"],
+                                 capture_output=True, text=True, timeout=120)
+            self.assertEqual(out.returncode, 2, out.stderr)
+            self.assertIn(flag, out.stderr)
+            self.assertIn("0 or more", out.stderr)
 
 
 if __name__ == "__main__":

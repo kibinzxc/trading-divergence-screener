@@ -487,6 +487,25 @@ class HeadShoulders(Reversal, unittest.TestCase):
         for f in (lambda x: x, mirror):
             self.assertNotIn("head_shoulders", [k for k, _, _ in kinds(zigzag_df(f(pts)))])
 
+    def test_a_head_that_is_only_a_wick_is_not_one(self):
+        # the candles' bodies stay level with the shoulders; one long wick makes the head
+        pts = [(0, 110), (15, 101), (25, 105), (35, 100.8), (45, 105.5), (55, 101.3), (65, 103.5)]
+        for f, col in ((lambda x: x, "low"), (mirror, "high")):
+            df = zigzag_df(f(pts))
+            df.loc[df.index[35], col] = df[col].iloc[35] + (-5 if col == "low" else 5)
+            self.assertNotIn("head_shoulders", [k for k, _, _ in kinds(df)])
+
+    def test_the_head_must_stand_out_from_the_shoulders(self):
+        # head 1.5 under the shoulders but the neckline 6 over it: the shoulders sit near the head, not the neckline
+        pts = [(0, 110), (15, 101), (25, 105), (35, 99.5), (45, 105.5), (55, 101.3), (65, 103.5)]
+        for f in (lambda x: x, mirror):
+            self.assertNotIn("head_shoulders", [k for k, _, _ in kinds(zigzag_df(f(pts)))])
+
+    def test_a_steep_neckline_is_not_one(self):
+        pts = [(0, 110), (15, 101), (25, 105), (35, 94), (45, 111), (55, 101.3), (65, 103.5)]   # neckline 105 -> 111
+        for f in (lambda x: x, mirror):
+            self.assertNotIn("head_shoulders", [k for k, _, _ in kinds(zigzag_df(f(pts)))])
+
     def test_a_shallow_head_is_not_one(self):
         pts = [(0, 110), (15, 101), (25, 105), (35, 100.5), (45, 105.5), (55, 101.3), (65, 103.5)]   # 0.5 ATR under
         for f in (lambda x: x, mirror):

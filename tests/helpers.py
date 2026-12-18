@@ -70,7 +70,7 @@ DOUBLE_BOTTOM = [(0, 110), (15, 100), (30, 106), (45, 100.3), (55, 104)]   # low
 DOUBLE_BOTTOM_BREAK = DOUBLE_BOTTOM + [(58, 107)]                         # breaks at 58 (106.5 needed)
 DOUBLE_BOTTOM_GONE = DOUBLE_BOTTOM_BREAK + [(61, 108)]
 # lows 100.8 / 97.8 / 101.1 at 15, 35, 55; neckline through highs 105.2 (25) and 105.7 (45); forming
-INV_HS = [(0, 110), (15, 101), (25, 105), (35, 98), (45, 105.5), (55, 101.3), (65, 103.5)]
+INV_HS = [(0, 110), (15, 101), (25, 105), (35, 94), (45, 105.5), (55, 101.3), (65, 103.5)]   # head well under the shoulders
 INV_HS_BREAK = INV_HS + [(68, 107)]                                       # breaks at 68 (neckline 106.28)
 INV_HS_GONE = INV_HS_BREAK + [(71, 108)]
 # upper line 120 - 0.3 (b - 10) through highs 10, 30, 50; lower 108 - 0.16 (b - 10) through lows 20, 40, 60;

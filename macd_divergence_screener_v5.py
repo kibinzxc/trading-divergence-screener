@@ -322,7 +322,8 @@ PATTERN = {
     "pole_atr": 3.0, "pole_bars": 10, "flag_bars": (5, 30), "flag_retrace": 0.5, "flag_parallel": 0.25,
     "stop_atr": 0.25, "min_risk_atr": 0.5,
     "dbl_gap": (10, 100), "dbl_tol_atr": 0.3, "dbl_depth_atr": 2.5,   # double top / bottom
-    "hs_span": 120, "hs_head_atr": 1.0, "hs_shoulder_atr": 1.5, "hs_symmetry": (0.4, 2.5),   # head and shoulders
+    "hs_span": 120, "hs_head_atr": 1.0, "hs_shoulder_atr": 1.5, "hs_symmetry": (0.4, 2.5),
+    "hs_head_share": 0.55, "hs_neck_tilt": 0.4,   # the head stands out; the neckline is nearly flat (shares of head to neckline)   # head and shoulders
 }
 
 
@@ -977,6 +978,9 @@ def _head_shoulders(df, hi, lo, rules):
     hs_head_atr x ATR under both shoulders, the shoulders within hs_shoulder_atr x ATR of each
     other, the right leg hs_symmetry times the left in candles, nothing under the head from
     the left shoulder on; the neckline runs through the highest high on each side of the head.
+    As a trader draws it: the head also shows in the candle bodies (a lone wick is not a head),
+    each shoulder sits at least hs_head_share of the head-to-neckline height above the head, and
+    the neckline moves at most hs_neck_tilt of that height between its two points.
     Forming or just broken up; among several the most recent break, then the latest right
     shoulder. The other is the mirror on the highs."""
     last = len(df) - 1
@@ -985,9 +989,11 @@ def _head_shoulders(df, hi, lo, rules):
         return []
     r0, r1 = rules["hs_symmetry"]
     out = []
-    close = df["close"].values
+    close, opn = df["close"].values, df["open"].values
     for bull, piv, x, y in _sides(df, hi, lo):
         s, best, best_key = (1 if bull else -1), None, None
+        bx = np.minimum(opn, close) if bull else -np.maximum(opn, close)     # body extremes, in the picture's sign
+        body = lambda b: float(bx[max(0, b - 1):b + 2].min())                # the swing candle or a neighbour
         for ls, h, rs in zip(piv, piv[1:], piv[2:]):
             if (rs - ls > rules["hs_span"] or x[h] > min(x[ls], x[rs]) - rules["hs_head_atr"] * a
                     or abs(x[ls] - x[rs]) > rules["hs_shoulder_atr"] * a
@@ -995,6 +1001,11 @@ def _head_shoulders(df, hi, lo, rules):
                     or s * close[last] < x[rs]):        # x is in the picture's sign: the close is already past the right shoulder
                 continue
             n1, n2 = ls + 1 + int(np.argmax(y[ls + 1:h])), h + 1 + int(np.argmax(y[h + 1:rs]))
+            depth = y[n1] + (y[n2] - y[n1]) * (h - n1) / (n2 - n1) - x[h]        # head to neckline, under the head
+            if (body(h) > min(body(ls), body(rs)) - rules["hs_head_atr"] * a
+                    or min(x[ls], x[rs]) - x[h] < rules["hs_head_share"] * depth
+                    or abs(y[n2] - y[n1]) > rules["hs_neck_tilt"] * depth):
+                continue
             neck = {"a": n1, "pa": float(s * y[n1]), "slope": float(s * (y[n2] - y[n1]) / (n2 - n1)), "touches": [rs]}
             p = _neckline(df, neck, bull, float(s * x[rs]), "head_shoulders", "INVERSE" if bull else None,
                           (ls, n1, h, n2, rs),
@@ -5678,7 +5689,7 @@ var TIP = {
   'TRIANGLE':        'Two lines closing in, with 5 touches or more between them, shown from halfway to nine tenths of the way to the point where they meet. A flat top makes it ascending, a flat bottom descending, neither symmetrical. On the Patterns tab it is forming (price inside the triangle) or broke out (a close beyond either line in the last 3 candles, and still beyond it).' + PT_ONLY,
   'DIAGONAL RESISTANCE': 'A line through 3 swing highs or more, falling by more than 1 ATR from its first touch to the last candle, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG,
   'DOUBLE TOP / BOTTOM': 'Two swing highs (a top) or lows (a bottom) 10 to 100 candles apart and level with each other (within 0.3 ATR), with a reversal of at least 2.5 ATR between them; the neckline is the opposite extreme between them. On the Patterns tab it is forming (price has not closed beyond the neckline) or broke out (a close beyond it by more than 0.3 ATR in the last 3 candles, and still beyond it). The mirror image exists: a double top is bearish, a double bottom bullish.' + PT_ONLY,
-  'HEAD AND SHOULDERS': 'Three swing highs (or lows, inverse) across at most 120 candles: a head at least 1 ATR beyond both shoulders, the shoulders within 1.5 ATR of each other, and the right leg 0.4 to 2.5 times the left in candles, joined by a sloped neckline through the two swings between them. On the Patterns tab it is forming or broke out (a close beyond the neckline by more than 0.3 ATR in the last 3 candles, and still beyond it). The inverse is the bullish mirror.' + PT_ONLY,
+  'HEAD AND SHOULDERS': 'Three swing highs (or lows, inverse) across at most 120 candles: a head at least 1 ATR beyond both shoulders, the shoulders within 1.5 ATR of each other, and the right leg 0.4 to 2.5 times the left in candles, joined by a neckline through the two swings between them. As a trader draws it: the head shows in the candle bodies, not only in a wick; each shoulder sits at least 55% of the head-to-neckline height away from the head (the head stands out); and the neckline is nearly flat (it moves less than 40% of that height). On the Patterns tab it is forming or broke out (a close beyond the neckline by more than 0.3 ATR in the last 3 candles, and still beyond it). The inverse is the bullish mirror.' + PT_ONLY,
   'WEDGE':           'Two lines closing in and both sloping the same way by more than 1 ATR, with 5 touches or more, shown from halfway to nine tenths of the way to the point where they meet. A rising wedge is bearish, a falling wedge bullish. On the Patterns tab it is forming or broke out (a close in the last 3 candles beyond the upper line of a falling wedge or the lower line of a rising one, and still beyond it).' + PT_ONLY,
   'DIAGONAL SUPPORT':    'A line through 3 swing lows or more, rising by more than 1 ATR from its first touch to the last candle, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG
 };
@@ -5757,7 +5768,7 @@ var SAMPLES = {
   'DOUBLE TOP / BOTTOM': {w: [[0,110,''],[15,100,'l'],[30,106,''],[45,100.1,'l'],[55,104,'']],
                       lines: [[15,106,55,106,'h']], ring: [15,45], amp: 0.7, names: ['neckline'], say: 'forming',
                       alt: 'Candles: two lows at the same level with a rally between them, a flat neckline from the first low across the rally high to the last candle, only the two lows ringed; a double top is the upside-down version'},
-  'HEAD AND SHOULDERS': {w: [[0,110,''],[15,101,'l'],[25,105.2,'h'],[35,98,'l'],[45,105.7,'h'],[55,101.3,'l'],[65,103.5,'']],
+  'HEAD AND SHOULDERS': {w: [[0,110,''],[15,101,'l'],[25,105.2,'h'],[35,94,'l'],[45,105.7,'h'],[55,101.3,'l'],[65,103.5,'']],
                       lines: [[25,105.2,45,105.7,'h']], ring: [15,35,55], amp: 0.7, names: ['neckline'], say: 'forming',
                       alt: 'Candles: three lows, the middle one the lowest, joined by a neckline over the two rallies, all five touches ringed; the upside-down version is a head and shoulders top'},
   'WEDGE':           {w: [[0,112,''],[10,120,'h'],[20,106.4,'l'],[30,114,'h'],[40,103.2,'l'],[50,108,'h'],[60,100,'l'],[70,101,'']],

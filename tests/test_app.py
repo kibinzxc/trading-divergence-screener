@@ -1406,6 +1406,12 @@ class PageLogic(unittest.TestCase):
         self.assertEqual(self.js_value("PT_TIP"), {"flag": "FLAG", "triangle": "TRIANGLE", "resistance": "DIAGONAL RESISTANCE",
                          "support": "DIAGONAL SUPPORT", "double": "DOUBLE TOP / BOTTOM", "head_shoulders": "HEAD AND SHOULDERS", "wedge": "WEDGE"})
 
+    def test_an_empty_reversal_filter_says_so(self):
+        rows = "[{id:0, pair:'A/USDT:USDT', exchange:'binance', tf:'1h', kind:'flag', state:'forming', captured:9, now:{bars:6}}]"
+        for f in ("double", "head_shoulders", "wedge"):
+            got = self.js_value("(_prows = " + rows + ", _pts = '2026-01-01T00:00:00Z', _pf = '" + f + "', renderPatterns(), els.ptEmpty.textContent)")
+            self.assertEqual(got, "No patterns match this filter.", f)
+
     def test_near_the_line_sorts_between_at_the_line_and_forming(self):
         near = (self.PATS[:-1] + ", {id:5, pair:'FFF/USDT:USDT', tf:'1h', kind:'resistance', side:'bearish',"
                 " state:'near the line', name:'Diagonal resistance', n_touches:3, captured:9000}]")

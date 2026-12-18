@@ -212,7 +212,8 @@ serves both the API and a browser dashboard.
   forming, at the line, near the line (a diagonal's last close within 1.5 ATR
   of it, on its unbroken side) or broke out. Rows are ordered by what happened
   most recently: the latest break first, then the diagonals closest to their line,
-  then the forming triangles furthest along and the youngest flags; a Now column
+  then the forming triangles and wedges furthest along, the forming doubles and
+  head and shoulders nearest their neckline, and the youngest flags; a Now column
   says which. The first 40 rows are listed; a button under the table shows the rest.
   The two tabs point at each other: a Scan row carries a chip for
   its coin's pattern, which opens that pattern here, and a Divergence column here

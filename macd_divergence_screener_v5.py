@@ -667,7 +667,7 @@ def detect_patterns(df, rules=PATTERN, pivots=None):
     return [d for d in (_diagonal(df, ups, lo, True, rules),
                         _diagonal(df, downs, hi, False, rules),
                         _triangle(df, ups, downs, rules)) if d] + _flags(df, fhi, flo, rules) + (
-        _doubles(df, hi, lo, rules) + _head_shoulders(df, hi, lo, rules) + _wedges(df, ups, downs, rules))
+        _doubles(df, hi, lo, rules) + _head_shoulders(df, hi, lo, rules) + _wedges(df, ups, downs, hi, lo, rules))
 
 
 def _break_bar(close, atr, line, upper, rules):
@@ -936,11 +936,12 @@ def _sides(df, hi, lo):
 
 
 def _doubles(df, hi, lo, rules):
-    """The double bottom and the double top on df's last candle, at most one of each. The
-    second low is the latest swing low; the first is the nearest earlier swing low dbl_gap
-    candles back within dbl_tol_atr x ATR of it with no lower low from it to the last candle
-    and the highest high between the two (the neckline) dbl_depth_atr x ATR over the lower
-    low, that is forming or just broken up. A top is the mirror on the highs."""
+    """The double bottom and the double top on df's last candle, at most one of each. A
+    bottom is two swing lows dbl_gap candles apart within dbl_tol_atr x ATR of each other, no
+    lower low from the first to the last candle, and the highest high between them (the
+    neckline) dbl_depth_atr x ATR over the lower low, forming or just broken up. Among several:
+    a breakout first (the most recent), else the earliest second low, so a pair keeps its place
+    when a higher low forms before the break; then the nearest first low. A top is the mirror."""
     last = len(df) - 1
     a = float(df["atr"].values[last])
     if not (np.isfinite(a) and a > 0):
@@ -948,22 +949,25 @@ def _doubles(df, hi, lo, rules):
     g0, g1 = rules["dbl_gap"]
     out = []
     for bull, piv, x, y in _sides(df, hi, lo):
-        s, p2 = (1 if bull else -1), piv[-1] if piv else None
-        for p1 in reversed(piv[:-1]):
-            if p2 - p1 > g1:
-                break
-            bottom = min(x[p1], x[p2])
-            if p2 - p1 < g0 or abs(x[p1] - x[p2]) > rules["dbl_tol_atr"] * a or x[p1:].min() < bottom:
-                continue
-            neck = float(y[p1 + 1:p2].max())
-            if neck - bottom < rules["dbl_depth_atr"] * a:
-                continue
-            p = _neckline(df, {"a": p1, "pa": s * neck, "slope": 0.0, "touches": [p2]}, bull, s * bottom,
-                          "double", "BOTTOM" if bull else "TOP", (p1, p2),
-                          [(p1, float(s * x[p1])), (p2, float(s * x[p2]))], rules)
-            if p:
-                out.append(p)
-                break
+        s, best, best_key = (1 if bull else -1), None, None
+        for k, p2 in enumerate(piv):
+            for p1 in reversed(piv[:k]):
+                if p2 - p1 > g1:
+                    break
+                bottom = min(x[p1], x[p2])
+                if p2 - p1 < g0 or abs(x[p1] - x[p2]) > rules["dbl_tol_atr"] * a or x[p1:].min() < bottom:
+                    continue
+                neck = float(y[p1 + 1:p2].max())
+                if neck - bottom < rules["dbl_depth_atr"] * a:
+                    continue
+                p = _neckline(df, {"a": p1, "pa": s * neck, "slope": 0.0, "touches": [p2]}, bull, s * bottom,
+                              "double", "BOTTOM" if bull else "TOP", (p1, p2),
+                              [(p1, float(s * x[p1])), (p2, float(s * x[p2]))], rules)
+                key = p and (p["now"].get("break_bar", -1), -p2, p1)
+                if p and (best_key is None or key > best_key):
+                    best, best_key = p, key
+        if best:
+            out.append(best)
     return out
 
 
@@ -1001,15 +1005,15 @@ def _head_shoulders(df, hi, lo, rules):
     return out
 
 
-def _wedges(df, ups, downs, rules):
+def _wedges(df, ups, downs, hi, lo, rules):
     """The falling wedge and the rising wedge on df's last candle, at most one of each. Falling:
     an upper line among `ups` and a lower line among `downs` (fit_lines through the highs and
     the lows) both falling by more than line_flat_atr x ATR from their first touch to the last
     candle, converging, touches overlapping in time, tri_min_touches in all, and the last
     candle (a breakout's break candle) tri_window of the way from the first touch to the apex,
     as for a triangle. Forming, or just broken up with the last close still above the upper
-    line; broken down it is not reported. Stop under the lower line (forming) or under its
-    last touch before the break. Among several: most recent break, most touches, latest last
+    line; broken down it is not reported. Stop under the lower line (forming) or under the
+    last swing low in `lo` before the break (the lower line's last touch if none). Among several: most recent break, most touches, latest last
     touch. A rising wedge is the mirror and breaks down."""
     need = rules["tri_min_touches"]
     if not ups or not downs or len(ups[0]["touches"]) + len(downs[0]["touches"]) < need:
@@ -1048,7 +1052,7 @@ def _wedges(df, ups, downs, rules):
                 elif j != (ju if bull else jd) or j <= last - bb or s * (close[last] - (top if bull else bot)) <= 0:
                     continue                            # broken the wrong way, long ago, or closed back inside
                 else:
-                    p = max(t for t in (td if bull else tu) if t < j)
+                    p = max((q for q in (lo if bull else hi) if q < j), default=max(t for t in (td if bull else tu) if t < j))
                     state, now, ext = "broke out", {"break_bar": j}, low[p] if bull else high[p]
                 key = (-1 if j is None else j, len(tu) + len(td), max(tu[-1], td[-1]))
                 if best_key is None or key > best_key:

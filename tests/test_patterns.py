@@ -436,6 +436,18 @@ class Doubles(Reversal, unittest.TestCase):
         self.assertAlmostEqual(p["stop_ref"], 99.8 - 0.25)
         self.assertAlmostEqual(p["now"]["gap_pct"], (106.2 - 104) / 104 * 100)
 
+    def test_a_higher_low_before_the_break_keeps_the_double(self):
+        # rally, a higher low at 70 (confirmed at 75), then a break at 79. At 101 the higher low is
+        # within 1 ATR of the second low, a pair of its own: the older pair holds until a break, and
+        # at 79 it is the inner pair's lower neckline (105.7) that breaks, so that breakout is shown
+        for low, broke in ((103, (15, 45)), (101, (45, 70))):
+            for f, sub in ((lambda x: x, "BOTTOM"), (mirror, "TOP")):
+                df = zigzag_df(f(DOUBLE_BOTTOM + [(62, 105.5), (70, low), (80, 107)]))
+                ours = lambda i: [p for p in m.detect_patterns(df.iloc[:i + 1]) if p["kind"] == "double" and p["sub"] == sub]
+                for i in range(50, 79):                                     # (the rally's two highs make a double top too)
+                    self.assertEqual([p["anchors"] for p in ours(i)], [(15, 45)], (low, sub, i))
+                self.assertEqual([(p["state"], p["anchors"], p["now"]) for p in ours(79)], [("broke out", broke, {"break_bar": 79})])
+
     def test_near_misses(self):
         cases = {"lows 1.5 ATR apart": [(0, 110), (15, 100), (30, 106), (45, 101.5), (55, 104)],
                  "a lower low between": [(0, 110), (15, 100), (22, 104), (27, 98), (33, 106), (45, 100.3), (55, 104)]}
@@ -497,6 +509,15 @@ class Wedges(Reversal, unittest.TestCase):
     def test_broken_the_wrong_way_is_not_reported(self):
         for f in (lambda x: x, mirror):
             self.assertNotIn("wedge", [k for k, _, _ in kinds(zigzag_df(f(WEDGE + [(72, 97.5)])))])
+
+    def test_broke_out_stop_sits_beyond_the_last_swing_point_before_the_break(self):
+        # a higher low at 67, off the lower line (last touch 60), confirmed on the break candle, 72
+        for f, bull in ((lambda x: x, True), (mirror, False)):
+            df = zigzag_df(f(WEDGE[:-1] + [(63, 101.6), (67, 100.6), (73, 102.5)]))
+            p = one(df, "wedge")
+            self.assertEqual((p["state"], p["now"]), ("broke out", {"break_bar": 72}))
+            self.assertNotIn(67, [b for b, _ in p["touches"]])
+            self.assertAlmostEqual(p["stop_ref"], df["low"].iloc[67] - 0.25 if bull else df["high"].iloc[67] + 0.25)
 
 
 class PatternChart(unittest.TestCase):

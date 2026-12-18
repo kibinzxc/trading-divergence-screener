@@ -854,6 +854,30 @@ class Page(unittest.TestCase):
             for k in re.findall(r"'([^']+)'", line.split(", [", 1)[-1]):
                 self.assertIn("'" + k + "':", tip, k)
 
+    def test_words_describe_three_timeframes(self):
+        groups = re.search(r"var TAG_GROUPS = \[(.*?)\n\];", self.html, re.S).group(1)
+        tip = re.search(r"var TIP = \{(.*?)\n\};", self.html, re.S).group(1)
+        self.assertIn("'+ PATTERN':", tip)
+        self.assertIn("'+ PATTERN'", groups)
+        self.assertNotIn("FAM['+ PATTERN']", self.html)
+        tags = re.search(r'<div id="pg-tags".*?<div id="tagsBody"', self.html, re.S).group(0)
+        for want in ("Watch", "4H trend", "15m MACD", "Up", "Down", "Almost"):
+            self.assertIn(want, tags, want)
+        ans = re.search(r'<th class="sortable sorted" data-sort="score" title="([^"]*)"', self.html).group(1)
+        for want in ("4H trend", "15m MACD", "Watch", "almost"):
+            self.assertIn(want, ans, want)
+        stop = re.search(r'<th title="([^"]*)">Stop</th>', self.html).group(1)
+        self.assertIn("most recent 1H swing", stop)
+        self.assertNotIn("grade A", ans)
+        self.assertNotRegex(self.html, r"(?i)counter[- ]trend[^.]{0,80}needs grade A")
+        self.assertNotIn("needs grade A", self.html)
+        readme = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md"),
+                      encoding="utf-8").read()
+        for want in ("/m15", "Watch", "docs/superpowers/backtests/2026-12-18-three-timeframes-binance.txt",
+                     "Three timeframes", "56.1%", "47.6%"):
+            self.assertIn(want, readme, want)
+        self.assertNotIn("needs grade A", readme)
+
     def test_building_filter_and_tags(self):
         for want in ('data-mf="build"', "function mvPick", "'BUILDING':", "'BUILDING AT HIGHS':"):
             self.assertIn(want, self.html, want)
@@ -1619,7 +1643,7 @@ class OpenedRow(PageLogic):
     def test_positioning_words_for_every_quadrant_flag_and_missing_data(self):
         groups = re.search(r"var TAG_GROUPS = \[(.*?)\n\];", self.js, re.S).group(1)
         flow_tags = [k for line in groups.splitlines() if "'flow'" in line
-                     for k in re.findall(r"'([^']+)'", line.split(", [", 1)[-1]) if k != "7d OI"]
+                     for k in re.findall(r"'([^']+)'", line.split(", [", 1)[-1]) if k not in ("7d OI", "+ PATTERN")]
         self.assertEqual(len(flow_tags), 8)
         quads, flags = flow_tags[:4], flow_tags[4:]
         got = self.js_value("[%s.map(function(q){ return flowSay({flow: {quadrant: q, flags: [], funding_day_pct: 0.01}}); }),"

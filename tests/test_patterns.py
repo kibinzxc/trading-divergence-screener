@@ -437,15 +437,23 @@ class Doubles(Reversal, unittest.TestCase):
         self.assertAlmostEqual(p["now"]["gap_pct"], (106.2 - 104) / 104 * 100)
 
     def test_a_higher_low_before_the_break_keeps_the_double(self):
-        # rally, a higher low at 70 (confirmed at 75), then a break at 79. Neither 103 nor 101 is level
+        # rally, a higher low at 58 (confirmed at 63), then a break at 64. Neither 103 nor 101 is level
         # with the second low (equal lows are within 0.3 ATR), so the pair (15, 45) holds through its break
-        for low, brk in ((103, 79), (101, 80)):                               # from 101 the climb reaches 106.5 a candle later
+        for low in (103, 101):
             for f, sub in ((lambda x: x, "BOTTOM"), (mirror, "TOP")):
-                df = zigzag_df(f(DOUBLE_BOTTOM + [(62, 105.5), (70, low), (80, 107)]))
+                df = zigzag_df(f(DOUBLE_BOTTOM + [(52, 105.5), (58, low), (64, 107)]))
                 ours = lambda i: [p for p in m.detect_patterns(df.iloc[:i + 1]) if p["kind"] == "double" and p["sub"] == sub]
-                for i in range(50, brk):                                     # (the rally's two highs make a double top too)
+                for i in range(50, 64):
                     self.assertEqual([p["anchors"] for p in ours(i)], [(15, 45)], (low, sub, i))
-                self.assertEqual([(p["state"], p["anchors"], p["now"]) for p in ours(brk)], [("broke out", (15, 45), {"break_bar": brk})])
+                self.assertEqual([(p["state"], p["anchors"], p["now"]) for p in ours(64)], [("broke out", (15, 45), {"break_bar": 64})])
+
+    def test_a_double_must_break_within_30_candles_of_its_second_low(self):
+        # level lows at 15 and 45, then price drifts under the neckline until candle 85 (40 after the second low)
+        pts = DOUBLE_BOTTOM[:-1] + [(55, 104), (70, 103), (85, 104)]
+        for f in (lambda x: x, mirror):
+            df = zigzag_df(f(pts))
+            self.assertIn("double", [p["kind"] for p in m.detect_patterns(df.iloc[:71])])     # 25 candles after: still listed
+            self.assertNotIn("double", [k for k, _, _ in kinds(df)])
 
     def test_near_misses(self):
         cases = {"lows 1.5 ATR apart": [(0, 110), (15, 100), (30, 106), (45, 101.5), (55, 104)],

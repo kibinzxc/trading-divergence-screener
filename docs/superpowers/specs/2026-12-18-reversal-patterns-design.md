@@ -45,6 +45,8 @@ plainly in the conversation. This builds them now.
   the highest high between them and sits at least 2.5 ATR above the lower low. The line is the
   horizontal neckline from the first low to the last candle; the touches are the two lows.
   Stop: the lower low.
+  Added after the owner's check: the break, or the last candle while forming, at most `dbl_recent` 30
+  candles after the second low (forming doubles were on about a quarter of all candles).
 - **Inverse head and shoulders** (`kind: "head_shoulders"`, sub `INVERSE` / None): three consecutive
   swing lows left shoulder, head, right shoulder within 120 candles; the head at least 1.0 ATR below
   both shoulders; the shoulders within 1.5 ATR of each other; the right-shoulder leg 0.4-2.5x the

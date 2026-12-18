@@ -321,7 +321,7 @@ PATTERN = {
     "tri_min_touches": 5, "tri_window": (0.5, 0.9), "flat_atr": 0.05, "line_flat_atr": 1.0,
     "pole_atr": 3.0, "pole_bars": 10, "flag_bars": (5, 30), "flag_retrace": 0.5, "flag_parallel": 0.25,
     "stop_atr": 0.25, "min_risk_atr": 0.5,
-    "dbl_gap": (10, 100), "dbl_tol_atr": 0.3, "dbl_depth_atr": 2.5,   # double top / bottom
+    "dbl_gap": (10, 100), "dbl_tol_atr": 0.3, "dbl_depth_atr": 2.5, "dbl_recent": 30,   # double top / bottom
     "hs_span": 120, "hs_head_atr": 1.0, "hs_shoulder_atr": 1.5, "hs_symmetry": (0.4, 2.5),
     "hs_head_share": 0.55, "hs_neck_tilt": 0.4,   # the head stands out; the neckline is nearly flat (shares of head to neckline)   # head and shoulders
 }
@@ -940,7 +940,8 @@ def _doubles(df, hi, lo, rules):
     """The double bottom and the double top on df's last candle, at most one of each. A
     bottom is two swing lows dbl_gap candles apart within dbl_tol_atr x ATR of each other, no
     lower low from the first to the last candle, and the highest high between them (the
-    neckline) dbl_depth_atr x ATR over the lower low, forming or just broken up. Among several:
+    neckline) dbl_depth_atr x ATR over the lower low, forming or just broken up, the break (or
+    the last candle, while forming) no more than dbl_recent candles after the second low. Among several:
     a breakout first (the most recent), else the earliest second low, so a pair keeps its place
     when a higher low forms before the break; then the nearest first low. A top is the mirror."""
     last = len(df) - 1
@@ -964,6 +965,8 @@ def _doubles(df, hi, lo, rules):
                 p = _neckline(df, {"a": p1, "pa": s * neck, "slope": 0.0, "touches": [p2]}, bull, s * bottom,
                               "double", "BOTTOM" if bull else "TOP", (p1, p2),
                               [(p1, float(s * x[p1])), (p2, float(s * x[p2]))], rules)
+                if p and p["now"].get("break_bar", last) - p2 > rules["dbl_recent"]:   # broke, or still forming, too long after the second low
+                    continue
                 key = p and (p["now"].get("break_bar", -1), -p2, p1)
                 if p and (best_key is None or key > best_key):
                     best, best_key = p, key
@@ -5692,7 +5695,7 @@ var TIP = {
   'FLAG':            'A sharp move of 3 ATR within 10 candles (the pole), then 5 to 30 candles drifting against it or sideways between two near-parallel lines, giving back under half of the move, on lower average volume than the pole (counted up to the candle before any break). A bull flag follows a rise, a bear flag a fall. On the Patterns tab it is forming (price inside the flag) or broke out (a close above a bull flag\'s top line or below a bear flag\'s bottom line in the last 3 candles, and still beyond it).' + PT_ONLY,
   'TRIANGLE':        'Two lines closing in, with 5 touches or more between them, shown from halfway to nine tenths of the way to the point where they meet. A flat top makes it ascending, a flat bottom descending, neither symmetrical. On the Patterns tab it is forming (price inside the triangle) or broke out (a close beyond either line in the last 3 candles, and still beyond it).' + PT_ONLY,
   'DIAGONAL RESISTANCE': 'A line through 3 swing highs or more, falling by more than 1 ATR from its first touch to the last candle, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG,
-  'DOUBLE TOP / BOTTOM': 'Two swing highs (a top) or lows (a bottom) 10 to 100 candles apart and level with each other (within 0.3 ATR), with a reversal of at least 2.5 ATR between them; the neckline is the opposite extreme between them. On the Patterns tab it is forming (price has not closed beyond the neckline) or broke out (a close beyond it by more than 0.3 ATR in the last 3 candles, and still beyond it). The mirror image exists: a double top is bearish, a double bottom bullish.' + PT_ONLY,
+  'DOUBLE TOP / BOTTOM': 'Two swing highs (a top) or lows (a bottom) 10 to 100 candles apart and level with each other (within 0.3 ATR), with a reversal of at least 2.5 ATR between them; the neckline is the opposite extreme between them. It is listed for 30 candles after the second high or low; a break after that does not count. On the Patterns tab it is forming (price has not closed beyond the neckline) or broke out (a close beyond it by more than 0.3 ATR in the last 3 candles, and still beyond it). The mirror image exists: a double top is bearish, a double bottom bullish.' + PT_ONLY,
   'HEAD AND SHOULDERS': 'Three swing highs (or lows, inverse) across at most 120 candles: a head at least 1 ATR beyond both shoulders, the shoulders within 1.5 ATR of each other, and the right leg 0.4 to 2.5 times the left in candles, joined by a neckline through the two swings between them. As a trader draws it: the head shows in the candle bodies, not only in a wick; each shoulder sits at least 55% of the head-to-neckline height away from the head (the head stands out); and the neckline is nearly flat (it moves less than 40% of that height). It ends if any close after the right shoulder goes past that shoulder, and it must break within its own width (no more candles after the right shoulder than between the shoulders). On the Patterns tab it is forming or broke out (a close beyond the neckline by more than 0.3 ATR in the last 3 candles, and still beyond it). The inverse is the bullish mirror.' + PT_ONLY,
   'WEDGE':           'Two lines closing in and both sloping the same way by more than 1 ATR, with 5 touches or more, shown from halfway to nine tenths of the way to the point where they meet. A rising wedge is bearish, a falling wedge bullish. On the Patterns tab it is forming or broke out (a close in the last 3 candles beyond the upper line of a falling wedge or the lower line of a rising one, and still beyond it).' + PT_ONLY,
   'DIAGONAL SUPPORT':    'A line through 3 swing lows or more, rising by more than 1 ATR from its first touch to the last candle, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG

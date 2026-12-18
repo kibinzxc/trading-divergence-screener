@@ -1364,7 +1364,7 @@ def real_rows():
              "pdl": 96.0, "r_hi": 120.0, "r_lo": 95.0, "pos_in_range": 22.0, "to_r_hi_pct": 19.4,
              "to_r_lo_pct": 5.5, "flags": ["BIG MOVE", "RANGE EXPANSION"]}
     both = m.build_rows(sigs("4h", status="invalidated") + sigs("1h"), mover, flow)[0]
-    one = m.build_rows(sigs("1h", pair="SOL/USDT:USDT", base="SOL"))[0]
+    one = m.build_rows(sigs("1h", pair="SOL/USDT:USDT", base="SOL", trend4h=-1))[0]  # 4H against: Not yet
     four = m.build_rows(sigs("4h", pair="XRP/USDT:USDT", base="XRP", fresh=True, bars_ago=2), None, None,
                         "no daily candles")[0]
     for r, v in ((both, "binance"), (one, "okx"), (four, "binance")):

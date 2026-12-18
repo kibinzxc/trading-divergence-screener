@@ -1307,8 +1307,8 @@ def entry_verdict(sig, blocker=None):
              on the same timeframe (set by build_rows) · grade C · signal bar past the fresh
              window with price moved away from the signal
       wait   signal bar past the fresh window but price still at the entry
-             (watch only, never a Yes) · counter trend below grade A ·
-             price ran >MOVED_PCT from the signal ·
+             (watch only, never a Yes) · 4H signal (side only) · price against its 4H 200 EMA ·
+             15m MACD against · price ran >MOVED_PCT from the signal ·
              a USD blocker due inside MACRO_WAIT_H or printed in the last
              hour · signal bar still forming with no lower-timeframe trigger
       enter  none of the above: "Yes (early)" on a forming signal bar,
@@ -1319,57 +1319,88 @@ def entry_verdict(sig, blocker=None):
     reason, so it is formatted in one place (sub-cent prices need plain digits).
     """
     cfg = TF_CFG[sig["tf"]]
-    def out(verdict, reason, level=None):
-        return {"verdict": verdict, "reason": reason, "level": level}
+    def out(verdict, reason, short, level=None, early=False):
+        return {"verdict": verdict, "reason": reason, "short": short, "level": level, "early": early}
 
+    k = 1 if sig.get("side") == "bullish" else -1
+    t4, m15 = sig.get("trend4h"), sig.get("m15")
+    risk = sig.get("risk_pct")
     st = sig["status"]
     if st == "invalidated":
-        return out("skip", "No. Price already hit the stop, so this divergence failed.")
+        return out("skip", "No. Price already hit the stop, so this divergence failed.", "No. Stop hit.")
     if st == "ran":
         return out("skip", f"No. Price already moved {sig['r_reached']:g}x the risk toward the "
-                           "target. The move has happened; entering now is chasing it.")
+                           "target. The move has happened; entering now is chasing it.",
+                   f"No. Already ran {sig['r_reached']:g}R.")
     rep = sig.get("replaced_by")
     if rep:
-        return out("skip", f"No. Replaced by the newer {'long' if rep['side'] == 'bullish' else 'short'} "
+        way = "long" if rep["side"] == "bullish" else "short"
+        return out("skip", f"No. Replaced by the newer {way} "
                            f"divergence on {cfg['label']} (signal {rep['signal_time']} PHT): MACD has "
-                           "crossed back the other way, so the momentum this setup needs is gone.")
+                           "crossed back the other way, so the momentum this setup needs is gone.",
+                   f"No. Replaced by the newer {way} on {cfg['label']}.")
     if sig["grade"] == "C":
-        return out("skip", f"No. Weak setup: grade C, score {sig['score']} of 100.")
+        return out("skip", f"No. Weak setup: grade C, score {sig['score']} of 100.",
+                   f"No. Grade C ({sig['score']}).")
     if not sig["fresh"]:
         age = (f"{sig['bars_ago']} completed {cfg['label']} bars "
                f"({sig['bars_ago'] * cfg['minutes'] / 60:g}h) have closed after the signal bar")
-        lim = f"{cfg['fresh_h'] * 60 // cfg['minutes']} bars"
+        n = cfg['fresh_h'] * 60 // cfg['minutes']
+        lim = f"{n} bars"
         if st != "active":       # old AND price has left the entry: nothing left to watch
             return out("skip", f"No. {age}, too many to act on (the limit on {cfg['label']} is "
-                               f"{lim}, {cfg['fresh_h']}h), and price has moved away from the signal.")
+                               f"{lim}, {cfg['fresh_h']}h), and price has moved away from the signal.",
+                       f"No. Too old: {sig['bars_ago']} of {n} bars, price moved away.")
         # Past the window but price still sits at the entry with the stop untouched:
         # kept visible as a watch item. It never becomes a Yes at this age.
         return out("wait", f"Not yet. Watch only: {age}, past the {lim} ({cfg['fresh_h']}h) for a "
                            f"fresh entry on {cfg['label']}. Price is still near the signal price and the "
-                           "stop is untouched, so it stays on watch; at this age it does not become a Yes.")
-    if sig["regime"] == "COUNTER TREND" and sig["grade"] != "A":
-        return out("wait", "Not yet. Watch only: this is against the trend, and a counter-trend "
-                           f"setup needs grade A. This one is grade {sig['grade']}.")
+                           "stop is untouched, so it stays on watch; at this age it does not become a Yes.",
+                   f"Not yet. Watch only: {sig['bars_ago']} of {n} bars, past the fresh window.")
+    if sig["tf"] == "4h":
+        return out("wait", "Not yet. Watch only: 4H sets the direction here; a setup needs a 1H divergence.",
+                   "Not yet. 4H sets the side only: watch.")
+    if t4 == -k:
+        below = k == 1
+        return out("wait", f"Not yet. Watch only: price is {'below' if below else 'above'} its 4H 200 EMA, "
+                           f"so the 4H says no {'longs' if below else 'shorts'}.",
+                   f"Not yet. {'Below' if below else 'Above'} its 4H 200 EMA: no {'longs' if below else 'shorts'}.")
     if st == "extended":
         return out("wait", f"Not yet. Price has already moved {sig['pct_chg']:g}% away from the "
                            "signal. Wait for it to pull back to",
-                   sig["signal_price"])
+                   f"Not yet. {sig['pct_chg']:g}% past the signal; wait for", sig["signal_price"])
     if blocker and -1 <= blocker[0] <= MACRO_WAIT_H[sig["tf"]]:
         h, title = blocker
         if h > 0:
             return out("wait", f"Not yet. {title} is due in {_hours_txt(h)} and can whip price. "
-                               "Wait until it has passed.")
+                               "Wait until it has passed.", f"Not yet. {title} in {_hours_txt(h)}.")
         return out("wait", f"Not yet. {title} printed {_hours_txt(-h)} ago. Give price the "
-                           "first hour to settle.")
+                           "first hour to settle.", f"Not yet. {title} printed {_hours_txt(-h)} ago.")
     if sig["forming"] and not sig["trigger_first"]:
         return out("wait", "Not yet. The signal bar is still forming and the lower timeframe "
-                           "has not triggered. Wait for the bar to close.")
+                           "has not triggered. Wait for the bar to close.",
+                   "Not yet. Signal bar still forming.")
+    if m15 == "against":
+        bear = k == 1
+        return out("wait", f"Not yet. The 15m MACD is still {'bearish' if bear else 'bullish'}. "
+                           "Enter when it turns or is within 3 candles of crossing.",
+                   f"Not yet. 15m MACD still {'bearish' if bear else 'bullish'}.")
     if sig["forming"]:
         return out("enter", "Yes (early). The lower timeframe triggered while the signal bar is "
-                            f"still forming. Risk {sig['risk_pct']}% to the stop at",
-                   sig["stop_price"])
+                            f"still forming. Risk {risk}% to the stop at",
+                   f"Yes (early). Lower timeframe triggered. Risk {risk}% to",
+                   sig["stop_price"], True)
+    if m15 == "almost":
+        return out("enter", f"Yes (early). The 15m MACD is about to cross your way. Risk {risk}% to the stop at",
+                   f"Yes (early). 15m MACD about to cross. Risk {risk}% to", sig["stop_price"], True)
+    if t4 == k and m15 == "on":
+        checks = " The 4H trend agrees and the 15m MACD is on your side."
+    else:
+        checks = (" The 4H trend agrees." if t4 == k else " The 4H trend could not be checked.") + \
+                 (" The 15m MACD is on your side." if m15 == "on" else " The 15m could not be checked.")
     return out("enter", f"Yes (confirmed). The signal bar has closed, the grade is {sig['grade']} "
-                        f"and the stop is untouched. Risk {sig['risk_pct']}% to the stop at",
+                        f"and the stop is untouched.{checks} Risk {risk}% to the stop at",
+               f"Yes. All checks pass{'' if m15 else ', 15m not checked'}. Risk {risk}% to",
                sig["stop_price"])
 
 
@@ -2415,7 +2446,7 @@ def dedupe(sigs):
     return sorted(best.values(), key=lambda s: s["bars_ago"])
 
 
-_VERDICT_RANK = {"enter": 0, "wait": 1, "skip": 2}
+_VERDICT_RANK = {"enter": 0, "wait": 1, "watch": 2, "skip": 3}
 
 
 def build_rows(sigs, mover=None, flow=None, context_error=None, blocker=None, macro=None):
@@ -2423,7 +2454,7 @@ def build_rows(sigs, mover=None, flow=None, context_error=None, blocker=None, ma
 
     The primary signal — the one whose status, levels and entry verdict the
     table shows — is the one with the best entry verdict (enter, then wait,
-    then skip); on a tie the earlier timeframe in TF_CFG order (4H) wins.
+    then skip); on a tie 1H wins (4H never answers Yes).
     `blocker` / `macro` are the two halves of macro_window(): the first feeds
     the verdict, the second only becomes the row's MACRO tag. A blocker due
     within 24h that does not change the primary's answer (outside its wait
@@ -2452,7 +2483,7 @@ def build_rows(sigs, mover=None, flow=None, context_error=None, blocker=None, ma
     for r in rows.values():
         verdicts = {tf: entry_verdict(r["signals"][tf], blocker)
                     for tf in r["tfs"]}
-        best = min(r["tfs"], key=lambda tf: _VERDICT_RANK[verdicts[tf]["verdict"]])
+        best = min(reversed(r["tfs"]), key=lambda tf: _VERDICT_RANK[verdicts[tf]["verdict"]])  # tie: 1H
         p = r["signals"][best]
         r["primary_tf"] = best
         r["score"], r["grade"], r["regime"] = p["score"], p["grade"], p["regime"]

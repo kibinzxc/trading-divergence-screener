@@ -985,12 +985,14 @@ def _head_shoulders(df, hi, lo, rules):
         return []
     r0, r1 = rules["hs_symmetry"]
     out = []
+    close = df["close"].values
     for bull, piv, x, y in _sides(df, hi, lo):
         s, best, best_key = (1 if bull else -1), None, None
         for ls, h, rs in zip(piv, piv[1:], piv[2:]):
             if (rs - ls > rules["hs_span"] or x[h] > min(x[ls], x[rs]) - rules["hs_head_atr"] * a
                     or abs(x[ls] - x[rs]) > rules["hs_shoulder_atr"] * a
-                    or not r0 <= (rs - h) / (h - ls) <= r1 or x[ls:].min() < x[h]):
+                    or not r0 <= (rs - h) / (h - ls) <= r1 or x[ls:].min() < x[h]
+                    or s * close[last] < x[rs]):        # x is in the picture's sign: the close is already past the right shoulder
                 continue
             n1, n2 = ls + 1 + int(np.argmax(y[ls + 1:h])), h + 1 + int(np.argmax(y[h + 1:rs]))
             neck = {"a": n1, "pa": float(s * y[n1]), "slope": float(s * (y[n2] - y[n1]) / (n2 - n1)), "touches": [rs]}
@@ -5752,9 +5754,9 @@ var SAMPLES = {
                       lines: [[6,95,42,104,'l']], amp: 0.7, names: ['support'], say: 'at the line',
                       alt: 'Candles: a rising line under three swing lows, ringed, with price back down at it'},
   /* ring = extra touches off the lines (the lows of a bottom): [bar] of a waypoint */
-  'DOUBLE TOP / BOTTOM': {w: [[0,110,''],[15,100,'l'],[30,106,'h'],[45,100.3,'l'],[55,104,'']],
-                      lines: [[30,106,55,106,'h']], ring: [15,45], amp: 0.7, names: ['neckline'], say: 'forming',
-                      alt: 'Candles: two lows at the same level with a rally between them, a flat neckline over the rally, the two lows and the rally high on the neckline ringed; a double top is the upside-down version'},
+  'DOUBLE TOP / BOTTOM': {w: [[0,110,''],[15,100,'l'],[30,106,''],[45,100.3,'l'],[55,104,'']],
+                      lines: [[15,106,55,106,'h']], ring: [15,45], amp: 0.7, names: ['neckline'], say: 'forming',
+                      alt: 'Candles: two lows at the same level with a rally between them, a flat neckline from the first low across the rally high to the last candle, only the two lows ringed; a double top is the upside-down version'},
   'HEAD AND SHOULDERS': {w: [[0,110,''],[15,101,'l'],[25,105.2,'h'],[35,98,'l'],[45,105.7,'h'],[55,101.3,'l'],[65,103.5,'']],
                       lines: [[25,105.2,45,105.7,'h']], ring: [15,35,55], amp: 0.7, names: ['neckline'], say: 'forming',
                       alt: 'Candles: three lows, the middle one the lowest, joined by a neckline over the two rallies, all five touches ringed; the upside-down version is a head and shoulders top'},

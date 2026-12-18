@@ -482,6 +482,11 @@ class HeadShoulders(Reversal, unittest.TestCase):
         self.assertEqual(p["anchors"], (15, 25, 35, 45, 55))
         self.assertAlmostEqual(p["stop_ref"], 101.1 - 0.25)
 
+    def test_a_close_beyond_the_right_shoulder_is_not_forming(self):
+        pts = INV_HS + [(70, 100.5)]                    # under the right shoulder (101.3), over the head (98)
+        for f in (lambda x: x, mirror):
+            self.assertNotIn("head_shoulders", [k for k, _, _ in kinds(zigzag_df(f(pts)))])
+
     def test_a_shallow_head_is_not_one(self):
         pts = [(0, 110), (15, 101), (25, 105), (35, 100.5), (45, 105.5), (55, 101.3), (65, 103.5)]   # 0.5 ATR under
         for f in (lambda x: x, mirror):

@@ -41,7 +41,7 @@ plainly in the conversation. This builds them now.
 
 ## The patterns (bullish form; bearish is the mirror on highs)
 - **Double bottom** (`kind: "double"`, sub `BOTTOM` / `TOP`): two swing lows, 10-100 candles apart,
-  within 1.0 ATR of each other, with no lower low between them or after the second; the neckline is
+  within 0.3 ATR of each other (equal lows; was 1.0, the owner found 1 ATR apart too loose on real charts), with no lower low between them or after the second; the neckline is
   the highest high between them and sits at least 2.5 ATR above the lower low. The line is the
   horizontal neckline from the first low to the last candle; the touches are the two lows.
   Stop: the lower low.

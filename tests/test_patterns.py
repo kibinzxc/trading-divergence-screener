@@ -437,19 +437,19 @@ class Doubles(Reversal, unittest.TestCase):
         self.assertAlmostEqual(p["now"]["gap_pct"], (106.2 - 104) / 104 * 100)
 
     def test_a_higher_low_before_the_break_keeps_the_double(self):
-        # rally, a higher low at 70 (confirmed at 75), then a break at 79. At 101 the higher low is
-        # within 1 ATR of the second low, a pair of its own: the older pair holds until a break, and
-        # at 79 it is the inner pair's lower neckline (105.7) that breaks, so that breakout is shown
-        for low, broke in ((103, (15, 45)), (101, (45, 70))):
+        # rally, a higher low at 70 (confirmed at 75), then a break at 79. Neither 103 nor 101 is level
+        # with the second low (equal lows are within 0.3 ATR), so the pair (15, 45) holds through its break
+        for low, brk in ((103, 79), (101, 80)):                               # from 101 the climb reaches 106.5 a candle later
             for f, sub in ((lambda x: x, "BOTTOM"), (mirror, "TOP")):
                 df = zigzag_df(f(DOUBLE_BOTTOM + [(62, 105.5), (70, low), (80, 107)]))
                 ours = lambda i: [p for p in m.detect_patterns(df.iloc[:i + 1]) if p["kind"] == "double" and p["sub"] == sub]
-                for i in range(50, 79):                                     # (the rally's two highs make a double top too)
+                for i in range(50, brk):                                     # (the rally's two highs make a double top too)
                     self.assertEqual([p["anchors"] for p in ours(i)], [(15, 45)], (low, sub, i))
-                self.assertEqual([(p["state"], p["anchors"], p["now"]) for p in ours(79)], [("broke out", broke, {"break_bar": 79})])
+                self.assertEqual([(p["state"], p["anchors"], p["now"]) for p in ours(brk)], [("broke out", (15, 45), {"break_bar": brk})])
 
     def test_near_misses(self):
         cases = {"lows 1.5 ATR apart": [(0, 110), (15, 100), (30, 106), (45, 101.5), (55, 104)],
+                 "lows 0.5 ATR apart (equal lows means within 0.3 ATR)": [(0, 110), (15, 100), (30, 106), (45, 100.5), (55, 104)],
                  "a lower low between": [(0, 110), (15, 100), (22, 104), (27, 98), (33, 106), (45, 100.3), (55, 104)]}
         for why, pts in cases.items():
             for f in (lambda x: x, mirror):

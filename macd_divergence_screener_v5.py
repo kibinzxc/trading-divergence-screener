@@ -321,7 +321,7 @@ PATTERN = {
     "tri_min_touches": 5, "tri_window": (0.5, 0.9), "flat_atr": 0.05, "line_flat_atr": 1.0,
     "pole_atr": 3.0, "pole_bars": 10, "flag_bars": (5, 30), "flag_retrace": 0.5, "flag_parallel": 0.25,
     "stop_atr": 0.25, "min_risk_atr": 0.5,
-    "dbl_gap": (10, 100), "dbl_tol_atr": 1.0, "dbl_depth_atr": 2.5,   # double top / bottom
+    "dbl_gap": (10, 100), "dbl_tol_atr": 0.3, "dbl_depth_atr": 2.5,   # double top / bottom
     "hs_span": 120, "hs_head_atr": 1.0, "hs_shoulder_atr": 1.5, "hs_symmetry": (0.4, 2.5),   # head and shoulders
 }
 
@@ -5677,7 +5677,7 @@ var TIP = {
   'FLAG':            'A sharp move of 3 ATR within 10 candles (the pole), then 5 to 30 candles drifting against it or sideways between two near-parallel lines, giving back under half of the move, on lower average volume than the pole (counted up to the candle before any break). A bull flag follows a rise, a bear flag a fall. On the Patterns tab it is forming (price inside the flag) or broke out (a close above a bull flag\'s top line or below a bear flag\'s bottom line in the last 3 candles, and still beyond it).' + PT_ONLY,
   'TRIANGLE':        'Two lines closing in, with 5 touches or more between them, shown from halfway to nine tenths of the way to the point where they meet. A flat top makes it ascending, a flat bottom descending, neither symmetrical. On the Patterns tab it is forming (price inside the triangle) or broke out (a close beyond either line in the last 3 candles, and still beyond it).' + PT_ONLY,
   'DIAGONAL RESISTANCE': 'A line through 3 swing highs or more, falling by more than 1 ATR from its first touch to the last candle, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG,
-  'DOUBLE TOP / BOTTOM': 'Two swing highs (a top) or lows (a bottom) 10 to 100 candles apart and within 1 ATR of each other, with a reversal of at least 2.5 ATR between them; the neckline is the opposite extreme between them. On the Patterns tab it is forming (price has not closed beyond the neckline) or broke out (a close beyond it by more than 0.3 ATR in the last 3 candles, and still beyond it). The mirror image exists: a double top is bearish, a double bottom bullish.' + PT_ONLY,
+  'DOUBLE TOP / BOTTOM': 'Two swing highs (a top) or lows (a bottom) 10 to 100 candles apart and level with each other (within 0.3 ATR), with a reversal of at least 2.5 ATR between them; the neckline is the opposite extreme between them. On the Patterns tab it is forming (price has not closed beyond the neckline) or broke out (a close beyond it by more than 0.3 ATR in the last 3 candles, and still beyond it). The mirror image exists: a double top is bearish, a double bottom bullish.' + PT_ONLY,
   'HEAD AND SHOULDERS': 'Three swing highs (or lows, inverse) across at most 120 candles: a head at least 1 ATR beyond both shoulders, the shoulders within 1.5 ATR of each other, and the right leg 0.4 to 2.5 times the left in candles, joined by a sloped neckline through the two swings between them. On the Patterns tab it is forming or broke out (a close beyond the neckline by more than 0.3 ATR in the last 3 candles, and still beyond it). The inverse is the bullish mirror.' + PT_ONLY,
   'WEDGE':           'Two lines closing in and both sloping the same way by more than 1 ATR, with 5 touches or more, shown from halfway to nine tenths of the way to the point where they meet. A rising wedge is bearish, a falling wedge bullish. On the Patterns tab it is forming or broke out (a close in the last 3 candles beyond the upper line of a falling wedge or the lower line of a rising one, and still beyond it).' + PT_ONLY,
   'DIAGONAL SUPPORT':    'A line through 3 swing lows or more, rising by more than 1 ATR from its first touch to the last candle, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG
@@ -5754,7 +5754,7 @@ var SAMPLES = {
                       lines: [[6,95,42,104,'l']], amp: 0.7, names: ['support'], say: 'at the line',
                       alt: 'Candles: a rising line under three swing lows, ringed, with price back down at it'},
   /* ring = extra touches off the lines (the lows of a bottom): [bar] of a waypoint */
-  'DOUBLE TOP / BOTTOM': {w: [[0,110,''],[15,100,'l'],[30,106,''],[45,100.3,'l'],[55,104,'']],
+  'DOUBLE TOP / BOTTOM': {w: [[0,110,''],[15,100,'l'],[30,106,''],[45,100.1,'l'],[55,104,'']],
                       lines: [[15,106,55,106,'h']], ring: [15,45], amp: 0.7, names: ['neckline'], say: 'forming',
                       alt: 'Candles: two lows at the same level with a rally between them, a flat neckline from the first low across the rally high to the last candle, only the two lows ringed; a double top is the upside-down version'},
   'HEAD AND SHOULDERS': {w: [[0,110,''],[15,101,'l'],[25,105.2,'h'],[35,98,'l'],[45,105.7,'h'],[55,101.3,'l'],[65,103.5,'']],

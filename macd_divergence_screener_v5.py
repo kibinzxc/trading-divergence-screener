@@ -4507,13 +4507,16 @@ button{cursor:pointer}
 .prose{color:var(--tx2)}
 .prose b,.rule-b b{color:var(--tx);font-weight:500}
 
-.topbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding-block:18px;border-bottom:1px solid var(--line);margin-bottom:28px}
+/* the floating bar: stays 12px under the top edge while the page scrolls under it */
+.topbar{position:sticky;top:12px;z-index:20;display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;margin:12px 0 28px;padding:8px 10px 8px 18px;background:rgba(18,25,38,.78);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
 .t-logo{font-weight:600;letter-spacing:.02em}
-.nav{display:flex;flex-wrap:wrap;gap:4px}
-.nav-btn{background:none;border:0;padding:6px 12px;border-radius:6px;color:var(--tx2)}
+.nav{display:flex;gap:2px;overflow-x:auto;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:3px}
+.nav-btn{background:none;border:0;padding:6px 14px;border-radius:8px;color:var(--tx2);white-space:nowrap}
 .nav-btn:hover{color:var(--tx)}
-.nav-btn.active{background:var(--sf2);color:var(--tx)}
-.t-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.nav-btn.active{background:var(--sf2);color:var(--tx);font-weight:500}
+.t-right{margin-left:auto;display:flex;align-items:center;gap:8px 12px}
+.t-right .rbtn{padding:7px 16px;font-size:14px}
+@media (max-width:640px){.topbar{padding:10px} .nav{order:3;flex-basis:100%} .t-right .slbl{display:none}}
 .sdot{width:7px;height:7px;border-radius:50%;background:var(--tx3)}
 .sdot.live{background:var(--acc);animation:blink 2s ease-in-out infinite}
 @keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
@@ -4938,6 +4941,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
   <div class="t-right">
     <div class="sdot" id="sdot"></div>
     <span class="slbl" id="slbl">Ready</span>
+    <button class="rbtn" id="barRun" type="button" onclick="showPg('scan'); startScan()">Run Scan</button>
   </div>
 </header>
 
@@ -6023,6 +6027,8 @@ function setProgress(cur, t, pair){
   });
 }
 var sRaf = null, sPend = null;
+/* The Scan page's button and the bar's do the same thing, so they are disabled and named together. */
+function setRunBtns(k, v){ ['runBtn', 'barRun'].forEach(function(id){ document.getElementById(id)[k] = v; }); }
 function setStatus(lbl, live){
   sPend = {lbl:lbl, live:live};
   if(sRaf) return;
@@ -6607,7 +6613,7 @@ function renderBrief(){
       '%) &middot; 2R <span>' + fmtPx((p.targets || {})['2r']) + '</span> &middot; Now <span>' + fmtPx(r.current_price) + '</span></span></button>';
   }).join('');
   document.getElementById('briefPicks').style.display = list.length ? '' : 'none';
-  document.getElementById('runBtn').textContent = 'Scan again';
+  setRunBtns('textContent', 'Scan again');
 }
 /* A card opens its row in the table, unfolding or unfiltering whatever hides it. */
 document.getElementById('picks').addEventListener('click', function(e){
@@ -6655,7 +6661,7 @@ function loadLast(){
 function showResults(){ renderAll(pendR); renderBrief(); }
 /* A scan that ended early: show what it found, or say that it stopped. The log above the table has the detail. */
 function scanStopped(msg){
-  document.getElementById('runBtn').disabled = false;
+  setRunBtns('disabled', false);
   dissolve();
   if(pendR.length){ scanTs = Date.now(); updAge(); setTimeout(function(){ showResults(); loadPatterns(); }, 350); return; }   /* the partial scan's own patterns */
   document.getElementById('briefH').textContent = 'The scan stopped.';
@@ -6676,7 +6682,7 @@ function startScan(){
   document.getElementById('briefState').innerHTML = '';
   document.getElementById('briefPicks').style.display = 'none';
   document.getElementById('pgSec').style.display = '';
-  document.getElementById('runBtn').disabled = true;
+  setRunBtns('disabled', true);
   tot = 0; setProgress(0, 0, ''); setStatus('Scanning...', true);
   showLoader(); resetBg(); pendR = []; seenSig = {}; hasScanned = true;
   scanTs = null; updAge(); scanMeta = {}; openKey = null;
@@ -6714,7 +6720,7 @@ function startScan(){
   es.addEventListener('done', function(e){
     var d = JSON.parse(e.data);
     es.close();
-    document.getElementById('runBtn').disabled = false;
+    setRunBtns('disabled', false);
     setProgress(tot, tot, '');
     setStatus('Done - ' + d.hits + ' row' + (d.hits !== 1 ? 's' : ''), false);
     var m = d.meta || {};

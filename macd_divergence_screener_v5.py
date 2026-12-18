@@ -328,7 +328,7 @@ STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 # divergence scan's saved state, and vice versa.
 MOVERS_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                  "movers_state.json")
-STATE_VERSION = 5    # scan_state.json written by an older row shape is ignored (5: the bar times a chart is drawn from)
+STATE_VERSION = 6    # scan_state.json written by an older row shape is ignored (6: row kind, trend4h / m15 on signals; 5: the bar times a chart is drawn from)
 HTF_BARS_1D   = 200   # daily history, for the 4H signal's higher-timeframe check
 LTF_BARS_15M  = 300   # 15m history (75h), for the 1H and 4H signals' early-entry triggers
 
@@ -2498,6 +2498,46 @@ def build_rows(sigs, mover=None, flow=None, context_error=None, blocker=None, ma
     return list(rows.values())
 
 
+_M15_WORDS = {"on": "on your side", "almost": "about to cross", "against": "against you"}
+
+
+def watch_rows(pats, rows, trend, m15, common):
+    """Context-only rows: the newest 1H breakout per side that agrees with the 4H trend,
+    unless a live 1H divergence row (enter / wait) already holds that side."""
+    if trend is None:
+        return []
+    out = []
+    for side in ("bullish", "bearish"):
+        if side != ("bullish" if trend > 0 else "bearish"):
+            continue
+        if any(r["side"] == side and "1h" in r["signals"] and r["entry"]["verdict"] in ("enter", "wait")
+               for r in rows):
+            continue
+        mine = [p for p in pats if p["tf"] == "1h" and p["state"] == "broke out" and p["side"] == side]
+        if not mine:
+            continue
+        p = max(mine, key=lambda p: p["captured"])
+        way = "up" if side == "bullish" else "down"
+        ms = (p.get("now") or {}).get("break_ms") or p["captured"]
+        when = (pd.Timestamp(ms, unit="ms") + pd.Timedelta(hours=DISPLAY_TZ_OFFSET_H)).strftime("%b %d, %I:%M %p")
+        out.append(dict(common, kind="watch", side=side, tfs=["1h"], primary_tf="1h", signals={}, score=0,
+                        trend4h=trend, m15=m15.get(side),
+                        pattern={k: p[k] for k in ("kind", "name", "state", "captured", "tf", "sub", "now")},
+                        entry={"verdict": "watch", "short": f"Watch. {p['name']} broke {way}.",
+                               "reason": (f"Watch. 1H {p['name']} broke {way} at {when} PHT, with the 4H trend. "
+                                          "Context only: no entry, stop or target. "
+                                          f"15m MACD: {_M15_WORDS.get(m15.get(side), 'not checked')}."),
+                               "level": None, "early": False}))
+    return out
+
+
+def mark_plus_pattern(rows, pats):
+    """+ PATTERN: a row with a 1H signal whose side also has a 1H breakout."""
+    for r in rows:
+        r["plus_pattern"] = "1h" in r["signals"] and any(
+            p["tf"] == "1h" and p["state"] == "broke out" and p["side"] == r["side"] for p in pats)
+
+
 def detections(df, forming_df, rules, sides=("bullish", "bearish")):
     """Every detector hit on the completed frame, plus a hit whose signal bar is
     the still-open candle of the forming frame, as (frame, forming, hit)."""
@@ -4041,11 +4081,15 @@ def scan_route():
                     return
                 with clock:
                     counter["analysed"] += 1
+                pats1h = []
                 try:        # its own guard: a pattern failure never costs the coin its divergence rows
                     for frame, tf in ((df4, "4h"), (df1, "1h")):
                         if frame is not None and len(frame) >= hist_min:
                             for pat in detect_patterns(frame):
-                                q.put(("pattern", pattern_row(frame, pat, sym, v, tf)))
+                                prow = pattern_row(frame, pat, sym, v, tf)
+                                q.put(("pattern", prow))
+                                if tf == "1h":
+                                    pats1h.append(prow)
                 except Exception as e:
                     q.put(("log", {"msg": f"[{base}] patterns skipped: {e}"}))
 
@@ -4060,7 +4104,12 @@ def scan_route():
                     with clock:
                         counter["old_hidden"] += len(sigs) - len(kept)
                 sigs = kept
-                if not sigs:
+                now_ms = int(time.time() * 1000)
+                trend = trend4h(df4, now_ms)
+                cand = trend is not None and any(
+                    p["state"] == "broke out" and p["side"] == ("bullish" if trend > 0 else "bearish")
+                    for p in pats1h)
+                if not sigs and not cand:
                     return
                 # Everything below is fetched only for pairs worth a row.
                 mover, flow, cerr, d1, oi_d = pair_context(ex, limiter, sym, live_price,
@@ -4073,7 +4122,7 @@ def scan_route():
                 # Hourly OI for every listed signal: the daily history cannot see a wave B
                 # shorter than a day, and the grade is shown on No rows too.
                 oi_h, df15 = fetch_oi_history(ex, limiter, sym, OI_H_POINTS, tf="1h"), None
-                if any(s["fresh"] for s in sigs):       # the 15m trigger only matters while fresh
+                if cand or any(s["fresh"] for s in sigs):       # the 15m trigger only matters while fresh
                     df15 = drop_forming_candle(
                         fetch_df_deep(ex, limiter, sym, "15m", LTF_BARS_15M), 15)
                     df15 = with_indicators(df15) if df15 is not None and len(df15) >= 80 else None
@@ -4081,11 +4130,21 @@ def scan_route():
                 for s in sigs:       # the frame and the raw detection stay behind: a chart is drawn later from
                     s.pop("_df")     # candles fetched when it is asked for, placed by the times the signal carries
                     s.pop("_d")
+                    entry_context(s, df4, df15, now_ms)
                 rows = build_rows(sigs, mover, flow, cerr, blocker, macro)
-                ok = confirm(v, base, rows) if merged else {}
+                for r in rows:
+                    r["kind"] = "divergence"
+                mark_plus_pattern(rows, pats1h)
+                ok = confirm(v, base, rows) if merged and rows else {}
                 for row in rows:
                     row["exchange"] = v
                     row["venue_tags"] = venue_tags(v, ok[id(row)]) if merged else []
+                    q.put(("result", row))
+                common = {"pair": sym, "base": base, "exchange": v, "current_price": px(live_price),
+                          "weekly_volume": round(wk_vol, 2) if wk_vol else None, "mover": mover, "flow": flow,
+                          "context_error": cerr, "venue_tags": venue_tags(v, []) if merged else []}
+                m15 = {sd: m15_state(df15, sd) for sd in ("bullish", "bearish")}
+                for row in watch_rows(pats1h, rows, trend, m15, common):
                     q.put(("result", row))
             except Exception as e:
                 with clock:

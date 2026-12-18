@@ -117,6 +117,12 @@ class SavedState(unittest.TestCase):
         m.load_state()
         self.assertEqual((m._state["results"], m._state["ts"]), ([], None))
 
+    def test_state_from_version_5_is_ignored(self):
+        self.write({"results": [{"pair": "X", "tfs": ["4h"]}],
+                    "ts": "2026-11-19T00:00:00+00:00", "meta": {"tfs": ["4h", "1h"], "v": 5}})
+        m.load_state()
+        self.assertEqual((m._state["results"], m._state["ts"]), ([], None))
+
     def test_row_state_round_trips(self):
         self.write({"results": [{"pair": "X", "tfs": ["4h"]}],
                     "ts": "2026-11-19T00:00:00+00:00", "meta": {"tfs": ["4h", "1h"], "v": m.STATE_VERSION}})
@@ -127,7 +133,7 @@ class SavedState(unittest.TestCase):
         with open(m.STATE_FILE) as f:
             saved = json.load(f)
         self.assertEqual(sorted(saved), ["meta", "patterns", "results", "ts"])
-        self.assertEqual(saved["meta"]["v"], 5)
+        self.assertEqual(saved["meta"]["v"], 6)
         self.assertEqual(m._state["patterns"], [])           # a file from before patterns has none
 
     def test_pattern_rows_round_trip(self):

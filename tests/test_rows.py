@@ -349,5 +349,59 @@ class BuildRows(unittest.TestCase):
                          "MACRO CPI m/m in 13h")
 
 
+def pat(tf="1h", side="bullish", state="broke out", captured=1_700_000_000_000, **kw):
+    return dict({"pair": "ENS/USDT:USDT", "exchange": "binance", "tf": tf, "kind": "flag", "sub": "bull",
+                 "side": side, "state": state, "name": "Bull flag", "n_touches": 3,
+                 "captured": captured, "now": {"break_ms": captured + 3_600_000}, "geom": {}}, **kw)
+
+
+COMMON = {"pair": "ENS/USDT:USDT", "base": "ENS", "exchange": "binance", "current_price": 1.0,
+          "weekly_volume": 9e7, "mover": None, "flow": None, "context_error": None, "venue_tags": []}
+M15 = {"bullish": "on", "bearish": "against"}
+
+
+def row_with(tf, side, verdict):
+    return {"side": side, "signals": {tf: {}}, "entry": {"verdict": verdict}}
+
+
+class WatchRows(unittest.TestCase):
+    def test_only_1h_breakouts_with_the_trend_become_watch_rows(self):
+        pats = [pat("4h"), pat(state="at the line"), pat(side="bearish")]
+        self.assertEqual(m.watch_rows(pats, [], 1, M15, COMMON), [])
+        out = m.watch_rows([pat()], [], 1, M15, COMMON)
+        self.assertEqual(len(out), 1)
+        self.assertEqual((out[0]["entry"]["verdict"], out[0]["signals"], out[0]["kind"], out[0]["m15"]),
+                         ("watch", {}, "watch", "on"))
+
+    def test_a_live_1h_divergence_row_takes_the_place_of_the_watch_row(self):
+        self.assertEqual(m.watch_rows([pat()], [row_with("1h", "bullish", "wait")], 1, M15, COMMON), [])
+        self.assertEqual(m.watch_rows([pat()], [row_with("1h", "bullish", "enter")], 1, M15, COMMON), [])
+        self.assertEqual(len(m.watch_rows([pat()], [row_with("1h", "bullish", "skip")], 1, M15, COMMON)), 1)
+        self.assertEqual(len(m.watch_rows([pat()], [row_with("4h", "bullish", "wait")], 1, M15, COMMON)), 1)
+
+    def test_unknown_trend_makes_no_watch_rows(self):
+        self.assertEqual(m.watch_rows([pat()], [], None, M15, COMMON), [])
+
+    def test_newest_breakout_per_side(self):
+        out = m.watch_rows([pat(captured=1_000), pat(captured=2_000)], [], 1, M15, COMMON)
+        self.assertEqual([r["pattern"]["captured"] for r in out], [2_000])
+
+    def test_watch_text_has_no_entry_stop_or_target_numbers(self):
+        e = m.watch_rows([pat()], [], 1, M15, COMMON)[0]["entry"]
+        self.assertEqual(e["short"], "Watch. Bull flag broke up.")
+        self.assertIsNone(e["level"])
+        self.assertTrue(e["reason"].startswith("Watch. 1H Bull flag broke up at Nov 15, "))
+        self.assertTrue(e["reason"].endswith("PHT, with the 4H trend. Context only: no entry, stop or target. "
+                                             "15m MACD: on your side.") or "15m MACD: on your side." in e["reason"])
+        bear = m.watch_rows([pat(side="bearish")], [], -1, {"bearish": None}, COMMON)[0]["entry"]
+        self.assertIn("broke down", bear["short"])
+        self.assertIn("15m MACD: not checked.", bear["reason"])
+
+    def test_plus_pattern_marks_1h_rows_only(self):
+        rows = [row_with("1h", "bullish", "wait"), row_with("4h", "bearish", "wait"), row_with("1h", "bearish", "wait")]
+        m.mark_plus_pattern(rows, [pat(), pat(side="bearish", tf="4h")])
+        self.assertEqual([r["plus_pattern"] for r in rows], [True, False, False])
+
+
 if __name__ == "__main__":
     unittest.main()

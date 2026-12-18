@@ -69,7 +69,7 @@ serves both the API and a browser dashboard.
   for "the market is quiet" when it was actually a partial/failed scan.
 - **One row per coin and side**: when 4H and 1H diverge the same way they
   share a row, which takes its answer, grade and levels from the better
-  signal (Yes beats Not yet beats No, 4H wins a tie); the brighter timeframe
+  signal (Yes beats Not yet beats No; on a tie 1H gives the answer, and a 4H signal never answers Yes); the brighter timeframe
   shows which. The `4H+1H`, `4H only` and `1H only` filters pick rows by
   which timeframes diverge.
 - **Both sides on one coin**: a coin with a long and a short row is tagged
@@ -118,7 +118,7 @@ serves both the API and a browser dashboard.
   the table folds them away. The scan controls (exchange, volume floor,
   strictness, max pairs, speed, specific coins) are in the closed
   "Scan settings" panel next to the Run Scan button. The answer pill reads
-  Yes, Yes (early), Not yet or No. On a screen narrower than 640px each row
+  Yes, Yes (early), Not yet, No or Watch. On a screen narrower than 640px each row
   stacks (coin and tags, then side / grade / answer, then entry / stop /
   7d OI with their labels) and the two sortable headers become a sort bar.
 - **Three days, then gone**: the live scan does not list a signal whose signal
@@ -162,13 +162,12 @@ serves both the API and a browser dashboard.
   does a USD print above that the answer does not name (e.g. CPI in 6h on a
   1H row); the sooner one is shown.
   Otherwise `Yes (confirmed)`. A signal bar that is still
-  forming is listed as provisional: `Yes (early)` if the lower timeframe (1H
-  for 4H, 15m for 1H) has already crossed its MACD and closed beyond its last
+  forming is listed as provisional: `Yes (early)` (1H only; a 4H signal
+  always answers Not yet) if the 15m has already crossed its MACD and closed beyond its last
   swing since B, or the 15m MACD is "almost" (the gap to its signal line
   closed two candles running and crosses within 3 candles at that pace),
-  otherwise Not yet. A 4H signal also checks 15m (tag
-  `15M TRIGGER`, counted only if it closes within 8 hours of the 4H close);
-  the trigger price is whichever trigger closed first. Each answer has a
+  otherwise Not yet. A 4H signal's 15m trigger (tag
+  `15M TRIGGER`, within 8 hours of the 4H close) is context only. Each answer has a
   one-line short form in the row; the full sentence is in the pill's tooltip. It is a checklist judged at scan time,
   not a prediction; the page dims answers once the scan is over an hour old.
 - **Context tags**: for coins that have a divergence, the scan also reads the

@@ -142,7 +142,7 @@ SPACING     = (8, 80)  # bars allowed between MACD trough A and MACD trough B
 BUMP_MIN    = 0.25     # height of the middle of the W, as a share of the leg's MACD range
 PRICE_TAIL  = 2        # a wave's price extreme may print up to 2 bars after the wave ends
 MAX_BUMPS   = 1        # 2 = the spec's extended mode (off by default)
-STOP_ATR       = 0.25   # the stop sits this many ATR beyond price extreme B
+STOP_ATR       = 0.25   # the stop sits this many ATR beyond price extreme B (a 1H divergence: beyond its most recent 1H swing, see recent_swing; else beyond B)
 STOP_SWING     = 3      # candles each side of a 1H swing the stop may sit beyond
 OI_AGAINST_PCT = 5.0    # OI rising more than this into B, against the signal, costs points
 GRADE_A, GRADE_B = 70, 55
@@ -1402,7 +1402,7 @@ def entry_verdict(sig, blocker=None):
                  (" The 15m MACD is on your side." if m15 == "on" else " The 15m could not be checked.")
     return out("enter", f"Yes (confirmed). The signal bar has closed, the grade is {sig['grade']} "
                         f"and the stop is untouched.{checks} Risk {risk}% to the stop at",
-               f"Yes. All checks pass{'' if m15 else ', 15m not checked'}. Risk {risk}% to",
+               f"Yes. All checks pass{', ' + ' and '.join(n for n, v in (('4H', t4), ('15m', m15)) if not v) + ' not checked' if not (t4 and m15) else ''}. Risk {risk}% to",
                sig["stop_price"])
 
 
@@ -5159,7 +5159,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
       Each tag as it appears on the Scan page, with the same wording as its hover text. A row shows
       two of its tags and +N; open the row for all of them, each with the first sentence of its meaning, and for
       the regime, which heads its Trend card. The regime tags are context only (the 4H trend column sets the side), TRIPLE and PARTIAL DATA change the
-      score, and LTF / 15M TRIGGER allow Yes (early); every other tag, MACRO included, is context
+      score, and LTF / 15M TRIGGER allow Yes (early) on 1H rows only; every other tag, MACRO included, is context
       for you to weigh.
       <br><b>Watch</b> (violet pill): a 1H pattern breakout with the 4H trend, listed after Not yet. Context only: no grade, entry, stop or target, never Yes.
       <br><b>4H trend</b> column: &#10003; Up / &#10003; Down = the coin's last completed 4H close is above / below its 200 EMA and agrees with the side; &times; = against it (watch only); &ndash; = unknown.
@@ -5247,10 +5247,10 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
     <div class="rules">
       <div class="rule"><div class="rule-n">01</div><div class="rule-b"><b>No comes first.</b> The stop was hit, price already made 1R or more, the grade is C, or more than 12 completed 4H bars (48h) / 12 completed 1H bars (12h) have closed after the signal bar (counted to the last completed bar, not the clock) and price has moved away from the signal.</div></div>
       <div class="rule"><div class="rule-n">02</div><div class="rule-b"><b>Not yet names the one thing missing.</b> A setup past its fresh window whose price is still at the signal with the stop untouched (watch only: at that age it never becomes a Yes), any 4H signal (4H sets the side only), a signal against the 4H trend (the coin's last completed 4H close against its 200 EMA: above = longs only, below = shorts only; unknown never blocks), the 15m MACD against the side, a pullback to the signal price after price ran more than 2%, a high-impact USD print (CPI, Core PCE, PPI, non-farm payrolls, unemployment rate, FOMC rate / statement / press conference, Fed Chair speech or testimony) due within 12 hours for a 4H signal or 4 hours for a 1H signal, or printed in the last hour, or a signal bar that has not closed and has no lower-timeframe trigger. BoJ / ECB / BoE rate decisions and the rest of the market movers never block; one due within 24 hours shows as a MACRO tag, and so does a USD print above that the answer does not name (e.g. CPI in 6 hours on a 1H row).</div></div>
-      <div class="rule"><div class="rule-n">03</div><div class="rule-b"><b>Yes (confirmed) and Yes (early).</b> Confirmed means the signal bar has closed and nothing above applies. Early means the signal bar is still forming but the lower timeframe (1H or 15m for 4H, 15m for 1H) has already crossed its MACD and closed beyond its last swing since B, or the 15m MACD is almost crossing your way. A 4H signal's 15m trigger counts only if it closes within 8 hours of the 4H close.</div></div>
+      <div class="rule"><div class="rule-n">03</div><div class="rule-b"><b>Yes (confirmed) and Yes (early).</b> Confirmed means the signal bar has closed and nothing above applies. Early (1H only) means the signal bar is still forming but the lower timeframe (15m) has already crossed its MACD and closed beyond its last swing since B, or the 15m MACD is almost crossing your way. Only a 1H signal can be Yes (early); a 4H signal always answers Not yet (it sets the side only).</div></div>
       <div class="rule"><div class="rule-n">04</div><div class="rule-b"><b>The BTC regime is a tag, never a rule.</b> BTC 4H is BULL (RSI above 55 and close above its 200 EMA), BEAR (RSI below 45 and close below it) or CHOP (anything else). WITH TREND means the BTC state and the coin's own 200 EMA both agree with the signal; anything else, missing BTC data included, is COUNTER TREND. Neither changes the answer. What does: the coin's own 4H trend (rule 02). In the test, 1H divergences with the 4H trend won 56.1% at 1R against 47.6% against it.</div></div>
       <div class="rule"><div class="rule-n">05</div><div class="rule-b"><b>The answer ages.</b> It uses the live price at the moment of the scan. Once the scan is more than an hour old the answers dim and the page asks for a re-run. The brief on top of the Scan page is built from the same rows: BTC's state and the nearest USD print come from the scan, and only the print's countdown keeps running.</div></div>
-      <div class="rule"><div class="rule-n">06</div><div class="rule-b"><b>One row per coin and side.</b> When 4H and 1H diverge the same way the row shows both timeframes and takes its answer, grade and levels from the better one (Yes beats Not yet beats No, 4H wins a tie); the brighter one shows which. Open the row and use its 4H | 1H switch for each timeframe's chart, levels, setup and score; the answer strip on top stays the row's, and the other tab says what that timeframe alone would answer. The chart is not a picture kept from the scan: it is fetched from the exchange when you open the row and has two views. <b>At the signal</b> ends on the signal bar, as the setup stood when it was found. <b>Now</b> runs to the present, with the candle that is still open drawn faded, a line at the current price, and a sentence on what price has done since the signal; if that contradicts a Yes or Not yet from the scan (the stop was hit, or 1R was reached), the row says the answer is out of date. Refresh fetches the candles again. The 4H+1H, 4H only and 1H only filters pick rows by which timeframes diverge. A coin with a long and a short row is tagged BOTH SIDES; when the two are on the same timeframe, the newer completed signal replaces the older one, which answers No (its MACD has crossed back the other way). The Signal column says when each row's signal bar closed; click it to sort newest first.</div></div>
+      <div class="rule"><div class="rule-n">06</div><div class="rule-b"><b>One row per coin and side.</b> When 4H and 1H diverge the same way the row shows both timeframes and takes its answer, grade and levels from the better one (Yes beats Not yet beats No; on a tie 1H gives the answer, and a 4H signal never answers Yes); the brighter one shows which. Open the row and use its 4H | 1H switch for each timeframe's chart, levels, setup and score; the answer strip on top stays the row's, and the other tab says what that timeframe alone would answer. The chart is not a picture kept from the scan: it is fetched from the exchange when you open the row and has two views. <b>At the signal</b> ends on the signal bar, as the setup stood when it was found. <b>Now</b> runs to the present, with the candle that is still open drawn faded, a line at the current price, and a sentence on what price has done since the signal; if that contradicts a Yes or Not yet from the scan (the stop was hit, or 1R was reached), the row says the answer is out of date. Refresh fetches the candles again. The 4H+1H, 4H only and 1H only filters pick rows by which timeframes diverge. A coin with a long and a short row is tagged BOTH SIDES; when the two are on the same timeframe, the newer completed signal replaces the older one, which answers No (its MACD has crossed back the other way). The Signal column says when each row's signal bar closed; click it to sort newest first.</div></div>
     </div>
   </div>
 
@@ -5469,7 +5469,7 @@ var TIP = {
   'TRIPLE':          'The trough before A also diverges from A: three troughs in a row, price lower each time, MACD higher each time.',
   'W-PATTERN':       'The bump between A and B is at least half the MACD range of the leg: a clear W (M for bearish).',
   'LTF TRIGGER':     'The lower timeframe (1H for a 4H signal, 15m for a 1H signal) has crossed its MACD and closed beyond its last swing since B.',
-  '15M TRIGGER':     '4H signals only: the 15m chart has crossed its MACD and closed beyond its last swing since B, within 8 hours of the 4H close. Your actual entry moment; the trigger price is whichever trigger (1H or 15m) closed first.',
+  '15M TRIGGER':     '4H signals only: the 15m chart has crossed its MACD and closed beyond its last swing since B, within 8 hours of the 4H close. Context only: a 4H row never answers Yes.',
   'MACRO':           'A calendar print due within 24 hours that this row\'s answer does not name: a curated market mover that never blocks (BoJ / ECB / BoE rates, GDP, retail sales, ISM, FOMC minutes, ...), or a USD print that can block (CPI, PCE, PPI, jobs, FOMC rate, Fed Chair) but is outside this timeframe\'s wait window (12h on 4H, 4h on 1H) or the answer is already No / Not yet for another reason. The sooner one is shown. Context only.',
   '7d OI':           'Change in the coin\'s open interest over the last 7 days. Rising = positions being opened, falling = positions being closed. Read it with price: the four positioning tags below are exactly that combination. n/a = too little OI history. On OKX it covers all of the coin\'s contracts, not just this one.',
   'ZERO-LINE CROSS': 'The MACD line has already crossed zero since the signal bar.',
@@ -5479,7 +5479,7 @@ var TIP = {
   'CHOP':            'BTC 4H is neither BULL nor BEAR: RSI between 45 and 55, or RSI and the 200 EMA disagree. The BTC score points are not earned.',
   'PARTIAL DATA':    'Some score context could not be checked (higher timeframe, open interest or funding, or BTC). It is left out and the score is what was earned out of what could be checked, scaled to 100. In practice it is the open interest change into B: unreadable when price extreme B falls on the first bar of wave B (there is no interval to measure), when the exchange has no hourly OI history that far back, or when the venue reports no funding.',
   'NOT ON BINANCE':  'All-exchanges scan only. Binance does not list this coin, so its data comes from whichever of OKX / Bybit trades more of it (the venue is Data from on the Market card of the opened row).',
-  'BOTH SIDES':      'This coin has a long and a short divergence in the same scan. On the same timeframe the newer completed signal replaces the older one, which answers No. On different timeframes (say a 4H short and a 1H long) both stay: separate trades, often a bounce inside a bigger move. Open the row to see the other side.',
+  'BOTH SIDES':      'This coin has a long and a short row in the same scan (a divergence or a Watch pattern). On the same timeframe the newer completed signal replaces the older one, which answers No. On different timeframes (say a 4H short and a 1H long) both stay: separate trades, often a bounce inside a bigger move. Open the row to see the other side.',
   'ALSO ON':         'All-exchanges scan only. The same divergence, same side and timeframe, also fires on the named venue(s) within one bar of this one. Confirmation only: it adds no points. A venue that could not be fetched is simply not named.',
   'FLAG':            'A sharp move of 3 ATR within 10 candles (the pole), then 5 to 30 candles drifting against it or sideways between two near-parallel lines, giving back under half of the move, on lower average volume than the pole (counted up to the candle before any break). A bull flag follows a rise, a bear flag a fall. On the Patterns tab it is forming (price inside the flag) or broke out (a close above a bull flag\'s top line or below a bear flag\'s bottom line in the last 3 candles, and still beyond it).' + PT_ONLY,
   'TRIANGLE':        'Two lines closing in, with 5 touches or more between them, shown from halfway to nine tenths of the way to the point where they meet. A flat top makes it ascending, a flat bottom descending, neither symmetrical. On the Patterns tab it is forming (price inside the triangle) or broke out (a close beyond either line in the last 3 candles, and still beyond it).' + PT_ONLY,
@@ -6446,12 +6446,12 @@ function tfSwitch(r, tf){
 function ansWord(own, s){ return own.verdict === 'enter' && (own.early || s.forming) ? 'Yes (early)' : ANS[own.verdict]; }
 /* An opened Watch row: the answer strip and the pattern's chart from the Patterns tab's list. No levels, context or score. */
 function watchDetail(r){
-  var q = r.pattern, p = ptFor(r, q.tf).filter(function(x){ return x.kind === q.kind && x.captured === q.captured; })[0];
+  var q = r.pattern, p = ptFor(r, q.tf).filter(function(x){ return x.kind === q.kind && x.captured === q.captured && x.side === r.side && x.state === q.state; })[0];
   var capn = calEsc(r.base + ' ' + tfLabel(q.tf) + ' ' + q.name + ', ' + q.state);
   return '<tr class="det"><td colspan="10"><div class="detw">' + verdictStrip(r) + bothSides(r) +
     (p ? '<div class="chartbig"><div class="cbox' + (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '"><a href="' + ptSrc(p, false) +
          '" data-cap="' + capn + '" onclick="return zoomChart(this.href, this.dataset.cap)" title="Enlarge the chart"><img class="chart" alt="' + capn +
-         ' chart" src="' + ptSrc(p, matchMedia('(max-width:640px)').matches) + '"></a></div></div>'
+         ' chart" onerror="this.closest(\'.cbox\').innerHTML = \'<p class=cload>The chart could not be loaded.</p>\'" src="' + ptSrc(p, matchMedia('(max-width:640px)').matches) + '"></a></div></div>'
        : '<p class="cload">Chart unavailable until the patterns load. Open the Patterns tab.</p>') +
     '</div></td></tr>';
 }
@@ -6495,7 +6495,7 @@ function buildRow(r){
     '<td class="num ' + (oiVal(r) > 0 ? 'oi-up' : oiVal(r) < 0 ? 'oi-dn' : '') + '" data-l="7d OI">' + oiCell(r) + '</td></tr>';
 }
 function ageMin(r){
-  if(isWatch(r)) return (Date.now() - ((r.pattern.now || {}).break_ms || r.pattern.captured)) / 60000;     /* since the break */
+  if(isWatch(r)) return ((scanTs || Date.now()) - ((r.pattern.now || {}).break_ms || r.pattern.captured)) / 60000;     /* since the break */
   return primary(r).bars_ago * ((TFM[primaryTf(r)] && TFM[primaryTf(r)].minutes) || 240);
 }
 

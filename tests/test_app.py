@@ -871,6 +871,8 @@ class Page(unittest.TestCase):
         self.assertNotIn("grade A", ans)
         self.assertNotRegex(self.html, r"(?i)counter[- ]trend[^.]{0,80}needs grade A")
         self.assertNotIn("needs grade A", self.html)
+        for stale in ("4H wins a tie", "actual entry moment"):
+            self.assertNotIn(stale, self.html, stale)
         readme = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md"),
                       encoding="utf-8").read()
         for want in ("/m15", "Watch", "docs/superpowers/backtests/2026-12-18-three-timeframes-binance.txt",
@@ -1199,10 +1201,15 @@ class PageLogic(unittest.TestCase):
         self.assertIn("Context only: no entry, stop or target.", det)                 # the full reason
         for gone in ('class="levels"', "Context</b>", "Score ", 'class="tfsw"'):
             self.assertNotIn(gone, det)
-        img = self.js_value("(_prows = [{id: 7, pair: 'EEE/USDT:USDT', exchange: 'binance', tf: '1h', kind: 'flag', captured: WATCH.pattern.captured},"
-                            " {id: 8, pair: 'EEE/USDT:USDT', exchange: 'okx', tf: '1h', kind: 'flag', captured: WATCH.pattern.captured}], detailRow(WATCH))")
+        img = self.js_value("(_prows = [{id: 7, pair: 'EEE/USDT:USDT', exchange: 'binance', tf: '1h', kind: 'flag', side: 'bullish', state: 'broke out', captured: WATCH.pattern.captured},"
+                            " {id: 8, pair: 'EEE/USDT:USDT', exchange: 'okx', tf: '1h', kind: 'flag', side: 'bullish', state: 'broke out', captured: WATCH.pattern.captured}], detailRow(WATCH))")
         self.assertIn('src="/pattern_chart?id=7&', img)
         self.assertNotIn("Chart unavailable", img)
+        both = self.js_value("(_prows = [{id: 1, pair: 'EEE/USDT:USDT', exchange: 'binance', tf: '1h', kind: 'flag', side: 'bullish', state: 'broke out', captured: WATCH.pattern.captured},"
+                             " {id: 2, pair: 'EEE/USDT:USDT', exchange: 'binance', tf: '1h', kind: 'flag', side: 'bearish', state: 'broke out', captured: WATCH.pattern.captured}],"
+                             " (function(){ var w = Object.assign({}, WATCH, {side: 'bearish', pattern: Object.assign({}, WATCH.pattern, {name: 'Bear flag'})}); w.pattern.state = 'broke out'; return detailRow(w); })())")
+        self.assertIn('src="/pattern_chart?id=2&', both)
+        self.assertIn("onerror=", img)
 
     def test_both_sides_and_age_sort_with_a_watch_row(self):
         got = self.js_value("(function(){ var s = row1h('EEE', 'wait', 'Not yet. x'); s.side = 'bearish'; pendR = [WATCH, s];"
@@ -1213,7 +1220,7 @@ class PageLogic(unittest.TestCase):
         self.assertIn("short divergence on 1H", got[0])
         self.assertIn("long Watch row", got[1])
         self.assertEqual(got[2:4], ["BOTH SIDES", "BOTH SIDES"])
-        self.assertTrue(55 <= got[4] <= 65, got[4])                 # minutes since the break
+        self.assertTrue(55 <= got[4] <= 65, got[4])                 # minutes since the break, from the scan time
         self.assertFalse(got[5])                                     # a same-side divergence row is another row
         self.assertEqual(got[6], 2)
         tags = self.js_value("(function(){ var r = row1h('PPP', 'enter', 'Yes.'); r.plus_pattern = true; return [rowTags(r)[0], tag(rowTags(r)[0][0])]; })()")

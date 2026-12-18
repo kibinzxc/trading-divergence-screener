@@ -138,6 +138,8 @@ class EntryVerdict(unittest.TestCase):
         self.assertEqual(sh(sig(m15="almost")), "Yes (early). 15m MACD about to cross. Risk 3.0% to")
         self.assertEqual(sh(sig()), "Yes. All checks pass. Risk 3.0% to")
         self.assertEqual(sh(sig(m15=None)), "Yes. All checks pass, 15m not checked. Risk 3.0% to")
+        self.assertEqual(sh(sig(trend4h=None)), "Yes. All checks pass, 4H not checked. Risk 3.0% to")
+        self.assertEqual(sh(sig(trend4h=None, m15=None)), "Yes. All checks pass, 4H and 15m not checked. Risk 3.0% to")
 
     def test_extended_waits_for_a_pullback_to_the_signal_price(self):
         v = m.entry_verdict(sig(status="extended", pct_chg=3.1))

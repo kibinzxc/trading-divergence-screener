@@ -193,8 +193,8 @@ both of these, to "remove the unnecessary sentences so we can maximize and use f
   the tooltips. The context cards, setup steps, score card, tags and glossary stay.
 - The brief keeps its cards and becomes one heading ("3 Yes · 3 Not yet · 2 Watch") and one
   line (BTC 4H state, the next USD print, the three-timeframe rule).
-- `entry_verdict` returns both: `reason` (short) and `detail` (today's full sentence, adapted
-  to the new rules). Builder's call how the page fetches the tooltip text.
+- `entry_verdict` returns both: `short` (the one line) and `reason` (the full sentence as
+  today, adapted to the new rules), so today's callers and tests of `reason` keep working.
 
 ### The stop of a 1H divergence (added after the mockup)
 The owner: "don't make the stop too far, put it where the recent 1H [swing] is, for

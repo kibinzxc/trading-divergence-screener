@@ -843,7 +843,7 @@ class Page(unittest.TestCase):
             self.assertIn("'" + k + "':", tip, k)
 
     def test_oi_column_and_tags_page(self):
-        for want in ('data-sort="oi"', "function oiCell", 'id="tagsBody"', 'colspan="8"'):
+        for want in ('data-sort="oi"', "function oiCell", 'id="tagsBody"', 'colspan="10"'):
             self.assertIn(want, self.html, want)
         # every tag the Tags page lists has a definition
         groups = re.search(r"var TAG_GROUPS = \[(.*?)\n\];", self.html, re.S).group(1)
@@ -898,16 +898,22 @@ class Page(unittest.TestCase):
                      "function gradeCell", "/chart?pair=", "'W-PATTERN'", "'LTF TRIGGER'"):
             self.assertIn(want, self.html, want)
 
-    def test_eight_columns(self):
+    def test_ten_columns(self):
         head = re.search(r'<table id="resT">\s*<thead>(.*?)</thead>', self.html, re.S).group(1)
         self.assertEqual(re.findall(r"<th[^>]*>([^<]+)</th>", head),
-                         ["Coin", "Side and TF", "Signal", "Grade", "Answer", "Entry", "Stop", "7d OI"])
-        for gone in ('colspan="11"', "function ctxCell"):
+                         ["Coin", "Side and TF", "Signal", "Grade", "Answer", "4H trend", "15m MACD", "Entry", "Stop", "7d OI"])
+        marks = re.findall(r'<th title="([^"]*)">(?:4H trend|15m MACD)</th>', head)
+        self.assertEqual(len(marks), 2)
+        for th in marks:                                      # each says what its marks mean
+            self.assertIn("\u2713", th)
+            self.assertIn("\u00d7", th)
+        self.assertIn('data-f="pat"', self.html)
+        for gone in ('colspan="11"', 'colspan="8"', "function ctxCell", "function whatToDo"):
             self.assertNotIn(gone, self.html, gone)
 
     def test_brief_and_fold(self):
         for want in ('id="briefH"', 'id="briefState"', 'id="picks"', "function renderBrief",
-                     "Worth a look", "Closest to qualifying", "No trade is a fine answer",
+                     "Worth a look", "Closest to qualifying", "Nothing passes right now.",
                      '<button class="fold" id="fold"', "that did not pass, newest first",
                      # rows open with click, Enter or Space
                      'tabindex="0"', "e.key === 'Enter' || e.key === ' '",
@@ -947,7 +953,7 @@ class Page(unittest.TestCase):
     def test_matte_pills_chips_and_tag_families(self):
         for want in (".side-long{", ".side-short{", ".gr-A{", ".gr-B{", ".gr-C{", ".oi-up{", ".oi-dn{",
                      ".tag.t-pattern{", ".tag.t-flow{", ".tag.t-mover{", ".tag.t-caution{", ".tag.t-venue{",
-                     ".brief p.mkt-bear b{", ".brief p.mkt-bull b{", ".brief p.mkt-chop b{"):
+                     ".brief .mkt-bear b{", ".brief .mkt-bull b{", ".brief .mkt-chop b{", ".ans.watch{"):
             self.assertIn(want, self.html, want)
         self.assertNotIn("Kevin", self.html)
 
@@ -965,7 +971,7 @@ class Page(unittest.TestCase):
             self.assertGreaterEqual((hi + 0.05) / (lo + 0.05), 4.5, (fg, bg))
 
     def test_rows_stack_on_a_phone(self):
-        for want in ("@media (max-width:640px)", 'data-l="Entry"', 'data-l="Stop"', 'data-l="7d OI"',
+        for want in ("@media (max-width:640px)", 'data-l="Entry"', 'data-l="Stop"', 'data-l="7d OI"', 'data-l="4H trend"', 'data-l="15m MACD"',
                      "content:attr(data-l)"):
             self.assertIn(want, self.html, want)
 
@@ -1019,6 +1025,15 @@ var YES = row('AAA', 'enter', 'Yes (confirmed). The signal bar has closed, the g
 var BEST = row('BBB', 'enter', 'Yes (early). The lower timeframe triggered while the signal bar is still forming. Risk 5% to the stop at', {score: 90, forming: true, trigger_first: true});
 var WAIT = row('CCC', 'wait', 'Not yet. Price has already moved 3% away from the signal. Wait for it to pull back to', {grade: 'B', score: 60, status: 'extended', pct_chg: 3});
 var NO = row('DDD', 'skip', 'No. Weak setup: grade C, score 40 of 100.', {grade: 'C', score: 40});
+/* the same row answered from a 1H signal */
+function row1h(base, v, reason, extra){ var r = row(base, v, reason, extra); r.tfs = ['1h']; r.primary_tf = '1h'; r.signals = {'1h': r.signals['4h']}; return r; }
+/* a 1H pattern breakout with the 4H trend: context only, as watch_rows builds it */
+var WATCH = {kind: 'watch', pair: 'EEE/USDT:USDT', base: 'EEE', side: 'bullish', exchange: 'binance', tfs: ['1h'], primary_tf: '1h',
+  signals: {}, score: 0, current_price: 2.5, weekly_volume: 9e7, mover: null, flow: {oi_chg_pct: 4.4}, venue_tags: [],
+  trend4h: 1, m15: 'almost',
+  pattern: {kind: 'flag', name: 'Bull flag', state: 'broke out', captured: Date.now() - 3600000, tf: '1h', sub: null, now: {break_ms: Date.now() - 3600000}},
+  entry: {verdict: 'watch', short: 'Watch. Bull flag broke up.', level: null, early: false,
+          reason: 'Watch. 1H Bull flag broke up at Dec 14, 03:00 PM PHT, with the 4H trend. Context only: no entry, stop or target. 15m MACD: about to cross.'}};
 function brief(rows, meta){ pendR = rows; scanMeta = meta; scanTs = Date.now(); renderBrief();
   return {h: els.briefH.textContent, lbl: els.briefLbl.textContent, state: els.briefState.innerHTML, picks: els.picks.innerHTML}; }
 """
@@ -1108,31 +1123,140 @@ class PageLogic(unittest.TestCase):
         self.assertEqual(re.findall(r'class="ans (\w+)"', "".join(got)), ["enter", "enter", "wait", "skip", "enter"])
         self.assertIn(">Yes (early)</span>", got[4])
 
+    def test_answer_cell_shows_the_short_line_and_the_full_reason_on_hover(self):
+        got = self.js_value("(function(){ var y = row1h('SSS', 'enter', 'Yes (confirmed). The signal bar has closed. Risk 5% to the stop at');"
+                            " y.entry.short = 'Yes. All checks pass. Risk 5% to';"
+                            " var w = row1h('TTT', 'wait', 'Not yet. The 15m MACD is still bearish. Enter when it turns.'); w.entry.level = null;"
+                            " w.entry.short = 'Not yet. 15m MACD still bearish.';"
+                            " var e = row1h('UUU', 'enter', 'Yes (early). The 15m MACD is about to cross your way. Risk 5% to the stop at');"
+                            " e.entry.short = 'Yes (early). 15m MACD about to cross. Risk 5% to'; e.entry.early = true;"
+                            " return [shortWhy(y), shortWhy(w), shortWhy(e), shortWhy(WATCH), evCell(y), ansPill(e), ansPill(WATCH)]; })()")
+        self.assertEqual(got[:4], ["All checks pass. Risk 5% to 9.5", "15m MACD still bearish",
+                                   "15m MACD about to cross. Risk 5% to 9.5", "Bull flag broke up"])
+        self.assertIn('title="Yes (confirmed). The signal bar has closed. Risk 5% to the stop at 9.5"', got[4])
+        self.assertIn('<span class="sub">All checks pass. Risk 5% to 9.5</span>', got[4])
+        self.assertIn(">Yes (early)</span>", got[5])                 # early from the answer, the signal bar has closed
+        self.assertRegex(got[6], r'^<span class="ans watch" title="Watch\. 1H Bull flag broke up[^"]*">Watch</span>$')
+
+    def test_trend_and_15m_cells(self):
+        got = self.js_value("(function(){ function w(t, m, side){ return Object.assign({}, WATCH, {trend4h: t, m15: m, side: side || 'bullish'}); }"
+                            " var four = row('FFF', 'wait', 'Not yet.', {trend4h: 1, m15: 'on'}), one = row1h('GGG', 'wait', 'Not yet.', {trend4h: -1, m15: 'against'});"
+                            " return [[w(1), w(-1), w(null), w(-1, null, 'bearish'), w(1, null, 'bearish'), four, one].map(trendCell),"
+                            " [w(1, 'on'), w(1, 'almost'), w(1, 'against'), w(1, null), four, one].map(m15Cell)]; })()")
+        txt = [[re.sub(r"<[^>]+>", "", h) for h in hs] for hs in got]
+        self.assertEqual(txt[0], ["\u2713 Up", "\u00d7 Down", "\u2013", "\u2713 Down", "\u00d7 Up", "\u2713 Up", "\u00d7 Down"])
+        self.assertEqual(txt[1], ["\u2713 On side", "\u2026 Almost", "\u00d7 Against", "\u2013", "\u2013", "\u00d7 Against"])  # a 4H row: no 15m
+
+    def test_watch_rows_filters_and_order(self):
+        fs = ["all", "live", "enter", "bull", "bear", "both", "h4", "h1", "pat"]
+        self.assertEqual(self.js_value(json.dumps(fs) + ".map(function(f){ return matches(WATCH, f); })"),
+                         [True, True, False, True, False, False, False, False, True])
+        self.assertEqual(self.js_value("[YES, WAIT, NO].map(function(r){ return matches(r, 'pat'); })"), [False, False, False])
+        order = lambda rows: self.js_value("(renderAll(" + rows + "), (els.resB.innerHTML.match(/data-k=\"\\w+/g) || []).map(function(k){ return k.slice(8); }))")
+        self.assertEqual(order("[NO, WATCH, WAIT, YES]"), ["AAA", "CCC", "EEE", "DDD"])
+        plus = "(function(){ var p = row1h('PPP', 'enter', 'Yes.', {score: 60}); p.score = 60; p.plus_pattern = true; return [YES, p]; })()"
+        self.assertEqual(order(plus), ["PPP", "AAA"])              # + PATTERN first within its answer, over a higher score
+
+    def test_watch_row_has_no_levels_and_never_prints_undefined(self):
+        row, det = self.js_value("(_prows = [], [buildRow(WATCH), detailRow(WATCH)])")
+        for h in (row, det):
+            self.assertNotRegex(h, r"undefined|NaN|\bnull\b")
+        cells = [re.sub(r"<[^>]+>", "", c) for c in re.findall(r"<td[^>]*>(.*?)</td>", row)]
+        self.assertEqual(len(cells), 10)
+        self.assertEqual([cells[i] for i in (3, 7, 8)], ["\u2013"] * 3)          # Grade, Entry, Stop
+        self.assertEqual((cells[5], cells[6], cells[9]), ("\u2713 Up", "\u2026 Almost", "+4.4%"))
+        self.assertIn('colspan="10"', det)
+        self.assertIn("Chart unavailable until the patterns load. Open the Patterns tab.", det)
+        self.assertIn('id="m15Now"', det)
+        self.assertIn("Context only: no entry, stop or target.", det)                 # the full reason
+        for gone in ('class="levels"', "Context</b>", "Score ", 'class="tfsw"'):
+            self.assertNotIn(gone, det)
+        img = self.js_value("(_prows = [{id: 7, pair: 'EEE/USDT:USDT', exchange: 'binance', tf: '1h', kind: 'flag', captured: WATCH.pattern.captured},"
+                            " {id: 8, pair: 'EEE/USDT:USDT', exchange: 'okx', tf: '1h', kind: 'flag', captured: WATCH.pattern.captured}], detailRow(WATCH))")
+        self.assertIn('src="/pattern_chart?id=7&', img)
+        self.assertNotIn("Chart unavailable", img)
+
+    def test_both_sides_and_age_sort_with_a_watch_row(self):
+        got = self.js_value("(function(){ var s = row1h('EEE', 'wait', 'Not yet. x'); s.side = 'bearish'; pendR = [WATCH, s];"
+                            " sortKey = 'age'; renderAll(pendR);"
+                            " var same = row('EEE', 'skip', 'No. x'); same.exchange = 'binance';"
+                            " return [bothSides(WATCH), bothSides(s), rowTags(WATCH)[0][0], rowTags(s)[0][0], ageMin(WATCH), rowKey(WATCH) === rowKey(same),"
+                            " (els.resB.innerHTML.match(/class=\"row\"/g) || []).length]; })()")
+        self.assertIn("short divergence on 1H", got[0])
+        self.assertIn("long Watch row", got[1])
+        self.assertEqual(got[2:4], ["BOTH SIDES", "BOTH SIDES"])
+        self.assertTrue(55 <= got[4] <= 65, got[4])                 # minutes since the break
+        self.assertFalse(got[5])                                     # a same-side divergence row is another row
+        self.assertEqual(got[6], 2)
+        tags = self.js_value("(function(){ var r = row1h('PPP', 'enter', 'Yes.'); r.plus_pattern = true; return [rowTags(r)[0], tag(rowTags(r)[0][0])]; })()")
+        self.assertEqual(tags[0], ["+ PATTERN", "+ PATTERN"])
+        self.assertIn('class="tag t-flow"', tags[1])                 # the violet family
+
+    def test_opened_row_has_the_15m_now_line_and_no_plain_words_line(self):
+        r = "row1h('GGG', 'enter', 'Yes (confirmed). Long reason. Risk 5% to the stop at', {trend4h: 1, m15: 'on'})"
+        strip, lv = self.js_value("[verdictStrip(%s), levelsStrip(%s, %s.signals['1h'], '1h')]" % (r, r, r))
+        self.assertNotIn('class="plain"', strip)
+        self.assertIn('<div class="m15now" id="m15Now" role="status">', strip)
+        self.assertNotIn('class="h"', lv)
+        self.assertIn('title="get out here if wrong"', lv)
+        say = self.js_value("[m15Say(%s, {state: 'on', as_of: Date.UTC(2026, 11, 14, 14, 52)}), m15Say(%s, {state: 'against', as_of: 1}),"
+                            " m15Say(%s, {error: 'The exchange <did> not answer.'})]" % (r, r, r), tz="UTC")
+        txt = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", h)).strip() for h in say]
+        self.assertEqual(txt[0], "15m now on side \u00b7 checked 10:52 PM PHT Same as the scan Check again")
+        self.assertIn("against", txt[1])
+        self.assertIn("Changed since the scan: it was on side", txt[1])
+        self.assertIn("&lt;did&gt;", say[2])
+        # an older reply that arrives last is dropped, like the chart's
+        got = self.js_value("(function(){ var replies = [], el = document.getElementById('m15Now');"
+                            " fetch = function(){ return new Promise(function(ok){ replies.push(ok); }); };"
+                            " pendR = [%s]; openKey = rowKey(pendR[0]); loadM15(); loadM15();"
+                            " var reply = function(st){ return {ok: true, json: function(){ return Promise.resolve({state: st, as_of: 1}); }}; };"
+                            " replies[1](reply('almost'));"
+                            " return new Promise(function(done){ setTimeout(function(){ replies[0](reply('against'));"
+                            " setTimeout(function(){ done(el.innerHTML); }, 0); }, 0); }); })()" % r)
+        self.assertIn("almost", got)
+        self.assertNotIn("against", got)
+
     def test_brief_with_yes_rows(self):
         b = self.js_value("brief([NO, WAIT, YES, BEST], {btc: {state: 'BEAR', rsi: 32.4, close: 61959.3, ema200: 73736.56},"
                           " blocker: {ts_ms: Date.now() + 3 * 3600000 + 10000, title: 'CPI m/m'}, macro: null})")
-        self.assertIn("2 setups pass the checklist; the rest can wait.", b["h"])
+        self.assertEqual(b["h"], "2 Yes \u00b7 1 Not yet")
         self.assertEqual(b["lbl"], "Worth a look")
         self.assertEqual(re.findall(r'class="coin">(\w+)<', b["picks"]), ["BBB", "AAA"])   # highest score first
-        self.assertEqual(re.findall(r'class="ans enter">([^<]+)<', b["picks"]), ["Yes (early)", "Yes"])
+        self.assertEqual(re.findall(r'class="ans enter"[^>]*>([^<]+)<', b["picks"]), ["Yes (early)", "Yes"])
+        self.assertEqual(b["state"].count("<p"), 1)                                       # one line
         self.assertIn('class="mkt mkt-bear"', b["state"])
-        self.assertIn("61959.30</span>, below its 200 EMA at <span class=\"num\">73736.56<", b["state"])
-        self.assertIn("<b>CPI m/m in 3h 0m.</b> All entries wait until an hour after it prints.", b["state"])
+        line = re.sub(r"<[^>]+>", "", b["state"])
+        self.assertIn("BTC 4H BEAR", line)
+        self.assertIn("Next USD print CPI m/m in 3h 0m", line)
+        self.assertIn("4H trend picks the side \u00b7 1H divergence is the setup \u00b7 15m MACD says enter now", line)
 
     def test_brief_with_only_not_yet_rows_and_a_far_print(self):
         b = self.js_value("brief([NO, WAIT], {btc: null,"
                           " blocker: {ts_ms: Date.now() + 8 * 3600000 + 10000, title: 'FOMC Statement'},"
                           " macro: {ts_ms: Date.now() + 2 * 3600000 + 10000, title: 'BOJ Policy Rate'}})")
-        self.assertIn("Nothing passes yet. 1 setup is close.", b["h"])
+        self.assertEqual(b["h"], "1 Not yet")
         self.assertEqual(b["lbl"], "Closest to qualifying")
-        self.assertIn("BTC data is unavailable.", b["state"])
-        self.assertIn("4H setups wait until it is out. 1H setups are clear for now.", b["state"])
-        self.assertIn("Also due: BOJ Policy Rate in 2h 0m.", b["state"])
+        line = re.sub(r"<[^>]+>", "", b["state"])
+        self.assertIn("BTC 4H not available", line)
+        self.assertIn("Next USD print FOMC Statement in 8h 0m", line)
+        self.assertIn("Also due BOJ Policy Rate in 2h 0m", line)
 
     def test_brief_of_a_scan_saved_before_the_brief_says_nothing_about_market_or_macro(self):
         b = self.js_value("brief([NO], {})")
-        self.assertIn("No trade is a fine answer.", b["h"])
-        self.assertEqual((b["state"], re.findall(r'class="coin">(\w+)<', b["picks"])), ("", ["DDD"]))
+        self.assertEqual(b["h"], "Nothing passes right now.")
+        self.assertEqual(re.findall(r'class="coin">(\w+)<', b["picks"]), ["DDD"])
+        for gone in ("BTC", "USD print", "Also due"):
+            self.assertNotIn(gone, b["state"])
+        self.assertIn("15m MACD says enter now", re.sub(r"<[^>]+>", "", b["state"]))
+
+    def test_brief_counts_watch_but_never_shows_it(self):
+        b = self.js_value("brief([YES, WATCH, NO], {})")
+        self.assertEqual(b["h"], "1 Yes \u00b7 1 Watch")
+        self.assertNotIn("EEE", b["picks"])
+        only = self.js_value("brief([WATCH, NO], {})")                    # no Yes or Not yet: the newest No rows, never the Watch
+        self.assertEqual(only["h"], "1 Watch")
+        self.assertEqual(re.findall(r'class="coin">(\w+)<', only["picks"]), ["DDD"])
 
     def test_audit_line_counts_hidden_old_signals(self):
         got = self.js_value("[auditLine({dispatched: 9, scanned: 7, old_hidden: 5}), auditLine({dispatched: 9, scanned: 7}),"
@@ -1144,17 +1268,22 @@ class PageLogic(unittest.TestCase):
     def test_checks_follow_the_row(self):
         got = self.js_value("(scanMeta = {blocker: {ts_ms: 3 * 3600000, title: 'CPI m/m'}}, scanTs = 1,"
                             " [checks(YES), checks(WAIT), checks(NO)])")
-        self.assertEqual([c[0] for c in got[0]], ["", "", "", "", "w"])       # the print is inside the 12h window
-        self.assertEqual([c[0] for c in got[1]], ["", "", "", "w", "w"])
+        # fresh, grade, 4H trend (not checked), 4H signal (side only), price, the print inside the 12h window
+        self.assertEqual([c[0] for c in got[0]], ["", "", "w", "w", "", "w"])
+        self.assertEqual([c[0] for c in got[1]], ["", "", "w", "w", "w", "w"])
+        self.assertEqual(got[0][2:4], [["w", "4H: not checked"], ["w", "4H signal: sets the side, needs a 1H divergence"]])
+        self.assertNotIn("With trend", json.dumps(got))
         self.assertEqual(got[2][1], ["x", "Grade C, needs B or better"])
         self.assertEqual(got[0][0][1], "Fresh: 1 of 12 bars used")
         old = self.js_value("[checks(row('EEE', 'wait', 'Not yet. Watch only: old', {fresh: false, bars_ago: 14})),"
                             " checks(row('FFF', 'skip', 'No. old', {fresh: false, bars_ago: 14, status: 'extended'}))]")
         self.assertEqual(old[0][0], ["w", "Past the fresh window: 14 4H bars (limit 12), watch only"])
         self.assertEqual(old[1][0], ["x", "Too old: 14 4H bars (limit 12)"])
-        say = self.js_value("whatToDo(row('EEE', 'wait', 'Not yet. Watch only: old', {fresh: false, bars_ago: 14}))")
-        self.assertIn("past its fresh window", say)
-        self.assertIn("will not turn into a Yes", say)
+        one = self.js_value("(scanMeta = {}, [[1, 'on'], [-1, 'almost'], [1, 'against'], [null, null]].map(function(x){"
+                            " return checks(row1h('GGG', 'enter', 'Yes.', {trend4h: x[0], m15: x[1]})).map(function(c){ return c.join(' '); }); }))")
+        self.assertEqual([c[2:4] for c in one], [[" 4H: above 200 EMA", " 15m: on side"], ["x 4H: below 200 EMA", " 15m: almost"],
+                                                 [" 4H: above 200 EMA", "w 15m: against"], ["w 4H: not checked", "w 15m: not checked"]])
+        self.assertEqual(self.js_value("checks(WATCH)"), [["", "4H: above 200 EMA"], ["", "15m: almost"]])
 
     def test_building_rows_have_their_own_tab(self):
         rows = ("[{base:'MOV', score:80, flags:['VOLUME SPIKE']},"            # saved before this change
@@ -1452,7 +1581,7 @@ class OpenedRow(PageLogic):
 
     def test_the_other_tab_changes_the_chart_and_says_its_own_verdict_but_not_the_answer(self):
         a, b = self.js_value("(function(){ openTf = null; var a = detailRow(BOTH); openTf = '4h'; return [a, detailRow(BOTH)]; })()")
-        strip = lambda h: re.search(r'<div class="verdict">.*?</p></div>', h, re.S).group(0)
+        strip = lambda h: re.search(r'<div class="verdict">.*?id="m15Now"', h, re.S).group(0)
         self.assertEqual(strip(a), strip(b))                    # the row's answer does not move with the tab
         self.assertIn('data-chart-tf="4h"', b)
         self.assertNotIn('data-chart-tf="1h"', b)
@@ -1629,9 +1758,10 @@ class OpenedRow(PageLogic):
         self.assertEqual(got[6], "")
 
     def test_now_cell_says_whether_its_price_is_the_scans_or_fresh(self):
-        got = self.js_value("(function(){ var s = ONE.signals['1h']; return [text(levelsStrip(ONE, s, '1h')), text(nowCell(s, s.entry_ref_price * 1.02, 'fresh price, 3:42 PM PHT'))]; })()")
-        self.assertIn("price at the scan", got[0])
-        self.assertRegex(got[1], r"Now [\d.]+ \+2\.0% fresh price, 3:42 PM PHT")
+        got = self.js_value("(function(){ var s = ONE.signals['1h']; return [levelsStrip(ONE, s, '1h'), text(nowCell(s, s.entry_ref_price * 1.02))]; })()")
+        self.assertIn('id="lvNow" title="price at the scan"', got[0])          # showChart() retitles it with the fresh price's time
+        self.assertRegex(got[1], r"Now [\d.]+ \+2\.0%")
+        self.assertIn("cell.title = 'fresh price, ' + phtTime(f.as_of_ms) + ' PHT'", self.js)
 
     def test_every_clock_time_is_12_hour_philippine_time_whatever_the_zone(self):
         expr = ("[new Date(2026, 0, 1).getTimezoneOffset(), phtTime(new Date('2026-11-21T05:00:00Z')),"

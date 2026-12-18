@@ -4543,16 +4543,19 @@ button{cursor:pointer}
 .gr-A{color:var(--yes);background:var(--yes-bg)}
 .gr-B{color:var(--blue);background:var(--blue-bg)}
 .gr-C{color:var(--tx2);background:var(--sf2)}
-/* neutral card; only the state words carry colour, as a pill */
-.brief p.mkt{max-width:none;padding:14px 16px;border-radius:10px;color:var(--tx);align-self:stretch;background:var(--sf);border:1px solid var(--line)}
-.brief p.mkt b{display:inline-block;padding:1px 11px;border-radius:20px;margin-right:6px}
-.brief p.mkt-bear b{color:var(--short);background:var(--short-bg)}
-.brief p.mkt-bull b{color:var(--yes);background:var(--yes-bg)}
-.brief p.mkt-chop b{color:var(--wait);background:var(--wait-bg)}
+/* one line: BTC 4H, the next USD print, the rule; only the BTC state carries colour, as a pill */
+.brief p.bline{display:flex;flex-wrap:wrap;gap:8px 24px;max-width:none;font-size:14px}
+.brief .mkt b{display:inline-block;padding:1px 10px;border-radius:20px}
+.brief .mkt-bear b{color:var(--short);background:var(--short-bg)}
+.brief .mkt-bull b{color:var(--yes);background:var(--yes-bg)}
+.brief .mkt-chop b{color:var(--wait);background:var(--wait-bg)}
 .oi-up{color:var(--yes)}
 .oi-dn{color:var(--short)}
 .ans{display:inline-block;padding:3px 10px;border-radius:20px;font-size:13px;font-weight:500;white-space:nowrap}
 .ans.enter{background:var(--yes-bg);color:var(--yes)}.ans.wait{background:var(--wait-bg);color:var(--wait)}.ans.skip{background:var(--no-bg);color:var(--no)}
+.ans.watch{background:var(--violet-bg);color:var(--violet)}
+/* the 4H trend and 15m MACD marks */
+.mk{white-space:nowrap}.mk.ok{color:var(--yes)}.mk.w{color:var(--wait)}.mk.x{color:var(--short)}.mk.n{color:var(--tx3)}
 table.stale .ans{opacity:.45}
 
 /* ── Scan bar, settings, progress ── */
@@ -4666,6 +4669,9 @@ tr.det td{background:var(--sf);padding:18px 16px}
 .chip.ok i{color:var(--yes)}
 .chip.w i{color:var(--wait)}
 .chip.x i{color:var(--short)}
+.m15now{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;font-size:14px;background:var(--sf2);border-radius:8px;padding:8px 12px}
+.m15now b{color:var(--acc);font-weight:600}
+.m15now .calm{color:var(--tx3)}
 .plain{font-size:14px;color:var(--tx);background:var(--sf2);border-radius:8px;padding:8px 12px}
 .plain b{font-weight:600;color:var(--acc);margin-right:6px}
 .alone{font-size:14px;color:var(--tx2);border:1px dashed var(--line);border-radius:8px;padding:8px 12px}
@@ -4694,7 +4700,6 @@ p.stale b{color:var(--wait);font-weight:600}
 .levels div{background:var(--bg);padding:10px 12px;display:flex;flex-direction:column;gap:1px;min-width:0;overflow-wrap:anywhere}
 .levels .n{font-size:12px;color:var(--tx3);letter-spacing:.06em;text-transform:uppercase}
 .levels .p{font-size:13px;color:var(--tx3)}
-.levels .h{font-size:12px;color:var(--tx3)}
 .levels .stop .n,.levels .stop .p{color:var(--short)}
 .levels .entry .n{color:var(--acc)}
 .levels .now .n{color:var(--wait)}
@@ -5005,13 +5010,14 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
         <span class="spill" id="stBear"><span class="num" id="cBear">0</span> short</span>
         <span class="spill" id="stEnter"><span class="num" id="cEnter">0</span> Yes</span>
         <div class="fbar">
-          <button class="ftab" data-f="live" onclick="setF(this)" title="Everything still worth watching: answer Yes or Not yet.">Live</button>
+          <button class="ftab" data-f="live" onclick="setF(this)" title="Everything still worth watching: answer Yes, Not yet or Watch.">Live</button>
           <button class="ftab" data-f="enter" onclick="setF(this)" title="Only rows whose answer is Yes.">Enter now</button>
-          <button class="ftab" data-f="bull" onclick="setF(this)" title="Bullish divergences (long side) answering Yes or Not yet.">Bullish</button>
-          <button class="ftab" data-f="bear" onclick="setF(this)" title="Bearish divergences (short side) answering Yes or Not yet.">Bearish</button>
+          <button class="ftab" data-f="bull" onclick="setF(this)" title="The long side: bullish divergences answering Yes or Not yet, and bullish Watch rows.">Bullish</button>
+          <button class="ftab" data-f="bear" onclick="setF(this)" title="The short side: bearish divergences answering Yes or Not yet, and bearish Watch rows.">Bearish</button>
           <button class="ftab" data-f="both" onclick="setF(this)" title="Rows that diverge on both 4H and 1H (the same side on each), answering Yes or Not yet.">4H+1H</button>
           <button class="ftab" data-f="h4" onclick="setF(this)" title="Rows that diverge on 4H only, not on 1H, answering Yes or Not yet.">4H only</button>
           <button class="ftab" data-f="h1" onclick="setF(this)" title="Rows that diverge on 1H only, not on 4H, answering Yes or Not yet.">1H only</button>
+          <button class="ftab" data-f="pat" onclick="setF(this)" title="Only the Watch rows: 1H pattern breakouts that agree with the 4H trend. Context only: no entry, stop or target.">Patterns</button>
           <button class="ftab active" data-f="all" onclick="setF(this)" title="Every divergence listed, including the No rows: ones that already played out, were stopped, or are too old to act on. A signal whose signal bar closed more than __MAX_AGE_H__ hours ago is not listed at all; the audit line under the table counts those. The button under the table folds the No rows away.">All</button>
         </div>
       </div>
@@ -5022,7 +5028,9 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
             <th title="long: a regular bullish divergence. Across two MACD troughs, price makes a lower low while the MACD line makes a higher trough. short: a regular bearish divergence, the mirror on two peaks. Then the timeframes that diverge; the brighter one supplies the answer and the levels.">Side and TF</th>
             <th class="sortable" data-sort="age" title="When the signal bar of the timeframe that gives the answer closed: how long before the scan, and the time in PHT. forming: the signal bar is the candle still open. Click to sort, newest first.">Signal</th>
             <th title="Grade and quality score 0-100: A is 70 or more, B is 55-69, C is below 55. Pattern points (up to 70) plus context points (higher timeframe, OI with funding, BTC state: 10 each). Context the data cannot check is left out and the score is rescaled to 100 (tag PARTIAL DATA). It describes the setup; it is not a win rate. Run the backtest to see how each grade has done.">Grade</th>
-            <th class="sortable sorted" data-sort="score" title="A checklist, not a prediction. First matching rule wins. No: the stop was hit, price already ran 1R, a newer completed signal on the other side of the same timeframe replaced it, the grade is C, or more than 12 completed 4H bars (48h) / 12 completed 1H bars (12h) have closed after the signal bar and price has moved away from the signal. Not yet: past that window but price still at the signal with the stop untouched (watch only, it never becomes a Yes), counter trend below grade A, price more than 2% past the signal price, a USD CPI / PCE / PPI / jobs / FOMC / Fed Chair print due within 12h (4H) or 4h (1H) or printed in the last hour, or a signal bar still forming with no lower-timeframe trigger. Otherwise Yes. Under the answer: the first sentence of the reason; open the row for all of it. Default order: Yes, then Not yet, then No; highest score first, No rows newest first. Click to return to it.">Answer</th>
+            <th class="sortable sorted" data-sort="score" title="A checklist, not a prediction. First matching rule wins. No: the stop was hit, price already ran 1R, a newer completed signal on the other side of the same timeframe replaced it, the grade is C, or more than 12 completed 4H bars (48h) / 12 completed 1H bars (12h) have closed after the signal bar and price has moved away from the signal. Not yet: past that window but price still at the signal with the stop untouched (watch only, it never becomes a Yes), counter trend below grade A, price more than 2% past the signal price, a USD CPI / PCE / PPI / jobs / FOMC / Fed Chair print due within 12h (4H) or 4h (1H) or printed in the last hour, or a signal bar still forming with no lower-timeframe trigger. Otherwise Yes. Under the answer: one short line; hover the answer for the full reason. Watch: a 1H pattern breakout with the 4H trend, context only. Default order: Yes, then Not yet, then Watch, then No; highest score first, No rows newest first. Click to return to it.">Answer</th>
+            <th title="The coin's last completed 4H candle against its 200 EMA: Up = closed above it, Down = below it. ✓ it agrees with the row's side, × it is against it (a divergence against the 4H trend answers Not yet), – not checked (too little 4H history).">4H trend</th>
+            <th title="The 15m MACD line against its signal line on completed 15m candles, at the scan. ✓ On side: crossed your way. … Almost: still against you but closing, within 3 candles at its pace (Yes, early). × Against: Not yet. – not checked, or a 4H row (4H never gives the entry). Open the row to check it again now.">15m MACD</th>
             <th title="The entry reference: the signal price (the close of the MACD cross that ends the second wave), or the lower-timeframe trigger price when that fired first. 1R / 2R / 3R are measured from it; open the row to see them.">Entry</th>
             <th title="Beyond price extreme B by 0.25 ATR, and the distance to it from the entry as a percentage. Price trading through it means the divergence has failed.">Stop</th>
             <th class="sortable" data-sort="oi" title="Change in this coin's open interest (in dollars) over the last 7 days. Context only: it never changes the answer or the score. n/a means the exchange has too little OI history for this contract. On OKX it covers all of the coin's contracts, not just this one. Click to sort, biggest build-up first.">7d OI</th>
@@ -5318,35 +5326,56 @@ function b2t(bars, tf){
   return d + (d === 1 ? ' day' : ' days') + ' ago';
 }
 
-var ANS = {enter:'Yes', wait:'Not yet', skip:'No'};
-var EV_RANK = {enter:0, wait:1, skip:2};
+var ANS = {enter:'Yes', wait:'Not yet', watch:'Watch', skip:'No'};
+var EV_RANK = {enter:0, wait:1, watch:2, skip:3};
 function verdict(r){ return (r.entry && r.entry.verdict) || 'skip'; }
 function primaryTf(r){ return r.primary_tf || r.tfs[0]; }
+/* A Watch row has no signals: its primary() is undefined, so callers read it through (primary(r) || {}). */
 function primary(r){ return r.signals[primaryTf(r)]; }
-function rowKey(r){ return r.pair + '|' + r.side; }
+/* A Watch row: a 1H pattern breakout with the 4H trend, context only. */
+function isWatch(r){ return r.kind === 'watch'; }
+/* A Watch row can share its coin and side with a 4H or No divergence row, so its key says watch. */
+function rowKey(r){ return r.pair + '|' + r.side + (isWatch(r) ? '|watch' : ''); }
 
 function matches(r, f){
-  var v = verdict(r);
+  var v = verdict(r), w = isWatch(r);
   if(f === 'all')   return true;
   if(f === 'live')  return v !== 'skip';
   if(f === 'enter') return v === 'enter';
   if(f === 'bull')  return r.side === 'bullish' && v !== 'skip';
   if(f === 'bear')  return r.side === 'bearish' && v !== 'skip';
-  if(f === 'both')  return r.tfs.length > 1 && v !== 'skip';
-  if(f === 'h4')    return r.tfs.length === 1 && r.tfs[0] === '4h' && v !== 'skip';
-  if(f === 'h1')    return r.tfs.length === 1 && r.tfs[0] === '1h' && v !== 'skip';
+  if(f === 'pat')   return w;
+  if(f === 'both')  return !w && r.tfs.length > 1 && v !== 'skip';
+  if(f === 'h4')    return !w && r.tfs.length === 1 && r.tfs[0] === '4h' && v !== 'skip';
+  if(f === 'h1')    return !w && r.tfs.length === 1 && r.tfs[0] === '1h' && v !== 'skip';
   return true;
 }
 /* The full reason. It can carry a calendar event title from an outside feed. */
 function reasonOf(e){ return calEsc(e.reason) + (e.level != null ? ' ' + fmtPx(e.level) : ''); }
 function reason(r){ return reasonOf(r.entry || {}); }
-/* Its first sentence, without the leading Yes / Not yet / No the pill already says. */
-function shortWhy(r){ return reason(r).replace(/^(No|Not yet|Yes[^.]*)\.\s*/, '').split('. ')[0].replace(/\.$/, ''); }
-/* A Yes on a signal bar that is still forming is the early one (the lower timeframe triggered first). */
-function ansPill(r){
-  var v = verdict(r);
-  return '<span class="ans ' + v + '">' + (v === 'enter' && primary(r).forming ? 'Yes (early)' : ANS[v]) + '</span>';
+/* The one-line answer without the leading Yes / Not yet / No / Watch the pill already says; a row saved
+   without it gets the first sentence of the reason. */
+function shortWhy(r){
+  var e = r.entry || {};
+  if(e.short) return unprefixed(reasonOf({reason: e.short, level: e.level})).replace(/\.$/, '');
+  return unprefixed(reason(r)).split('. ')[0].replace(/\.$/, '');
 }
+function unprefixed(t){ return t.replace(/^(No|Not yet|Watch|Yes[^.]*)\.\s*/, ''); }
+/* Yes (early): the 15m is about to cross, or the lower timeframe triggered on a signal bar still forming. The full reason on hover. */
+function pillWord(r){ var v = verdict(r); return v === 'enter' && ((r.entry || {}).early || (primary(r) || {}).forming) ? 'Yes (early)' : ANS[v]; }
+function ansPill(r){ return '<span class="ans ' + verdict(r) + '" title="' + reason(r) + '">' + pillWord(r) + '</span>'; }
+/* The 4H trend and the 15m state at the scan: a Watch row carries them, a divergence row's signal does. */
+function rowTrend(r){ return isWatch(r) ? r.trend4h : (primary(r) || {}).trend4h; }
+function rowM15(r){ return isWatch(r) ? r.m15 : primaryTf(r) === '1h' ? (primary(r) || {}).m15 : null; }   /* 4H never gives the entry */
+function mark(c, t){ return '<span class="mk ' + c + '">' + t + '</span>'; }
+function trendCell(r){
+  var t = rowTrend(r);
+  if(t == null) return mark('n', '\u2013');
+  var ok = t === (r.side === 'bullish' ? 1 : -1);
+  return mark(ok ? 'ok' : 'x', (ok ? '\u2713 ' : '\u00d7 ') + (t > 0 ? 'Up' : 'Down'));
+}
+var M15_MARK = {on: ['ok', '\u2713 On side'], almost: ['w', '\u2026 Almost'], against: ['x', '\u00d7 Against']};
+function m15Cell(r){ var m = M15_MARK[rowM15(r)] || ['n', '\u2013']; return mark(m[0], m[1]); }
 function evCell(r){ return ansPill(r) + '<span class="sub">' + shortWhy(r) + '</span>'; }
 function sideHtml(r){
   var s = r.side === 'bullish' ? 'long' : 'short';
@@ -5357,8 +5386,9 @@ function sideHtml(r){
 function tag(k, txt){ return '<span class="tag' + (FAM[k] ? ' t-' + FAM[k] : '') + '"' + tip(k) + '>' + (txt || k) + '</span>'; }
 /* Every tag of a row, pattern tags first. The Coin cell shows two; the opened row shows all. */
 function rowTags(r){      /* [name in TIP, text shown] */
-  var t = (primary(r).tags || []).map(function(f){ return [f, f]; });
+  var t = ((primary(r) || {}).tags || []).map(function(f){ return [f, f]; });
   if(otherSide(r)) t.unshift(['BOTH SIDES', 'BOTH SIDES']);   /* first, so the Coin cell always shows it */
+  if(r.plus_pattern) t.unshift(['+ PATTERN', '+ PATTERN']);   /* before even BOTH SIDES */
   (r.venue_tags || []).forEach(function(f){ t.push([f.indexOf('ALSO ON') === 0 ? 'ALSO ON' : f, f]); });
   if(r.macro) t.push(['MACRO', calEsc(r.macro)]);
   ((r.mover || {}).flags || []).forEach(function(f){ t.push([f, f]); });
@@ -5469,6 +5499,7 @@ var TAG_GROUPS = [
 var FAM = {};
 TAG_GROUPS.forEach(function(g){ g[2].forEach(function(k){ FAM[k] = g[1]; }); });
 FAM['ALSO ON'] = 'venue';     /* a confirmation, unlike its group-mate NOT ON BINANCE */
+FAM['+ PATTERN'] = 'flow';    /* violet, like the pattern chips */
 
 /* ── Tags page samples: fixed made-up numbers that meet the tag's real thresholds (TH) ── */
 /* Mover tags: p = waypoints [day, close] for 24 daily candles; vols are traded value (volume x close,
@@ -6060,11 +6091,18 @@ function sgn(v, unit){ return v == null ? 'n/a' : (v > 0 ? '+' : '') + v + (unit
 function sig3(v){ return v == null ? 'n/a' : fmtPx(Number(Number(v).toPrecision(3))); }
 function firstSentence(t){ var m = String(t).match(/^.*?[.!?](\s|$)/); return m ? m[0].trim() : String(t); }
 function plain(t){ return '<p class="plain"><b>In plain words</b>' + t + '</p>'; }
-function unprefixed(t){ return t.replace(/^(No|Not yet|Yes[^.]*)\.\s*/, ''); }
 
+/* The 4H trend and 15m chips: [class, text]. */
+function trendChip(r){
+  var t = rowTrend(r);
+  return t == null ? ['w', '4H: not checked'] : [t === (r.side === 'bullish' ? 1 : -1) ? '' : 'x', '4H: ' + (t > 0 ? 'above' : 'below') + ' 200 EMA'];
+}
+var M15_CHIP = {on: ['', '15m: on side'], almost: ['', '15m: almost'], against: ['w', '15m: against']};
+function m15Chip(r){ return M15_CHIP[rowM15(r)] || ['w', '15m: not checked']; }
 /* One chip per rule of the answer, for the timeframe that supplies it: [class, text] with
    '' = passed, 'w' = waiting on it, 'x' = failed. The answer itself comes from the scan. */
 function checks(r){
+  if(isWatch(r)) return [trendChip(r), m15Chip(r)];
   var p = primary(r), tf = primaryTf(r), cfg = TFM[tf] || {}, a = [], lim = cfg.fresh_h * 60 / cfg.minutes;
   if(p.replaced_by) a.push(['x', 'Replaced by the newer ' + (p.replaced_by.side === 'bullish' ? 'long' : 'short') + ' on ' + tfLabel(tf)]);
   a.push(p.forming ? (p.trigger_first ? ['', 'Signal bar still forming, lower timeframe already triggered']
@@ -6073,7 +6111,8 @@ function checks(r){
        : p.status === 'active' && p.grade !== 'C' ? ['w', 'Past the fresh window: ' + p.bars_ago + ' ' + tfLabel(tf) + ' bars (limit ' + lim + '), watch only']
                  : ['x', 'Too old: ' + p.bars_ago + ' ' + tfLabel(tf) + ' bars (limit ' + lim + ')']);
   a.push(p.grade === 'C' ? ['x', 'Grade C, needs B or better'] : ['', 'Grade ' + p.grade]);
-  a.push(p.regime === 'COUNTER TREND' && p.grade !== 'A' ? ['w', 'Counter trend, needs grade A'] : ['', cap(p.regime)]);
+  a.push(trendChip(r));
+  a.push(tf === '1h' ? m15Chip(r) : ['w', '4H signal: sets the side, needs a 1H divergence']);
   a.push(p.status === 'invalidated' ? ['x', 'Stop was hit']
        : p.status === 'ran' ? ['x', 'Already ran ' + p.r_reached + 'R']
        : p.status === 'extended' ? ['w', 'Price moved ' + Math.abs(p.pct_chg) + '% from the signal']
@@ -6088,27 +6127,36 @@ function checks(r){
   }
   return a;
 }
-/* What to do with the answer, in one sentence. */
-function whatToDo(r){
-  var v = verdict(r);
-  if(v === 'enter') return (primary(r).forming
-      ? 'This passes early: the lower timeframe triggered before the signal bar closed, so it can still change. '
-      : 'This passes the checklist. ') +
-    'Entry, stop and targets are under the chart. Size the trade so a stop-out is a loss you can accept.';
-  if(v === 'wait'){
-    if(!primary(r).fresh && !primary(r).forming)
-      return 'This one is past its fresh window. Price is still at the entry, so it stays on your watch list, but it will not turn into a Yes. Wait for a new signal.';
-    var w = checks(r).filter(function(c){ return c[0] === 'w'; }).map(function(c){ return c[1]; });
-    return 'Close, but not yet. Watch it' + (w.length ? '; it is waiting on this: ' + w.join('; ') + '.' : '. The sentence above says what it is waiting for.');
-  }
-  return 'Skip this one. Nothing to do until a stronger setup shows up.';
-}
+/* The pill and the short line (a Watch row: its whole reason), the chips, then the 15m now, which loadM15() fills. */
 function verdictStrip(r){
   var ic = {'': '✓', w: '…', x: '×'}, wd = {'': 'passed', w: 'waiting', x: 'failed'};
-  return '<div class="verdict"><div class="vline">' + ansPill(r) + '<span>' + unprefixed(reason(r)) + '</span></div>' +
+  return '<div class="verdict"><div class="vline">' + ansPill(r) + '<span>' + (isWatch(r) ? unprefixed(reason(r)) : shortWhy(r)) + '</span></div>' +
     '<div class="chips">' + checks(r).map(function(c){
       return '<span class="chip ' + (c[0] || 'ok') + '"><i aria-hidden="true">' + ic[c[0]] + '</i><span class="sr">' + wd[c[0]] + ': </span>' + c[1] + '</span>';
-    }).join('') + '</div>' + plain(whatToDo(r)) + '</div>';
+    }).join('') + '</div>' +
+    '<div class="m15now" id="m15Now" role="status"><b>15m now</b><span>checking&hellip;</span></div></div>';
+}
+/* The 15m MACD now, from /m15, next to what the scan saw. The pill stays the scan's. */
+var m15Seq = 0, M15_SAY = {on: 'on side', almost: 'almost', against: 'against'};
+function m15Say(r, j){
+  if(j.error) return '<b>15m now</b><span>' + calEsc(j.error) + '</span>';
+  var was = rowM15(r);
+  return '<b>15m now</b><span>' + (M15_SAY[j.state] || 'not readable') + ' \u00b7 checked ' + phtTime(j.as_of) + ' PHT</span><span class="calm">' +
+    (was == null ? 'Not checked by the scan' : was === j.state ? 'Same as the scan' : 'Changed since the scan: it was ' + M15_SAY[was]) + '</span>' +
+    '<button type="button" class="gbtn" onclick="loadM15()">Check again</button>';
+}
+function loadM15(){
+  var el = document.getElementById('m15Now'), r = pendR.filter(function(x){ return rowKey(x) === openKey; })[0];
+  if(!el || !r) return;
+  var seq = ++m15Seq;
+  fetch('/m15?pair=' + encodeURIComponent(r.pair) + '&side=' + r.side + '&exchange=' + encodeURIComponent(r.exchange || ''))
+    .then(function(res){ return res.json(); })
+    .catch(function(){ return {error: 'The app did not answer. Is it still running?'}; })
+    .then(function(j){
+      var now = document.getElementById('m15Now');
+      if(seq !== m15Seq || !now) return;           /* the row closed or changed meanwhile */
+      now.innerHTML = m15Say(r, j);
+    });
 }
 
 /* The chart enlarges over the page (click or Esc closes it) instead of leaving for a new tab. */
@@ -6123,11 +6171,11 @@ function zoomChart(src, cap){
 function levelsStrip(r, s, tf){
   var t = s.targets || {}, e = s.entry_ref_price, up = r.side === 'bullish', trig = s.targets_from === 'trigger';
   var pct = function(v){ if(v == null || !e) return 'n/a'; var p = (v / e - 1) * 100; return (p > 0 ? '+' : '') + p.toFixed(1) + '%'; };
-  var cell = function(c, n, v, sub, hint){
-    return '<div class="' + c + '"><span class="n">' + n + '</span><span class="num">' + fmtPx(v) + '</span><span class="p num">' + sub + '</span><span class="h">' + hint + '</span></div>'; };
+  var cell = function(c, n, v, sub, hint){      /* the hint is the cell's tooltip */
+    return '<div class="' + c + '" title="' + hint + '"><span class="n">' + n + '</span><span class="num">' + fmtPx(v) + '</span><span class="p num">' + sub + '</span></div>'; };
   return '<div class="levels">' + cell('stop', 'Stop', s.stop_price, pct(s.stop_price), 'get out here if wrong') +
       cell('entry', 'Entry', e, trig ? 'trigger price' : 'signal price', 'where you would get in') +
-      '<div class="now" id="lvNow">' + nowCell(s, r.current_price, 'price at the scan') + '</div>' +      /* showChart() puts the fresh price here */
+      '<div class="now" id="lvNow" title="price at the scan">' + nowCell(s, r.current_price) + '</div>' +      /* showChart() puts the fresh price here */
       cell('', '1R', t['1r'], pct(t['1r']), 'gain = what you risk') + cell('', '2R', t['2r'], pct(t['2r']), 'gain = 2x the risk') +
       cell('', '3R', t['3r'], pct(t['3r']), 'gain = 3x the risk') +
       cell('struct', 'Structure', t.structure, pct(t.structure), up ? 'top of the bump between A and B' : 'bottom of the dip between A and B') + '</div>' +
@@ -6137,10 +6185,10 @@ function levelsStrip(r, s, tf){
       (s.trigger_price != null && !trig ? '; the lower timeframe triggered at <b>' + fmtPx(s.trigger_price) + '</b>' : '') + '.</p>';
 }
 /* The inside of the levels strip's Now cell: the scan's price until the chart's facts bring a fresh one. */
-function nowCell(s, v, hint){
+function nowCell(s, v){
   var e = s.entry_ref_price, p = v == null || !e ? null : (v / e - 1) * 100;
   return '<span class="n">Now</span><span class="num">' + fmtPx(v) + '</span><span class="p num">' +
-    (p == null ? 'n/a' : (p > 0 ? '+' : '') + p.toFixed(1) + '%') + '</span><span class="h">' + hint + '</span>';
+    (p == null ? 'n/a' : (p > 0 ? '+' : '') + p.toFixed(1) + '%') + '</span>';
 }
 
 /* ── The chart: two views, drawn by the app from candles it fetches when asked ──
@@ -6191,7 +6239,7 @@ function nowSay(r, s, f){
 }
 /* The scan said Yes or Not yet, and the fresh candles show the stop hit or the move done: say so. The pill stays the scan's. */
 function staleSay(r, f){
-  var v = verdict(r), word = v === 'enter' && primary(r).forming ? 'Yes (early)' : ANS[v];
+  var v = verdict(r), word = pillWord(r);
   if(v === 'skip' || !(f.stop_touched || f.best_r >= 1)) return '';
   return 'The scan answered ' + word + ', but price has since ' +
     (f.stop_touched ? 'traded through the stop' : 'gone ' + f.best_r + 'R toward the targets: the move has happened') + '. That answer is out of date.';
@@ -6225,7 +6273,7 @@ function showChart(r, tf, f){
   document.getElementById('chSay').innerHTML = (tf === primaryTf(r) ? staleHtml(staleSay(r, f)) : '') +
     plain(openView === 'now' ? nowSay(r, s, f) : SIGNAL_VIEW_SAY);
   var cell = document.getElementById('lvNow');
-  if(cell) cell.innerHTML = nowCell(s, f.last, 'fresh price, ' + phtTime(f.as_of_ms) + ' PHT');
+  if(cell){ cell.innerHTML = nowCell(s, f.last); cell.title = 'fresh price, ' + phtTime(f.as_of_ms) + ' PHT'; }
 }
 function chartFailed(msg){
   var box = document.getElementById('chBox');
@@ -6389,10 +6437,22 @@ function tfSwitch(r, tf){
       (t === primaryTf(r) ? '<span class="mark">gives the answer</span>' : '') + '</button>'; }).join('') + '</div>';
 }
 /* One timeframe's own answer in the Scan tab's words. */
-function ansWord(own, s){ return own.verdict === 'enter' && s.forming ? 'Yes (early)' : ANS[own.verdict]; }
+function ansWord(own, s){ return own.verdict === 'enter' && (own.early || s.forming) ? 'Yes (early)' : ANS[own.verdict]; }
+/* An opened Watch row: the answer strip and the pattern's chart from the Patterns tab's list. No levels, context or score. */
+function watchDetail(r){
+  var q = r.pattern, p = ptFor(r, q.tf).filter(function(x){ return x.kind === q.kind && x.captured === q.captured; })[0];
+  var capn = calEsc(r.base + ' ' + tfLabel(q.tf) + ' ' + q.name + ', ' + q.state);
+  return '<tr class="det"><td colspan="10"><div class="detw">' + verdictStrip(r) + bothSides(r) +
+    (p ? '<div class="chartbig"><div class="cbox' + (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '"><a href="' + ptSrc(p, false) +
+         '" data-cap="' + capn + '" onclick="return zoomChart(this.href, this.dataset.cap)" title="Enlarge the chart"><img class="chart" alt="' + capn +
+         ' chart" src="' + ptSrc(p, matchMedia('(max-width:640px)').matches) + '"></a></div></div>'
+       : '<p class="cload">Chart unavailable until the patterns load. Open the Patterns tab.</p>') +
+    '</div></td></tr>';
+}
 function detailRow(r){
+  if(isWatch(r)) return watchDetail(r);
   var tf = shownTf(r), s = r.signals[tf], ptf = primaryTf(r), own = (r.verdicts || {})[tf];
-  return '<tr class="det"><td colspan="8"><div class="detw">' + tfSwitch(r, tf) + verdictStrip(r) +
+  return '<tr class="det"><td colspan="10"><div class="detw">' + tfSwitch(r, tf) + verdictStrip(r) +
     (r.tfs.length > 1 ? plain('Both ' + r.tfs.map(tfLabel).join(' and ') + ' show the same ' + r.side + ' divergence. The answer above comes from ' +
                               tfLabel(ptf) + ', the better of the two; the switch shows each one\'s chart, levels and score.') : '') +
     bothSides(r) +
@@ -6407,24 +6467,31 @@ function detailRow(r){
 function otherSide(r){ return pendR.filter(function(x){ return x.pair === r.pair && x.side !== r.side; })[0]; }
 function bothSides(r){
   var o = otherSide(r); if(!o) return '';
+  if(isWatch(o)) return plain('This coin also has a ' + (o.side === 'bullish' ? 'long' : 'short') + ' Watch row: ' + shortWhy(o) +
+    ' on 1H, with the 4H trend. Context only; check which side you are taking.');
   return plain('This coin also has a ' + (o.side === 'bullish' ? 'long' : 'short') + ' divergence on ' + o.tfs.map(tfLabel).join(' and ') +
     ', signal ' + primary(o).signal_time + ' PHT. On the same timeframe the newer completed one replaces the older (that one answers No); ' +
     'on different timeframes they are separate trades, so check which one you are taking.');
 }
 var openKey = null, showNo = true;    /* No rows show until folded away */
 function buildRow(r){
-  var p = primary(r), k = rowKey(r), tags = tagChips(r), more = tags.length - 2;
+  var p = primary(r), k = rowKey(r), tags = tagChips(r), more = tags.length - 2, w = isWatch(r), dash = mark('n', '\u2013');
+  var brk = w ? ptNow(r.pattern).split(', ') : null;      /* a Watch row's Signal: when its pattern broke */
   return '<tr class="row" data-k="' + k + '" tabindex="0" aria-expanded="' + (openKey === k) + '">' +
     '<td class="coin"><b>' + r.base + '</b><span class="sub">' + patChips(r) + tags.slice(0, 2).join('') + (more > 0 ? '<span class="tag">+' + more + '</span>' : '') + '</span></td>' +
     '<td>' + sideHtml(r) + '</td>' +
-    '<td class="num" data-l="Signal">' + (p.forming ? 'forming' : b2t(p.bars_ago, primaryTf(r)) +
-      '<span class="sub">' + String(p.signal_time).replace(/ \d{4},/, ',') + '</span>') + '</td>' +
-    '<td>' + gradeCell(p) + '</td><td class="why">' + evCell(r) + '</td>' +
-    '<td class="num" data-l="Entry">' + fmtPx(p.entry_ref_price) + '</td>' +
-    '<td class="num" data-l="Stop">' + fmtPx(p.stop_price) + '<span class="sub">risk ' + p.risk_pct + '%</span></td>' +
+    '<td class="num" data-l="Signal">' + (w ? calEsc(brk[0]) + (brk.length > 1 ? '<span class="sub">' + calEsc(brk.slice(1).join(', ')) + '</span>' : '')
+      : p.forming ? 'forming' : b2t(p.bars_ago, primaryTf(r)) + '<span class="sub">' + String(p.signal_time).replace(/ \d{4},/, ',') + '</span>') + '</td>' +
+    '<td>' + (w ? dash : gradeCell(p)) + '</td><td class="why">' + evCell(r) + '</td>' +
+    '<td data-l="4H trend">' + trendCell(r) + '</td><td data-l="15m MACD">' + m15Cell(r) + '</td>' +
+    '<td class="num" data-l="Entry">' + (w ? dash : fmtPx(p.entry_ref_price)) + '</td>' +
+    '<td class="num" data-l="Stop">' + (w ? dash : fmtPx(p.stop_price) + '<span class="sub">risk ' + p.risk_pct + '%</span>') + '</td>' +
     '<td class="num ' + (oiVal(r) > 0 ? 'oi-up' : oiVal(r) < 0 ? 'oi-dn' : '') + '" data-l="7d OI">' + oiCell(r) + '</td></tr>';
 }
-function ageMin(r){ return primary(r).bars_ago * ((TFM[primaryTf(r)] && TFM[primaryTf(r)].minutes) || 240); }
+function ageMin(r){
+  if(isWatch(r)) return (Date.now() - ((r.pattern.now || {}).break_ms || r.pattern.captured)) / 60000;     /* since the break */
+  return primary(r).bars_ago * ((TFM[primaryTf(r)] && TFM[primaryTf(r)].minutes) || 240);
+}
 
 /* No rows stay folded under the table until asked for: the fold button, or picking All. */
 function renderAll(results){
@@ -6434,7 +6501,8 @@ function renderAll(results){
     if(sortKey === 'oi'){ var x = oiVal(a), y = oiVal(b); return (y == null ? -1e9 : y) - (x == null ? -1e9 : x); }
     if(sortKey === 'age') return (ageMin(a) - ageMin(b)) || (b.score - a.score);
     return (EV_RANK[verdict(a)] - EV_RANK[verdict(b)]) ||
-           (verdict(a) === 'skip' ? ageMin(a) - ageMin(b) : 0) ||   /* played-out rows: newest first */
+           (verdict(a) === 'skip' || verdict(a) === 'watch' ? ageMin(a) - ageMin(b) : 0) ||   /* played-out and Watch rows: newest first */
+           (b.plus_pattern ? 1 : 0) - (a.plus_pattern ? 1 : 0) ||    /* + PATTERN first within its answer */
            (b.score - a.score);
   });
   var h = '', no = 0;
@@ -6443,7 +6511,7 @@ function renderAll(results){
     h += buildRow(r);
     if(openKey === rowKey(r)) h += detailRow(r);
   });
-  if(!h) h = '<tr><td class="none" colspan="8">' + (!results.length ? 'No divergences found.'
+  if(!h) h = '<tr><td class="none" colspan="10">' + (!results.length ? 'No divergences found.'
     : af === 'all' ? 'No setup passes or is waiting right now.' : 'No setup matches this filter.') + '</td></tr>';
   document.getElementById('resB').innerHTML = h;
   document.getElementById('resWrap').style.display = '';
@@ -6452,6 +6520,7 @@ function renderAll(results){
   f.textContent = showNo ? 'Hide the ' + no + ' that did not pass' : 'Show ' + no + ' that did not pass, newest first';
   f.setAttribute('aria-expanded', showNo);
   loadChart();                         /* the opened row's chart, if a row is open */
+  loadM15();                           /* ...and its 15m now */
 }
 function rowEl(k){
   return Array.prototype.filter.call(document.querySelectorAll('#resB tr.row'), function(t){ return t.dataset.k === k; })[0];
@@ -6492,46 +6561,34 @@ document.getElementById('fold').addEventListener('click', function(){ showNo = !
 
 /* ── The brief: what matters now, in sentences ────────────────────────────── */
 var scanMeta = {};
-/* Market and macro lines. Scans saved before the brief existed have no btc /
-   blocker / macro in their meta: those lines are then left out, not guessed. */
+/* One line: BTC 4H, the next USD print, the three-timeframe rule. Scans saved before the brief existed have no
+   btc / blocker / macro in their meta: those parts are then left out, not guessed. */
 function briefState(){
-  var m = scanMeta, b = m.btc, now = Date.now(), s = '';
-  if(b){
-    var means = b.state === 'BULL' ? 'Longs are with the trend when the coin is also above its 200 EMA. Shorts are counter trend and need grade A.'
-      : b.state === 'BEAR' ? 'Shorts are with the trend when the coin is also below its 200 EMA. Longs are counter trend and need grade A.'
-      : 'BTC is neither trending up nor down, so reversals keep the normal bar: grade B or better.';
-    var dp = function(v){ return (fmtPx(v).split('.')[1] || '').length; }, d = Math.max(dp(b.close), dp(b.ema200));
-    s += '<p class="mkt mkt-' + b.state.toLowerCase() + '"><b>Market is ' + (b.state === 'CHOP' ? 'in chop' : b.state.toLowerCase()) +
-      '.</b> BTC 4H closed at <span class="num">' + b.close.toFixed(d) +
-      '</span>, ' + (b.close > b.ema200 ? 'above' : 'below') + ' its 200 EMA at <span class="num">' + b.ema200.toFixed(d) +
-      '</span>, with RSI <span class="num">' + Math.round(b.rsi) + '</span>. ' + means + '</p>';
-  } else if(b === null) s += '<p><b>BTC data is unavailable.</b> Every setup is treated as counter trend.</p>';
+  var m = scanMeta, b = m.btc, now = Date.now(), a = [], em = function(t){ return '<b>' + t + '</b>'; };
+  if(b) a.push('<span class="mkt mkt-' + b.state.toLowerCase() + '" title="BTC 4H closed at ' + fmtPx(b.close) + ', ' +
+    (b.close > b.ema200 ? 'above' : 'below') + ' its 200 EMA at ' + fmtPx(b.ema200) + ', RSI ' + Math.round(b.rsi) + '.">BTC 4H <b>' + b.state + '</b></span>');
+  else if(b === null) a.push('<span>BTC 4H ' + em('not available') + '</span>');
   if(m.blocker){
     var h = (m.blocker.ts_ms - now) / 3600000, t = calEsc(m.blocker.title);
-    s += h < -1 ? '<p><b>' + t + ' printed ' + calUntil(-h * 3600000) + ' ago.</b> Scan again to pick up the next release.</p>'
-      : '<p><b>' + t + (h > 0 ? ' in ' + calUntil(h * 3600000) : ' printed ' + calUntil(-h * 3600000) + ' ago') + '.</b> ' +
-        (h <= TFM['1h'].macro_h ? 'All entries wait until an hour after it prints.'
-         : h <= TFM['4h'].macro_h ? '4H setups wait until it is out. 1H setups are clear for now.'
-         : 'Far enough away that nothing waits on it yet.') + '</p>';
-  } else if(m.blocker === null) s += '<p><b>No major US release on the calendar.</b> Nothing waits on macro.</p>';
-  if(m.macro && m.macro.ts_ms > now) s += '<p>Also due: ' + calEsc(m.macro.title) + ' in ' + calUntil(m.macro.ts_ms - now) +
-    '. Context only, it never blocks an entry.</p>';
-  document.getElementById('briefState').innerHTML = s;
+    a.push(h < -1 ? '<span>Last USD print ' + em(t + ' ' + calUntil(-h * 3600000) + ' ago') + '; scan again for the next</span>'
+      : '<span>Next USD print ' + em(t + (h > 0 ? ' in ' + calUntil(h * 3600000) : ' printed ' + calUntil(-h * 3600000) + ' ago')) + '</span>');
+  } else if(m.blocker === null) a.push('<span>Next USD print ' + em('none on the calendar') + '</span>');
+  if(m.macro && m.macro.ts_ms > now) a.push('<span title="Context only, it never blocks an entry.">Also due ' + em(calEsc(m.macro.title) + ' in ' + calUntil(m.macro.ts_ms - now)) + '</span>');
+  a.push('<span>Rule: ' + em('4H trend') + ' picks the side \u00b7 ' + em('1H divergence') + ' is the setup \u00b7 ' + em('15m MACD') + ' says enter now</span>');
+  document.getElementById('briefState').innerHTML = '<p class="bline">' + a.join('') + '</p>';
 }
 function renderBrief(){
   var R = pendR, byScore = function(a, b){ return b.score - a.score; };
   var yes = R.filter(function(r){ return verdict(r) === 'enter'; }).sort(byScore);
   var wait = R.filter(function(r){ return verdict(r) === 'wait'; }).sort(byScore);
-  var hr = phtParts(new Date()).h, hi = hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
-  document.getElementById('briefH').textContent = hi + '. ' + (
-    yes.length ? yes.length + (yes.length === 1 ? ' setup passes' : ' setups pass') + ' the checklist; the rest can wait.'
-    : wait.length ? 'Nothing passes yet. ' + wait.length + (wait.length === 1 ? ' setup is' : ' setups are') + ' close.'
-    : 'Nothing passes the checklist right now. No trade is a fine answer.');
+  var n = {enter: yes.length, wait: wait.length, watch: R.filter(isWatch).length};
+  document.getElementById('briefH').textContent = ['enter', 'wait', 'watch'].filter(function(v){ return n[v]; })
+    .map(function(v){ return n[v] + ' ' + ANS[v]; }).join(' \u00b7 ') || 'Nothing passes right now.';
   /* the tab says at a glance whether anything passes */
   document.title = (yes.length ? yes.length + ' Yes · ' : wait.length ? wait.length + ' Not yet · ' : '') + 'Divergence Screener';
   briefState();
   var list = yes.length ? yes.slice(0, 3) : wait.length ? wait.slice(0, 2)
-           : R.slice().sort(function(a, b){ return ageMin(a) - ageMin(b); }).slice(0, 3);
+           : R.filter(function(r){ return !isWatch(r); }).sort(function(a, b){ return ageMin(a) - ageMin(b); }).slice(0, 3);   /* never a Watch row */
   document.getElementById('briefLbl').textContent = yes.length ? 'Worth a look' : wait.length ? 'Closest to qualifying'
     : 'Nothing to act on. The three newest signals, and why each is a No';
   document.getElementById('picks').innerHTML = list.map(function(r){
@@ -6581,7 +6638,7 @@ function loadLast(){
     pendR = rows; hasScanned = true;
     scanTs = new Date(d.ts).getTime();
     resetStats();
-    rows.forEach(function(r){ if(verdict(r) !== 'skip') updStats(r.side, verdict(r) === 'enter'); });
+    rows.forEach(function(r){ if(verdict(r) !== 'skip' && !isWatch(r)) updStats(r.side, verdict(r) === 'enter'); });
     scanMeta = d.meta || {};
     document.getElementById('scan-audit').innerHTML = auditLine(d.meta);
     showResults(); updAge();
@@ -6641,10 +6698,10 @@ function startScan(){
   });
   es.addEventListener('result', function(e){
     var d = JSON.parse(e.data);
-    var k = d.pair + '|' + d.side;
+    var k = rowKey(d);
     if(seenSig[k]) return;            // duplicate guard, see es.onerror
     seenSig[k] = 1;
-    if(verdict(d) !== 'skip') updStats(d.side, verdict(d) === 'enter');
+    if(verdict(d) !== 'skip' && !isWatch(d)) updStats(d.side, verdict(d) === 'enter');
     pendR.push(d);
     pushBg(d.pair, true);
   });

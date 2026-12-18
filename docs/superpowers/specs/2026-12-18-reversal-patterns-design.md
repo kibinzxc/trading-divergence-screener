@@ -52,6 +52,10 @@ plainly in the conversation. This builds them now.
   through the highest high between left shoulder and head and the highest high between head and right
   shoulder, extended to the last candle. Touches: the three lows and the two neckline highs.
   Stop: the right shoulder.
+  Added after the owner's check (only 1 of 8 real examples looked right): the head must also show in
+  the candle bodies (the body of the head candle or a neighbour beyond both shoulders' bodies by 1 ATR);
+  each shoulder at least `hs_head_share` 0.55 of the head-to-neckline height from the head; the
+  neckline's rise or fall between its two points at most `hs_neck_tilt` 0.4 of that height.
 - **Falling wedge** (`kind: "wedge"`, sub `FALLING` / `RISING`): an upper and a lower line from the
   same fitted lines the triangle uses, both falling by more than `line_flat_atr` (1.0) over their
   length, converging, at least `tri_min_touches` (5) touches in all, overlapping in time, and the

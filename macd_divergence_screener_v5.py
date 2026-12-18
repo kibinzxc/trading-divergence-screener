@@ -37,6 +37,8 @@ WHAT CHANGED FROM v3.3 (and why)
    counter-trend BY DEFINITION, so a trend filter mostly argued with the
    signal it was filtering. The weekly timeframe is now used for ONE thing:
    liquidity (see #2).
+   Since 2026-12-18 the coin's own 4H trend (close vs 4H 200 EMA) gates the
+   side: a signal against it is watch only.
 
 2. WEEKLY VOLUME GATE: NEW, and it is the only universe filter.
    A pair is scanned if its rolling 7-day traded value clears the floor

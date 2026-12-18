@@ -30,8 +30,8 @@ serves both the API and a browser dashboard.
   but under $5M open interest (latest daily OI point) has its rows dropped.
   On OKX that OI (and the 7d OI column) is the whole coin's, all contracts.
   Unknown spread or OI never filters, a symbol override skips all four, and
-  the audit line counts each. There's no trend/regime gate, since regular
-  divergences are counter-trend by definition.
+  the audit line counts each. There's no BTC regime gate; the
+  coin's own 4H trend decides the side (a signal against it is watch only).
 - **Divergence detection**: the MACD/signal crossovers split the MACD line
   into waves. Each wave below the signal line is one trough (above it, one
   peak). Two neighbouring troughs A and B, 8 to 80 bars apart with a real
@@ -106,15 +106,15 @@ serves both the API and a browser dashboard.
   five pages and on the chart axis is PHT (UTC+8) in 12-hour form, whatever
   time zone the browser or the machine is in.
 - **The brief**: the Scan page opens with plain sentences built from the last
-  scan: how many setups pass, BTC's 4H state (close, 200 EMA, RSI) and what it
-  means for entries, the nearest blocking USD print with a live countdown and
-  what waits on it, and up to three cards (the Yes rows, highest score first;
+  scan in one line: how many setups pass, BTC's 4H state (a tag only), the
+  nearest USD print and the three-timeframe rule (4H trend picks the side, 1H
+  divergence is the setup, 15m MACD says enter now), and up to three cards (the Yes rows, highest score first;
   failing that the two closest Not yet rows; failing that the three newest
   signals and why each is a No). A card opens its row in the table.
-- **An eight-column table**: Coin (with two tags and +N), Side and TF, Signal
+- **A ten-column table**: Coin (with two tags and +N), Side and TF, Signal
   (how long ago the signal bar closed, and its PHT time; click to sort newest
-  first), Grade, Answer (with the first sentence of the reason), Entry, Stop,
-  7d OI. No rows are listed by default under the All filter; the button under
+  first), Grade, Answer (with a one-line answer; hover the pill for the full
+  reason), 4H trend, 15m MACD, Entry, Stop, 7d OI. No rows are listed by default under the All filter; the button under
   the table folds them away. The scan controls (exchange, volume floor,
   strictness, max pairs, speed, specific coins) are in the closed
   "Scan settings" panel next to the Run Scan button. The answer pill reads

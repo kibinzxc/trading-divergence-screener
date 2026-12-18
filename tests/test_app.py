@@ -877,6 +877,10 @@ class Page(unittest.TestCase):
                      "Three timeframes", "56.1%", "47.6%"):
             self.assertIn(want, readme, want)
         self.assertNotIn("needs grade A", readme)
+        for stale in ("eight-column", "no trend/regime gate", "means for entries"):
+            self.assertNotIn(stale, readme, stale)
+        self.assertIn("A ten-column table", readme)
+        self.assertIn("4H trend, 15m MACD", readme)
 
     def test_building_filter_and_tags(self):
         for want in ('data-mf="build"', "function mvPick", "'BUILDING':", "'BUILDING AT HIGHS':"):

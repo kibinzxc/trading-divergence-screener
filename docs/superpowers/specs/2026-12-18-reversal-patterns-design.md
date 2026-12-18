@@ -56,6 +56,9 @@ plainly in the conversation. This builds them now.
   the candle bodies (the body of the head candle or a neighbour beyond both shoulders' bodies by 1 ATR);
   each shoulder at least `hs_head_share` 0.55 of the head-to-neckline height from the head; the
   neckline's rise or fall between its two points at most `hs_neck_tilt` 0.4 of that height.
+  Then, after the second check: any close since the right shoulder past that shoulder ends the pattern
+  (it once broke out two weeks after being invalidated), and the break or last candle comes no more
+  candles after the right shoulder than there are between the shoulders.
 - **Falling wedge** (`kind: "wedge"`, sub `FALLING` / `RISING`): an upper and a lower line from the
   same fitted lines the triangle uses, both falling by more than `line_flat_atr` (1.0) over their
   length, converging, at least `tri_min_touches` (5) touches in all, overlapping in time, and the

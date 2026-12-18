@@ -501,6 +501,18 @@ class HeadShoulders(Reversal, unittest.TestCase):
         for f in (lambda x: x, mirror):
             self.assertNotIn("head_shoulders", [k for k, _, _ in kinds(zigzag_df(f(pts)))])
 
+    def test_a_close_past_the_right_shoulder_ends_it_even_if_price_comes_back(self):
+        # after the right shoulder (101.3 at 55) price rallies, closes under the shoulder at 70, then comes back inside
+        pts = INV_HS[:-1] + [(62, 104), (70, 100.5), (78, 103.5)]
+        for f in (lambda x: x, mirror):
+            self.assertNotIn("head_shoulders", [k for k, _, _ in kinds(zigzag_df(f(pts)))])
+
+    def test_it_must_break_within_its_own_width(self):
+        # shoulders 40 candles apart (15 to 55); price drifts under the neckline for 50 more candles
+        pts = INV_HS[:-1] + [(65, 103.5), (85, 102.5), (105, 103.5)]
+        for f in (lambda x: x, mirror):
+            self.assertNotIn("head_shoulders", [k for k, _, _ in kinds(zigzag_df(f(pts)))])
+
     def test_a_steep_neckline_is_not_one(self):
         pts = [(0, 110), (15, 101), (25, 105), (35, 94), (45, 111), (55, 101.3), (65, 103.5)]   # neckline 105 -> 111
         for f in (lambda x: x, mirror):

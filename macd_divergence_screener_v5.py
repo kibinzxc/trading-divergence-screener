@@ -37,6 +37,8 @@ WHAT CHANGED FROM v3.3 (and why)
    counter-trend BY DEFINITION, so a trend filter mostly argued with the
    signal it was filtering. The weekly timeframe is now used for ONE thing:
    liquidity (see #2).
+   Since 2026-12-18 the coin's own 4H trend (close vs 4H 200 EMA) gates the
+   side: a signal against it is watch only.
 
 2. WEEKLY VOLUME GATE: NEW, and it is the only universe filter.
    A pair is scanned if its rolling 7-day traded value clears the floor
@@ -140,7 +142,8 @@ SPACING     = (8, 80)  # bars allowed between MACD trough A and MACD trough B
 BUMP_MIN    = 0.25     # height of the middle of the W, as a share of the leg's MACD range
 PRICE_TAIL  = 2        # a wave's price extreme may print up to 2 bars after the wave ends
 MAX_BUMPS   = 1        # 2 = the spec's extended mode (off by default)
-STOP_ATR       = 0.25   # the stop sits this many ATR beyond price extreme B
+STOP_ATR       = 0.25   # the stop sits this many ATR beyond price extreme B (a 1H divergence: beyond its most recent 1H swing, see recent_swing; else beyond B)
+STOP_SWING     = 3      # candles each side of a 1H swing the stop may sit beyond
 OI_AGAINST_PCT = 5.0    # OI rising more than this into B, against the signal, costs points
 GRADE_A, GRADE_B = 70, 55
 
@@ -153,6 +156,7 @@ TF_CFG = {
     "1h": {"label": "1H", "minutes": 60,  "bars": 500, "fresh_h": 12,
            "htf_minutes": 240, "ltf": "15m", "ltf_minutes": 15},
 }
+M15_ALMOST_BARS = 3   # 15m MACD "almost": the gap to its signal line closes within this many candles at its current pace
 LTF15_WINDOW_H = 8    # a 4H signal's 15m trigger must close within this many hours of the 4H close
 MAX_SIGNAL_AGE_H = 72  # the live scan does not list a signal whose signal bar closed longer ago than this
 OI_H_POINTS = 200      # hourly open-interest history per pair: covers wave B of any listed signal (Bybit's cap)
@@ -326,7 +330,7 @@ STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 # divergence scan's saved state, and vice versa.
 MOVERS_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                  "movers_state.json")
-STATE_VERSION = 5    # scan_state.json written by an older row shape is ignored (5: the bar times a chart is drawn from)
+STATE_VERSION = 6    # scan_state.json written by an older row shape is ignored (6: row kind, trend4h / m15 on signals; 5: the bar times a chart is drawn from)
 HTF_BARS_1D   = 200   # daily history, for the 4H signal's higher-timeframe check
 LTF_BARS_15M  = 300   # 15m history (75h), for the 1H and 4H signals' early-entry triggers
 
@@ -913,6 +917,17 @@ def px(v):
 
 
 # ── Build a signal record ──────────────────────────────────────────────────────
+def recent_swing(df, b, signal_bar, side, entry):
+    """Bar of the latest swing (STOP_SWING candles each side) from B on, confirmed by the signal bar
+    and beyond `entry` (above it for bearish, below for bullish); None if there is none."""
+    bull = side == "bullish"
+    col = df["low" if bull else "high"].values
+    highs, lows = find_pivots(col, STOP_SWING, STOP_SWING)
+    ok = [p for p in (lows if bull else highs)
+          if b <= p and p + STOP_SWING <= signal_bar and (col[p] < entry if bull else col[p] > entry)]
+    return ok[-1] if ok else None
+
+
 def _mk(df, d, cfg, forming=False):
     """Signal record for one detect_wave_divergence() hit `d` on frame `df`.
 
@@ -924,7 +939,15 @@ def _mk(df, d, cfg, forming=False):
     atrb = float(df["atr"].iloc[bp])
     if not atrb > 0:
         atrb = sp * 0.01
-    stop = px(d["b_price"] - STOP_ATR * atrb) if bull else px(d["b_price"] + STOP_ATR * atrb)
+    ext = d["b_price"]
+    if cfg is TF_CFG["1h"]:         # a 1H stop sits beyond the most recent 1H swing since B, B if none
+        sw = recent_swing(df, bp, sb, side, sp)
+        if sw is not None:
+            ext = float(df["low" if bull else "high"].iloc[sw])
+            atrb = float(df["atr"].iloc[sw])
+            if not atrb > 0:
+                atrb = sp * 0.01
+    stop = px(ext - STOP_ATR * atrb) if bull else px(ext + STOP_ATR * atrb)
     macd = df["macd"].values
     after = macd[sb + 1:]
     zero_cross = bool(len(after) and ((macd[sb] <= 0 and after.max() > 0) if bull
@@ -1149,6 +1172,38 @@ def htf_agrees(htf, close_ts, htf_minutes, side):
     return bool(m.iloc[-1] > m.iloc[-2]) if side == "bullish" else bool(m.iloc[-1] < m.iloc[-2])
 
 
+def trend4h(df4, at_ms):
+    """+1 / -1: the last 4H candle completed by at_ms closed above / below its
+    200 EMA. None without a frame, MIN_HISTORY completed bars, or an EMA."""
+    if df4 is None:
+        return None
+    d = df4.loc[:pd.Timestamp(at_ms, unit="ms") - pd.Timedelta(hours=4)]
+    if len(d) < MIN_HISTORY or pd.isna(d["ema200"].iloc[-1]):
+        return None
+    return 1 if d["close"].iloc[-1] > d["ema200"].iloc[-1] else -1
+
+
+def m15_state(df15, side):
+    """15m MACD vs its signal line on the side: "on", "almost" (gap shrinking
+    every candle and closing within M15_ALMOST_BARS at the last pace) or
+    "against". None without 3 rows."""
+    if df15 is None or len(df15) < 3:
+        return None
+    k = 1 if side == "bullish" else -1
+    g = (k * (df15["macd"] - df15["signal"])).iloc[-3:].tolist()
+    if g[2] > 0:
+        return "on"
+    if g[0] < g[1] < g[2] and -g[2] <= M15_ALMOST_BARS * (g[2] - g[1]):
+        return "almost"
+    return "against"
+
+
+def entry_context(sig, df4, df15, at_ms):
+    sig["trend4h"] = trend4h(df4, at_ms)
+    sig["m15"] = m15_state(df15, sig["side"])
+    return sig
+
+
 def ltf_trigger(ltf, side, since_ts, from_ts, ltf_minutes):
     """Early-entry trigger on the lower timeframe (spec Step 8).
 
@@ -1254,8 +1309,8 @@ def entry_verdict(sig, blocker=None):
              on the same timeframe (set by build_rows) · grade C · signal bar past the fresh
              window with price moved away from the signal
       wait   signal bar past the fresh window but price still at the entry
-             (watch only, never a Yes) · counter trend below grade A ·
-             price ran >MOVED_PCT from the signal ·
+             (watch only, never a Yes) · 4H signal (side only) · price against its 4H 200 EMA ·
+             15m MACD against · price ran >MOVED_PCT from the signal ·
              a USD blocker due inside MACRO_WAIT_H or printed in the last
              hour · signal bar still forming with no lower-timeframe trigger
       enter  none of the above: "Yes (early)" on a forming signal bar,
@@ -1266,57 +1321,88 @@ def entry_verdict(sig, blocker=None):
     reason, so it is formatted in one place (sub-cent prices need plain digits).
     """
     cfg = TF_CFG[sig["tf"]]
-    def out(verdict, reason, level=None):
-        return {"verdict": verdict, "reason": reason, "level": level}
+    def out(verdict, reason, short, level=None, early=False):
+        return {"verdict": verdict, "reason": reason, "short": short, "level": level, "early": early}
 
+    k = 1 if sig.get("side") == "bullish" else -1
+    t4, m15 = sig.get("trend4h"), sig.get("m15")
+    risk = sig.get("risk_pct")
     st = sig["status"]
     if st == "invalidated":
-        return out("skip", "No. Price already hit the stop, so this divergence failed.")
+        return out("skip", "No. Price already hit the stop, so this divergence failed.", "No. Stop hit.")
     if st == "ran":
         return out("skip", f"No. Price already moved {sig['r_reached']:g}x the risk toward the "
-                           "target. The move has happened; entering now is chasing it.")
+                           "target. The move has happened; entering now is chasing it.",
+                   f"No. Already ran {sig['r_reached']:g}R.")
     rep = sig.get("replaced_by")
     if rep:
-        return out("skip", f"No. Replaced by the newer {'long' if rep['side'] == 'bullish' else 'short'} "
+        way = "long" if rep["side"] == "bullish" else "short"
+        return out("skip", f"No. Replaced by the newer {way} "
                            f"divergence on {cfg['label']} (signal {rep['signal_time']} PHT): MACD has "
-                           "crossed back the other way, so the momentum this setup needs is gone.")
+                           "crossed back the other way, so the momentum this setup needs is gone.",
+                   f"No. Replaced by the newer {way} on {cfg['label']}.")
     if sig["grade"] == "C":
-        return out("skip", f"No. Weak setup: grade C, score {sig['score']} of 100.")
+        return out("skip", f"No. Weak setup: grade C, score {sig['score']} of 100.",
+                   f"No. Grade C ({sig['score']}).")
     if not sig["fresh"]:
         age = (f"{sig['bars_ago']} completed {cfg['label']} bars "
                f"({sig['bars_ago'] * cfg['minutes'] / 60:g}h) have closed after the signal bar")
-        lim = f"{cfg['fresh_h'] * 60 // cfg['minutes']} bars"
+        n = cfg['fresh_h'] * 60 // cfg['minutes']
+        lim = f"{n} bars"
         if st != "active":       # old AND price has left the entry: nothing left to watch
             return out("skip", f"No. {age}, too many to act on (the limit on {cfg['label']} is "
-                               f"{lim}, {cfg['fresh_h']}h), and price has moved away from the signal.")
+                               f"{lim}, {cfg['fresh_h']}h), and price has moved away from the signal.",
+                       f"No. Too old: {sig['bars_ago']} of {n} bars, price moved away.")
         # Past the window but price still sits at the entry with the stop untouched:
         # kept visible as a watch item. It never becomes a Yes at this age.
         return out("wait", f"Not yet. Watch only: {age}, past the {lim} ({cfg['fresh_h']}h) for a "
                            f"fresh entry on {cfg['label']}. Price is still near the signal price and the "
-                           "stop is untouched, so it stays on watch; at this age it does not become a Yes.")
-    if sig["regime"] == "COUNTER TREND" and sig["grade"] != "A":
-        return out("wait", "Not yet. Watch only: this is against the trend, and a counter-trend "
-                           f"setup needs grade A. This one is grade {sig['grade']}.")
+                           "stop is untouched, so it stays on watch; at this age it does not become a Yes.",
+                   f"Not yet. Watch only: {sig['bars_ago']} of {n} bars, past the fresh window.")
+    if sig["tf"] == "4h":
+        return out("wait", "Not yet. Watch only: 4H sets the direction here; a setup needs a 1H divergence.",
+                   "Not yet. 4H sets the side only: watch.")
+    if t4 == -k:
+        below = k == 1
+        return out("wait", f"Not yet. Watch only: price is {'below' if below else 'above'} its 4H 200 EMA, "
+                           f"so the 4H says no {'longs' if below else 'shorts'}.",
+                   f"Not yet. {'Below' if below else 'Above'} its 4H 200 EMA: no {'longs' if below else 'shorts'}.")
     if st == "extended":
         return out("wait", f"Not yet. Price has already moved {sig['pct_chg']:g}% away from the "
                            "signal. Wait for it to pull back to",
-                   sig["signal_price"])
+                   f"Not yet. {sig['pct_chg']:g}% past the signal; wait for", sig["signal_price"])
     if blocker and -1 <= blocker[0] <= MACRO_WAIT_H[sig["tf"]]:
         h, title = blocker
         if h > 0:
             return out("wait", f"Not yet. {title} is due in {_hours_txt(h)} and can whip price. "
-                               "Wait until it has passed.")
+                               "Wait until it has passed.", f"Not yet. {title} in {_hours_txt(h)}.")
         return out("wait", f"Not yet. {title} printed {_hours_txt(-h)} ago. Give price the "
-                           "first hour to settle.")
+                           "first hour to settle.", f"Not yet. {title} printed {_hours_txt(-h)} ago.")
     if sig["forming"] and not sig["trigger_first"]:
         return out("wait", "Not yet. The signal bar is still forming and the lower timeframe "
-                           "has not triggered. Wait for the bar to close.")
+                           "has not triggered. Wait for the bar to close.",
+                   "Not yet. Signal bar still forming.")
+    if m15 == "against":
+        bear = k == 1
+        return out("wait", f"Not yet. The 15m MACD is still {'bearish' if bear else 'bullish'}. "
+                           "Enter when it turns or is within 3 candles of crossing.",
+                   f"Not yet. 15m MACD still {'bearish' if bear else 'bullish'}.")
     if sig["forming"]:
         return out("enter", "Yes (early). The lower timeframe triggered while the signal bar is "
-                            f"still forming. Risk {sig['risk_pct']}% to the stop at",
-                   sig["stop_price"])
+                            f"still forming. Risk {risk}% to the stop at",
+                   f"Yes (early). Lower timeframe triggered. Risk {risk}% to",
+                   sig["stop_price"], True)
+    if m15 == "almost":
+        return out("enter", f"Yes (early). The 15m MACD is about to cross your way. Risk {risk}% to the stop at",
+                   f"Yes (early). 15m MACD about to cross. Risk {risk}% to", sig["stop_price"], True)
+    if t4 == k and m15 == "on":
+        checks = " The 4H trend agrees and the 15m MACD is on your side."
+    else:
+        checks = (" The 4H trend agrees." if t4 == k else " The 4H trend could not be checked.") + \
+                 (" The 15m MACD is on your side." if m15 == "on" else " The 15m could not be checked.")
     return out("enter", f"Yes (confirmed). The signal bar has closed, the grade is {sig['grade']} "
-                        f"and the stop is untouched. Risk {sig['risk_pct']}% to the stop at",
+                        f"and the stop is untouched.{checks} Risk {risk}% to the stop at",
+               f"Yes. All checks pass{', ' + ' and '.join(n for n, v in (('4H', t4), ('15m', m15)) if not v) + ' not checked' if not (t4 and m15) else ''}. Risk {risk}% to",
                sig["stop_price"])
 
 
@@ -2362,7 +2448,7 @@ def dedupe(sigs):
     return sorted(best.values(), key=lambda s: s["bars_ago"])
 
 
-_VERDICT_RANK = {"enter": 0, "wait": 1, "skip": 2}
+_VERDICT_RANK = {"enter": 0, "wait": 1, "watch": 2, "skip": 3}
 
 
 def build_rows(sigs, mover=None, flow=None, context_error=None, blocker=None, macro=None):
@@ -2370,7 +2456,7 @@ def build_rows(sigs, mover=None, flow=None, context_error=None, blocker=None, ma
 
     The primary signal — the one whose status, levels and entry verdict the
     table shows — is the one with the best entry verdict (enter, then wait,
-    then skip); on a tie the earlier timeframe in TF_CFG order (4H) wins.
+    then skip); on a tie 1H wins (4H never answers Yes).
     `blocker` / `macro` are the two halves of macro_window(): the first feeds
     the verdict, the second only becomes the row's MACRO tag. A blocker due
     within 24h that does not change the primary's answer (outside its wait
@@ -2399,7 +2485,7 @@ def build_rows(sigs, mover=None, flow=None, context_error=None, blocker=None, ma
     for r in rows.values():
         verdicts = {tf: entry_verdict(r["signals"][tf], blocker)
                     for tf in r["tfs"]}
-        best = min(r["tfs"], key=lambda tf: _VERDICT_RANK[verdicts[tf]["verdict"]])
+        best = min(reversed(r["tfs"]), key=lambda tf: _VERDICT_RANK[verdicts[tf]["verdict"]])  # tie: 1H
         p = r["signals"][best]
         r["primary_tf"] = best
         r["score"], r["grade"], r["regime"] = p["score"], p["grade"], p["regime"]
@@ -2412,6 +2498,46 @@ def build_rows(sigs, mover=None, flow=None, context_error=None, blocker=None, ma
             due.append(blocker)
         r["macro"] = f"MACRO {min(due)[1]} in {_hours_txt(min(due)[0])}" if due else None
     return list(rows.values())
+
+
+_M15_WORDS = {"on": "on your side", "almost": "about to cross", "against": "against you"}
+
+
+def watch_rows(pats, rows, trend, m15, common):
+    """Context-only rows: the newest 1H breakout per side that agrees with the 4H trend,
+    unless a live 1H divergence row (enter / wait) already holds that side."""
+    if trend is None:
+        return []
+    out = []
+    for side in ("bullish", "bearish"):
+        if side != ("bullish" if trend > 0 else "bearish"):
+            continue
+        if any(r["side"] == side and "1h" in r["signals"] and r["verdicts"]["1h"]["verdict"] in ("enter", "wait")
+               for r in rows):
+            continue
+        mine = [p for p in pats if p["tf"] == "1h" and p["state"] == "broke out" and p["side"] == side]
+        if not mine:
+            continue
+        p = max(mine, key=lambda p: p["captured"])
+        way = "up" if side == "bullish" else "down"
+        ms = (p.get("now") or {}).get("break_ms") or p["captured"]
+        when = (pd.Timestamp(ms, unit="ms") + pd.Timedelta(hours=DISPLAY_TZ_OFFSET_H)).strftime("%b %d, %I:%M %p")
+        out.append(dict(common, kind="watch", side=side, tfs=["1h"], primary_tf="1h", signals={}, score=0,
+                        trend4h=trend, m15=m15.get(side),
+                        pattern={k: p[k] for k in ("kind", "name", "state", "captured", "tf", "sub", "now")},
+                        entry={"verdict": "watch", "short": f"Watch. {p['name']} broke {way}.",
+                               "reason": (f"Watch. 1H {p['name']} broke {way} at {when} PHT, with the 4H trend. "
+                                          "Context only: no entry, stop or target. "
+                                          f"15m MACD: {_M15_WORDS.get(m15.get(side), 'not checked')}."),
+                               "level": None, "early": False}))
+    return out
+
+
+def mark_plus_pattern(rows, pats):
+    """+ PATTERN: a row with a 1H signal whose side also has a 1H breakout."""
+    for r in rows:
+        r["plus_pattern"] = "1h" in r["signals"] and any(
+            p["tf"] == "1h" and p["state"] == "broke out" and p["side"] == r["side"] for p in pats)
 
 
 def detections(df, forming_df, rules, sides=("bullish", "bearish")):
@@ -2949,15 +3075,20 @@ _frame_lock = threading.Lock()
 _chart_venues = {}          # exchange id -> (ccxt exchange, RateLimiter), built on first use
 
 
+def _cfg(tf):
+    """Bars, minutes and label of a chart timeframe; 15m is only asked for by /m15, so not in TF_CFG."""
+    return TF_CFG[tf] if tf in TF_CFG else {"bars": LTF_BARS_15M, "minutes": 15, "label": "15m"}
+
+
 def _fetch_frame(exid, pair, tf):
     """Raw candles for one pair and timeframe, the still-open one included,
     as deep as the scan reads so MACD has settled. Raises ChartError."""
-    what = f"{pair} {TF_CFG[tf]['label']} candles"
+    what = f"{pair} {_cfg(tf)['label']} candles"
     try:
         if exid not in _chart_venues:
             _chart_venues[exid] = (make_exchange(exid, rate_limit=False), RateLimiter(SPEED["safe"]["rps"][exid]))
         ex, limiter = _chart_venues[exid]
-        raw = fetch_df_deep(ex, limiter, pair, tf, TF_CFG[tf]["bars"])
+        raw = fetch_df_deep(ex, limiter, pair, tf, _cfg(tf)["bars"])
     except Exception as e:
         raise ChartError(f"{str(exid).upper()} could not be asked for {what}: {e}") from None
     if raw is None or raw.empty:
@@ -2975,7 +3106,7 @@ def fresh_frame(exid, pair, tf, refresh=False):
         if hit and not refresh and time.monotonic() - hit[0] < FRAME_TTL_S:
             return hit[1:]
         raw = _fetch_frame(exid, pair, tf)
-        forming = len(drop_forming_candle(raw, TF_CFG[tf]["minutes"])) < len(raw)
+        forming = len(drop_forming_candle(raw, _cfg(tf)["minutes"])) < len(raw)
         out = (with_indicators(raw), forming, int(time.time() * 1000))
         for old in [k for k, v in _frames.items() if time.monotonic() - v[0] > 10 * FRAME_TTL_S]:
             del _frames[old]
@@ -3648,6 +3779,23 @@ def chart_facts_route():
     return _chart_reply(lambda df, d, sig, forming, as_of: jsonify(chart_facts(df, d, sig, forming, as_of)))
 
 
+@app.route("/m15")
+def m15_route():
+    """The 15m MACD state now for a row of the last scan, from completed 15m candles."""
+    pair, side, exid = (request.args.get(k, "") for k in ("pair", "side", "exchange"))
+    with _lock:
+        row = next((r for r in _state["results"] if (r.get("pair"), r.get("side"), r.get("exchange")) == (pair, side, exid)), None)
+    if row is None:
+        return jsonify({"error": "This row is not in the last scan any more. Scan again."}), 404
+    try:
+        df, forming, as_of = fresh_frame(exid, pair, "15m")
+        return jsonify({"state": m15_state(df.iloc[:-1] if forming else df, side), "as_of": as_of})
+    except ChartError as e:
+        return jsonify({"error": str(e)}), 502
+    except Exception as e:
+        return jsonify({"error": f"The 15m state could not be read: {e}"}), 500
+
+
 @app.route("/patterns")
 def patterns_route():
     """The last scan's chart patterns, without the geometry their charts are drawn from."""
@@ -3883,7 +4031,7 @@ def scan_route():
                         raw = fetch_df_deep(worker_ex(o), V[o]["limiter"], osym, tf, TF_CFG[tf]["bars"])
                         if raw is None or len(raw) < 80:
                             continue
-                        df = drop_forming_candle(raw, TF_CFG[tf]["minutes"])
+                        df = drop_forming_candle(raw, _cfg(tf)["minutes"])
                         fdf, df = forming_df(raw, df), with_indicators(df)
                         for r in rows:
                             if r["primary_tf"] == tf and venue_confirms(r["signals"][tf], df, fdf, rules):
@@ -3957,11 +4105,15 @@ def scan_route():
                     return
                 with clock:
                     counter["analysed"] += 1
+                pats1h = []
                 try:        # its own guard: a pattern failure never costs the coin its divergence rows
                     for frame, tf in ((df4, "4h"), (df1, "1h")):
                         if frame is not None and len(frame) >= hist_min:
                             for pat in detect_patterns(frame):
-                                q.put(("pattern", pattern_row(frame, pat, sym, v, tf)))
+                                prow = pattern_row(frame, pat, sym, v, tf)
+                                q.put(("pattern", prow))
+                                if tf == "1h":
+                                    pats1h.append(prow)
                 except Exception as e:
                     q.put(("log", {"msg": f"[{base}] patterns skipped: {e}"}))
 
@@ -3976,7 +4128,12 @@ def scan_route():
                     with clock:
                         counter["old_hidden"] += len(sigs) - len(kept)
                 sigs = kept
-                if not sigs:
+                now_ms = int(time.time() * 1000)
+                trend = trend4h(df4, now_ms)
+                cand = trend is not None and any(
+                    p["state"] == "broke out" and p["side"] == ("bullish" if trend > 0 else "bearish")
+                    for p in pats1h)
+                if not sigs and not cand:
                     return
                 # Everything below is fetched only for pairs worth a row.
                 mover, flow, cerr, d1, oi_d = pair_context(ex, limiter, sym, live_price,
@@ -3989,7 +4146,7 @@ def scan_route():
                 # Hourly OI for every listed signal: the daily history cannot see a wave B
                 # shorter than a day, and the grade is shown on No rows too.
                 oi_h, df15 = fetch_oi_history(ex, limiter, sym, OI_H_POINTS, tf="1h"), None
-                if any(s["fresh"] for s in sigs):       # the 15m trigger only matters while fresh
+                if cand or any(s["fresh"] for s in sigs):       # the 15m trigger only matters while fresh
                     df15 = drop_forming_candle(
                         fetch_df_deep(ex, limiter, sym, "15m", LTF_BARS_15M), 15)
                     df15 = with_indicators(df15) if df15 is not None and len(df15) >= 80 else None
@@ -3997,11 +4154,21 @@ def scan_route():
                 for s in sigs:       # the frame and the raw detection stay behind: a chart is drawn later from
                     s.pop("_df")     # candles fetched when it is asked for, placed by the times the signal carries
                     s.pop("_d")
+                    entry_context(s, df4, df15, now_ms)
                 rows = build_rows(sigs, mover, flow, cerr, blocker, macro)
-                ok = confirm(v, base, rows) if merged else {}
+                for r in rows:
+                    r["kind"] = "divergence"
+                mark_plus_pattern(rows, pats1h)
+                ok = confirm(v, base, rows) if merged and rows else {}
                 for row in rows:
                     row["exchange"] = v
                     row["venue_tags"] = venue_tags(v, ok[id(row)]) if merged else []
+                    q.put(("result", row))
+                common = {"pair": sym, "base": base, "exchange": v, "current_price": px(live_price),
+                          "weekly_volume": round(wk_vol, 2) if wk_vol else None, "mover": mover, "flow": flow,
+                          "context_error": cerr, "venue_tags": venue_tags(v, []) if merged else []}
+                m15 = {sd: m15_state(df15, sd) for sd in ("bullish", "bearish")}
+                for row in watch_rows(pats1h, rows, trend, m15, common):
                     q.put(("result", row))
             except Exception as e:
                 with clock:
@@ -4378,16 +4545,19 @@ button{cursor:pointer}
 .gr-A{color:var(--yes);background:var(--yes-bg)}
 .gr-B{color:var(--blue);background:var(--blue-bg)}
 .gr-C{color:var(--tx2);background:var(--sf2)}
-/* neutral card; only the state words carry colour, as a pill */
-.brief p.mkt{max-width:none;padding:14px 16px;border-radius:10px;color:var(--tx);align-self:stretch;background:var(--sf);border:1px solid var(--line)}
-.brief p.mkt b{display:inline-block;padding:1px 11px;border-radius:20px;margin-right:6px}
-.brief p.mkt-bear b{color:var(--short);background:var(--short-bg)}
-.brief p.mkt-bull b{color:var(--yes);background:var(--yes-bg)}
-.brief p.mkt-chop b{color:var(--wait);background:var(--wait-bg)}
+/* one line: BTC 4H, the next USD print, the rule; only the BTC state carries colour, as a pill */
+.brief p.bline{display:flex;flex-wrap:wrap;gap:8px 24px;max-width:none;font-size:14px}
+.brief .mkt b{display:inline-block;padding:1px 10px;border-radius:20px}
+.brief .mkt-bear b{color:var(--short);background:var(--short-bg)}
+.brief .mkt-bull b{color:var(--yes);background:var(--yes-bg)}
+.brief .mkt-chop b{color:var(--wait);background:var(--wait-bg)}
 .oi-up{color:var(--yes)}
 .oi-dn{color:var(--short)}
 .ans{display:inline-block;padding:3px 10px;border-radius:20px;font-size:13px;font-weight:500;white-space:nowrap}
 .ans.enter{background:var(--yes-bg);color:var(--yes)}.ans.wait{background:var(--wait-bg);color:var(--wait)}.ans.skip{background:var(--no-bg);color:var(--no)}
+.ans.watch{background:var(--violet-bg);color:var(--violet)}
+/* the 4H trend and 15m MACD marks */
+.mk{white-space:nowrap}.mk.ok{color:var(--yes)}.mk.w{color:var(--wait)}.mk.x{color:var(--short)}.mk.n{color:var(--tx3)}
 table.stale .ans{opacity:.45}
 
 /* ── Scan bar, settings, progress ── */
@@ -4501,6 +4671,9 @@ tr.det td{background:var(--sf);padding:18px 16px}
 .chip.ok i{color:var(--yes)}
 .chip.w i{color:var(--wait)}
 .chip.x i{color:var(--short)}
+.m15now{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;font-size:14px;background:var(--sf2);border-radius:8px;padding:8px 12px}
+.m15now b{color:var(--acc);font-weight:600}
+.m15now .calm{color:var(--tx3)}
 .plain{font-size:14px;color:var(--tx);background:var(--sf2);border-radius:8px;padding:8px 12px}
 .plain b{font-weight:600;color:var(--acc);margin-right:6px}
 .alone{font-size:14px;color:var(--tx2);border:1px dashed var(--line);border-radius:8px;padding:8px 12px}
@@ -4529,7 +4702,6 @@ p.stale b{color:var(--wait);font-weight:600}
 .levels div{background:var(--bg);padding:10px 12px;display:flex;flex-direction:column;gap:1px;min-width:0;overflow-wrap:anywhere}
 .levels .n{font-size:12px;color:var(--tx3);letter-spacing:.06em;text-transform:uppercase}
 .levels .p{font-size:13px;color:var(--tx3)}
-.levels .h{font-size:12px;color:var(--tx3)}
 .levels .stop .n,.levels .stop .p{color:var(--short)}
 .levels .entry .n{color:var(--acc)}
 .levels .now .n{color:var(--wait)}
@@ -4840,13 +5012,14 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
         <span class="spill" id="stBear"><span class="num" id="cBear">0</span> short</span>
         <span class="spill" id="stEnter"><span class="num" id="cEnter">0</span> Yes</span>
         <div class="fbar">
-          <button class="ftab" data-f="live" onclick="setF(this)" title="Everything still worth watching: answer Yes or Not yet.">Live</button>
+          <button class="ftab" data-f="live" onclick="setF(this)" title="Everything still worth watching: answer Yes, Not yet or Watch.">Live</button>
           <button class="ftab" data-f="enter" onclick="setF(this)" title="Only rows whose answer is Yes.">Enter now</button>
-          <button class="ftab" data-f="bull" onclick="setF(this)" title="Bullish divergences (long side) answering Yes or Not yet.">Bullish</button>
-          <button class="ftab" data-f="bear" onclick="setF(this)" title="Bearish divergences (short side) answering Yes or Not yet.">Bearish</button>
+          <button class="ftab" data-f="bull" onclick="setF(this)" title="The long side: bullish divergences answering Yes or Not yet, and bullish Watch rows.">Bullish</button>
+          <button class="ftab" data-f="bear" onclick="setF(this)" title="The short side: bearish divergences answering Yes or Not yet, and bearish Watch rows.">Bearish</button>
           <button class="ftab" data-f="both" onclick="setF(this)" title="Rows that diverge on both 4H and 1H (the same side on each), answering Yes or Not yet.">4H+1H</button>
           <button class="ftab" data-f="h4" onclick="setF(this)" title="Rows that diverge on 4H only, not on 1H, answering Yes or Not yet.">4H only</button>
           <button class="ftab" data-f="h1" onclick="setF(this)" title="Rows that diverge on 1H only, not on 4H, answering Yes or Not yet.">1H only</button>
+          <button class="ftab" data-f="pat" onclick="setF(this)" title="Only the Watch rows: 1H pattern breakouts that agree with the 4H trend. Context only: no entry, stop or target.">Patterns</button>
           <button class="ftab active" data-f="all" onclick="setF(this)" title="Every divergence listed, including the No rows: ones that already played out, were stopped, or are too old to act on. A signal whose signal bar closed more than __MAX_AGE_H__ hours ago is not listed at all; the audit line under the table counts those. The button under the table folds the No rows away.">All</button>
         </div>
       </div>
@@ -4857,9 +5030,11 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
             <th title="long: a regular bullish divergence. Across two MACD troughs, price makes a lower low while the MACD line makes a higher trough. short: a regular bearish divergence, the mirror on two peaks. Then the timeframes that diverge; the brighter one supplies the answer and the levels.">Side and TF</th>
             <th class="sortable" data-sort="age" title="When the signal bar of the timeframe that gives the answer closed: how long before the scan, and the time in PHT. forming: the signal bar is the candle still open. Click to sort, newest first.">Signal</th>
             <th title="Grade and quality score 0-100: A is 70 or more, B is 55-69, C is below 55. Pattern points (up to 70) plus context points (higher timeframe, OI with funding, BTC state: 10 each). Context the data cannot check is left out and the score is rescaled to 100 (tag PARTIAL DATA). It describes the setup; it is not a win rate. Run the backtest to see how each grade has done.">Grade</th>
-            <th class="sortable sorted" data-sort="score" title="A checklist, not a prediction. First matching rule wins. No: the stop was hit, price already ran 1R, a newer completed signal on the other side of the same timeframe replaced it, the grade is C, or more than 12 completed 4H bars (48h) / 12 completed 1H bars (12h) have closed after the signal bar and price has moved away from the signal. Not yet: past that window but price still at the signal with the stop untouched (watch only, it never becomes a Yes), counter trend below grade A, price more than 2% past the signal price, a USD CPI / PCE / PPI / jobs / FOMC / Fed Chair print due within 12h (4H) or 4h (1H) or printed in the last hour, or a signal bar still forming with no lower-timeframe trigger. Otherwise Yes. Under the answer: the first sentence of the reason; open the row for all of it. Default order: Yes, then Not yet, then No; highest score first, No rows newest first. Click to return to it.">Answer</th>
+            <th class="sortable sorted" data-sort="score" title="A checklist, not a prediction. First matching rule wins. No: the stop was hit, price already ran 1R, a newer completed signal on the other side of the same timeframe replaced it, the grade is C, or more than 12 completed 4H bars (48h) / 12 completed 1H bars (12h) have closed after the signal bar and price has moved away from the signal. Not yet, watch only: past that window with price still at the signal and the stop untouched, any 4H signal (4H sets the side only), or a signal against the 4H trend (the coin's last completed 4H close against its 200 EMA: above = longs only, below = shorts only; unknown never blocks). Not yet: price more than 2% past the signal price, a USD CPI / PCE / PPI / jobs / FOMC / Fed Chair print due within 12h (4H) or 4h (1H) or printed in the last hour, a signal bar still forming with no lower-timeframe trigger, or the 15m MACD against the side. Yes (early): a forming bar with the trigger, or the 15m MACD almost crossing your way (gap closed two candles running, crosses within 3 candles at that pace). Otherwise Yes. Under the answer: one short line; hover the answer for the full reason. Watch: a 1H pattern breakout with the 4H trend, context only; the Patterns filter lists only these. Default order: Yes, then Not yet, then Watch, then No; highest score first, No rows newest first. Click to return to it.">Answer</th>
+            <th title="The coin's last completed 4H candle against its 200 EMA: Up = closed above it, Down = below it. ✓ it agrees with the row's side, × it is against it (a divergence against the 4H trend answers Not yet), – not checked (too little 4H history).">4H trend</th>
+            <th title="The 15m MACD line against its signal line on completed 15m candles, at the scan. ✓ On side: crossed your way. … Almost: still against you but closing, within 3 candles at its pace (Yes, early). × Against: Not yet. – not checked, or a 4H row (4H never gives the entry). Open the row to check it again now.">15m MACD</th>
             <th title="The entry reference: the signal price (the close of the MACD cross that ends the second wave), or the lower-timeframe trigger price when that fired first. 1R / 2R / 3R are measured from it; open the row to see them.">Entry</th>
-            <th title="Beyond price extreme B by 0.25 ATR, and the distance to it from the entry as a percentage. Price trading through it means the divergence has failed.">Stop</th>
+            <th title="1H: beyond the most recent 1H swing high (short) or low (long) at or after B, confirmed by the signal bar and beyond the signal price, by 0.25 ATR; if there is none, beyond price extreme B. 4H: beyond B. Also shows the distance from the entry as a percentage. Price trading through it means the divergence has failed.">Stop</th>
             <th class="sortable" data-sort="oi" title="Change in this coin's open interest (in dollars) over the last 7 days. Context only: it never changes the answer or the score. n/a means the exchange has too little OI history for this contract. On OKX it covers all of the coin's contracts, not just this one. Click to sort, biggest build-up first.">7d OI</th>
           </tr></thead>
           <tbody id="resB"></tbody>
@@ -4983,9 +5158,12 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
     <div class="prose">
       Each tag as it appears on the Scan page, with the same wording as its hover text. A row shows
       two of its tags and +N; open the row for all of them, each with the first sentence of its meaning, and for
-      the regime, which heads its Trend card. The regime tags set the grade the answer needs (COUNTER TREND needs A), TRIPLE and PARTIAL DATA change the
-      score, and LTF / 15M TRIGGER allow Yes (early); every other tag, MACRO included, is context
+      the regime, which heads its Trend card. The regime tags are context only (the 4H trend column sets the side), TRIPLE and PARTIAL DATA change the
+      score, and LTF / 15M TRIGGER allow Yes (early) on 1H rows only; every other tag, MACRO included, is context
       for you to weigh.
+      <br><b>Watch</b> (violet pill): a 1H pattern breakout with the 4H trend, listed after Not yet. Context only: no grade, entry, stop or target, never Yes.
+      <br><b>4H trend</b> column: &#10003; Up / &#10003; Down = the coin's last completed 4H close is above / below its 200 EMA and agrees with the side; &times; = against it (watch only); &ndash; = unknown.
+      <br><b>15m MACD</b> column: &#10003; On side = crossed your way; &hellip; Almost = closing, crosses within 3 candles (Yes, early); &times; Against = Not yet; &ndash; = unknown or a 4H row.
     </div>
   </div>
   <div id="tagsBody"></div>
@@ -5068,11 +5246,11 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
     <div class="dash-sec-ttl">The answer &mdash; a checklist, not a prediction</div>
     <div class="rules">
       <div class="rule"><div class="rule-n">01</div><div class="rule-b"><b>No comes first.</b> The stop was hit, price already made 1R or more, the grade is C, or more than 12 completed 4H bars (48h) / 12 completed 1H bars (12h) have closed after the signal bar (counted to the last completed bar, not the clock) and price has moved away from the signal.</div></div>
-      <div class="rule"><div class="rule-n">02</div><div class="rule-b"><b>Not yet names the one thing missing.</b> A setup past its fresh window whose price is still at the signal with the stop untouched (watch only: at that age it never becomes a Yes), a counter-trend setup below grade A (watch only), a pullback to the signal price after price ran more than 2%, a high-impact USD print (CPI, Core PCE, PPI, non-farm payrolls, unemployment rate, FOMC rate / statement / press conference, Fed Chair speech or testimony) due within 12 hours for a 4H signal or 4 hours for a 1H signal, or printed in the last hour, or a signal bar that has not closed and has no lower-timeframe trigger. BoJ / ECB / BoE rate decisions and the rest of the market movers never block; one due within 24 hours shows as a MACRO tag, and so does a USD print above that the answer does not name (e.g. CPI in 6 hours on a 1H row).</div></div>
-      <div class="rule"><div class="rule-n">03</div><div class="rule-b"><b>Yes (confirmed) and Yes (early).</b> Confirmed means the signal bar has closed and nothing above applies. Early means the signal bar is still forming but the lower timeframe (1H or 15m for 4H, 15m for 1H) has already crossed its MACD and closed beyond its last swing since B. A 4H signal's 15m trigger counts only if it closes within 8 hours of the 4H close.</div></div>
-      <div class="rule"><div class="rule-n">04</div><div class="rule-b"><b>Regime changes the bar, it never blocks.</b> BTC 4H is BULL (RSI above 55 and close above its 200 EMA), BEAR (RSI below 45 and close below it) or CHOP (anything else). WITH TREND means the BTC state and the coin's own 200 EMA both agree with the signal. CHOP keeps the normal cutoff, because ranges are where reversals work. Anything else, missing BTC data included, is COUNTER TREND and needs grade A.</div></div>
+      <div class="rule"><div class="rule-n">02</div><div class="rule-b"><b>Not yet names the one thing missing.</b> A setup past its fresh window whose price is still at the signal with the stop untouched (watch only: at that age it never becomes a Yes), any 4H signal (4H sets the side only), a signal against the 4H trend (the coin's last completed 4H close against its 200 EMA: above = longs only, below = shorts only; unknown never blocks), the 15m MACD against the side, a pullback to the signal price after price ran more than 2%, a high-impact USD print (CPI, Core PCE, PPI, non-farm payrolls, unemployment rate, FOMC rate / statement / press conference, Fed Chair speech or testimony) due within 12 hours for a 4H signal or 4 hours for a 1H signal, or printed in the last hour, or a signal bar that has not closed and has no lower-timeframe trigger. BoJ / ECB / BoE rate decisions and the rest of the market movers never block; one due within 24 hours shows as a MACRO tag, and so does a USD print above that the answer does not name (e.g. CPI in 6 hours on a 1H row).</div></div>
+      <div class="rule"><div class="rule-n">03</div><div class="rule-b"><b>Yes (confirmed) and Yes (early).</b> Confirmed means the signal bar has closed and nothing above applies. Early (1H only) means the signal bar is still forming but the lower timeframe (15m) has already crossed its MACD and closed beyond its last swing since B, or the 15m MACD is almost crossing your way. Only a 1H signal can be Yes (early); a 4H signal always answers Not yet (it sets the side only).</div></div>
+      <div class="rule"><div class="rule-n">04</div><div class="rule-b"><b>The BTC regime is a tag, never a rule.</b> BTC 4H is BULL (RSI above 55 and close above its 200 EMA), BEAR (RSI below 45 and close below it) or CHOP (anything else). WITH TREND means the BTC state and the coin's own 200 EMA both agree with the signal; anything else, missing BTC data included, is COUNTER TREND. Neither changes the answer. What does: the coin's own 4H trend (rule 02). In the test, 1H divergences with the 4H trend won 56.1% at 1R against 47.6% against it.</div></div>
       <div class="rule"><div class="rule-n">05</div><div class="rule-b"><b>The answer ages.</b> It uses the live price at the moment of the scan. Once the scan is more than an hour old the answers dim and the page asks for a re-run. The brief on top of the Scan page is built from the same rows: BTC's state and the nearest USD print come from the scan, and only the print's countdown keeps running.</div></div>
-      <div class="rule"><div class="rule-n">06</div><div class="rule-b"><b>One row per coin and side.</b> When 4H and 1H diverge the same way the row shows both timeframes and takes its answer, grade and levels from the better one (Yes beats Not yet beats No, 4H wins a tie); the brighter one shows which. Open the row and use its 4H | 1H switch for each timeframe's chart, levels, setup and score; the answer strip on top stays the row's, and the other tab says what that timeframe alone would answer. The chart is not a picture kept from the scan: it is fetched from the exchange when you open the row and has two views. <b>At the signal</b> ends on the signal bar, as the setup stood when it was found. <b>Now</b> runs to the present, with the candle that is still open drawn faded, a line at the current price, and a sentence on what price has done since the signal; if that contradicts a Yes or Not yet from the scan (the stop was hit, or 1R was reached), the row says the answer is out of date. Refresh fetches the candles again. The 4H+1H, 4H only and 1H only filters pick rows by which timeframes diverge. A coin with a long and a short row is tagged BOTH SIDES; when the two are on the same timeframe, the newer completed signal replaces the older one, which answers No (its MACD has crossed back the other way). The Signal column says when each row's signal bar closed; click it to sort newest first.</div></div>
+      <div class="rule"><div class="rule-n">06</div><div class="rule-b"><b>One row per coin and side.</b> When 4H and 1H diverge the same way the row shows both timeframes and takes its answer, grade and levels from the better one (Yes beats Not yet beats No; on a tie 1H gives the answer, and a 4H signal never answers Yes); the brighter one shows which. Open the row and use its 4H | 1H switch for each timeframe's chart, levels, setup and score; the answer strip on top stays the row's, and the other tab says what that timeframe alone would answer. The chart is not a picture kept from the scan: it is fetched from the exchange when you open the row and has two views. <b>At the signal</b> ends on the signal bar, as the setup stood when it was found. <b>Now</b> runs to the present, with the candle that is still open drawn faded, a line at the current price, and a sentence on what price has done since the signal; if that contradicts a Yes or Not yet from the scan (the stop was hit, or 1R was reached), the row says the answer is out of date. Refresh fetches the candles again. The 4H+1H, 4H only and 1H only filters pick rows by which timeframes diverge. A coin with a long and a short row is tagged BOTH SIDES; when the two are on the same timeframe, the newer completed signal replaces the older one, which answers No (its MACD has crossed back the other way). The Signal column says when each row's signal bar closed; click it to sort newest first.</div></div>
     </div>
   </div>
 
@@ -5153,35 +5331,56 @@ function b2t(bars, tf){
   return d + (d === 1 ? ' day' : ' days') + ' ago';
 }
 
-var ANS = {enter:'Yes', wait:'Not yet', skip:'No'};
-var EV_RANK = {enter:0, wait:1, skip:2};
+var ANS = {enter:'Yes', wait:'Not yet', watch:'Watch', skip:'No'};
+var EV_RANK = {enter:0, wait:1, watch:2, skip:3};
 function verdict(r){ return (r.entry && r.entry.verdict) || 'skip'; }
 function primaryTf(r){ return r.primary_tf || r.tfs[0]; }
+/* A Watch row has no signals: its primary() is undefined, so callers read it through (primary(r) || {}). */
 function primary(r){ return r.signals[primaryTf(r)]; }
-function rowKey(r){ return r.pair + '|' + r.side; }
+/* A Watch row: a 1H pattern breakout with the 4H trend, context only. */
+function isWatch(r){ return r.kind === 'watch'; }
+/* A Watch row can share its coin and side with a 4H or No divergence row, so its key says watch. */
+function rowKey(r){ return r.pair + '|' + r.side + (isWatch(r) ? '|watch' : ''); }
 
 function matches(r, f){
-  var v = verdict(r);
+  var v = verdict(r), w = isWatch(r);
   if(f === 'all')   return true;
   if(f === 'live')  return v !== 'skip';
   if(f === 'enter') return v === 'enter';
   if(f === 'bull')  return r.side === 'bullish' && v !== 'skip';
   if(f === 'bear')  return r.side === 'bearish' && v !== 'skip';
-  if(f === 'both')  return r.tfs.length > 1 && v !== 'skip';
-  if(f === 'h4')    return r.tfs.length === 1 && r.tfs[0] === '4h' && v !== 'skip';
-  if(f === 'h1')    return r.tfs.length === 1 && r.tfs[0] === '1h' && v !== 'skip';
+  if(f === 'pat')   return w;
+  if(f === 'both')  return !w && r.tfs.length > 1 && v !== 'skip';
+  if(f === 'h4')    return !w && r.tfs.length === 1 && r.tfs[0] === '4h' && v !== 'skip';
+  if(f === 'h1')    return !w && r.tfs.length === 1 && r.tfs[0] === '1h' && v !== 'skip';
   return true;
 }
 /* The full reason. It can carry a calendar event title from an outside feed. */
 function reasonOf(e){ return calEsc(e.reason) + (e.level != null ? ' ' + fmtPx(e.level) : ''); }
 function reason(r){ return reasonOf(r.entry || {}); }
-/* Its first sentence, without the leading Yes / Not yet / No the pill already says. */
-function shortWhy(r){ return reason(r).replace(/^(No|Not yet|Yes[^.]*)\.\s*/, '').split('. ')[0].replace(/\.$/, ''); }
-/* A Yes on a signal bar that is still forming is the early one (the lower timeframe triggered first). */
-function ansPill(r){
-  var v = verdict(r);
-  return '<span class="ans ' + v + '">' + (v === 'enter' && primary(r).forming ? 'Yes (early)' : ANS[v]) + '</span>';
+/* The one-line answer without the leading Yes / Not yet / No / Watch the pill already says; a row saved
+   without it gets the first sentence of the reason. */
+function shortWhy(r){
+  var e = r.entry || {};
+  if(e.short) return unprefixed(reasonOf({reason: e.short, level: e.level})).replace(/\.$/, '');
+  return unprefixed(reason(r)).split('. ')[0].replace(/\.$/, '');
 }
+function unprefixed(t){ return t.replace(/^(No|Not yet|Watch|Yes[^.]*)\.\s*/, ''); }
+/* Yes (early): the 15m is about to cross, or the lower timeframe triggered on a signal bar still forming. The full reason on hover. */
+function pillWord(r){ var v = verdict(r); return v === 'enter' && ((r.entry || {}).early || (primary(r) || {}).forming) ? 'Yes (early)' : ANS[v]; }
+function ansPill(r){ return '<span class="ans ' + verdict(r) + '" title="' + reason(r) + '">' + pillWord(r) + '</span>'; }
+/* The 4H trend and the 15m state at the scan: a Watch row carries them, a divergence row's signal does. */
+function rowTrend(r){ return isWatch(r) ? r.trend4h : (primary(r) || {}).trend4h; }
+function rowM15(r){ return isWatch(r) ? r.m15 : primaryTf(r) === '1h' ? (primary(r) || {}).m15 : null; }   /* 4H never gives the entry */
+function mark(c, t){ return '<span class="mk ' + c + '">' + t + '</span>'; }
+function trendCell(r){
+  var t = rowTrend(r);
+  if(t == null) return mark('n', '\u2013');
+  var ok = t === (r.side === 'bullish' ? 1 : -1);
+  return mark(ok ? 'ok' : 'x', (ok ? '\u2713 ' : '\u00d7 ') + (t > 0 ? 'Up' : 'Down'));
+}
+var M15_MARK = {on: ['ok', '\u2713 On side'], almost: ['w', '\u2026 Almost'], against: ['x', '\u00d7 Against']};
+function m15Cell(r){ var m = M15_MARK[rowM15(r)] || ['n', '\u2013']; return mark(m[0], m[1]); }
 function evCell(r){ return ansPill(r) + '<span class="sub">' + shortWhy(r) + '</span>'; }
 function sideHtml(r){
   var s = r.side === 'bullish' ? 'long' : 'short';
@@ -5192,8 +5391,9 @@ function sideHtml(r){
 function tag(k, txt){ return '<span class="tag' + (FAM[k] ? ' t-' + FAM[k] : '') + '"' + tip(k) + '>' + (txt || k) + '</span>'; }
 /* Every tag of a row, pattern tags first. The Coin cell shows two; the opened row shows all. */
 function rowTags(r){      /* [name in TIP, text shown] */
-  var t = (primary(r).tags || []).map(function(f){ return [f, f]; });
+  var t = ((primary(r) || {}).tags || []).map(function(f){ return [f, f]; });
   if(otherSide(r)) t.unshift(['BOTH SIDES', 'BOTH SIDES']);   /* first, so the Coin cell always shows it */
+  if(r.plus_pattern) t.unshift(['+ PATTERN', '+ PATTERN']);   /* before even BOTH SIDES */
   (r.venue_tags || []).forEach(function(f){ t.push([f.indexOf('ALSO ON') === 0 ? 'ALSO ON' : f, f]); });
   if(r.macro) t.push(['MACRO', calEsc(r.macro)]);
   ((r.mover || {}).flags || []).forEach(function(f){ t.push([f, f]); });
@@ -5269,16 +5469,17 @@ var TIP = {
   'TRIPLE':          'The trough before A also diverges from A: three troughs in a row, price lower each time, MACD higher each time.',
   'W-PATTERN':       'The bump between A and B is at least half the MACD range of the leg: a clear W (M for bearish).',
   'LTF TRIGGER':     'The lower timeframe (1H for a 4H signal, 15m for a 1H signal) has crossed its MACD and closed beyond its last swing since B.',
-  '15M TRIGGER':     '4H signals only: the 15m chart has crossed its MACD and closed beyond its last swing since B, within 8 hours of the 4H close. Your actual entry moment; the trigger price is whichever trigger (1H or 15m) closed first.',
+  '15M TRIGGER':     '4H signals only: the 15m chart has crossed its MACD and closed beyond its last swing since B, within 8 hours of the 4H close. Context only: a 4H row never answers Yes.',
   'MACRO':           'A calendar print due within 24 hours that this row\'s answer does not name: a curated market mover that never blocks (BoJ / ECB / BoE rates, GDP, retail sales, ISM, FOMC minutes, ...), or a USD print that can block (CPI, PCE, PPI, jobs, FOMC rate, Fed Chair) but is outside this timeframe\'s wait window (12h on 4H, 4h on 1H) or the answer is already No / Not yet for another reason. The sooner one is shown. Context only.',
   '7d OI':           'Change in the coin\'s open interest over the last 7 days. Rising = positions being opened, falling = positions being closed. Read it with price: the four positioning tags below are exactly that combination. n/a = too little OI history. On OKX it covers all of the coin\'s contracts, not just this one.',
   'ZERO-LINE CROSS': 'The MACD line has already crossed zero since the signal bar.',
-  'WITH TREND':      'The BTC 4H state agrees with the signal (BULL: RSI above 55 and close above its 200 EMA; BEAR: RSI below 45 and close below it) and so does the coin\'s own 200 EMA. Grade B is enough for Yes.',
-  'COUNTER TREND':   'BTC (BULL or BEAR) or the coin\'s 200 EMA disagrees with the signal, or BTC data is missing. Needs grade A for Yes; otherwise watch only.',
-  'CHOP':            'BTC 4H is neither BULL nor BEAR: RSI between 45 and 55, or RSI and the 200 EMA disagree. A reversal keeps the normal cutoff (grade B is enough for Yes); the BTC score points are not earned.',
+  '+ PATTERN':       'A 1H divergence on a coin that also has a 1H chart pattern breakout (flag, triangle, diagonal line) on the same side. Listed first within its answer. Context only.',
+  'WITH TREND':      'The BTC 4H state agrees with the signal (BULL: RSI above 55 and close above its 200 EMA; BEAR: RSI below 45 and close below it) and so does the coin\'s own 200 EMA. A tag only.',
+  'COUNTER TREND':   'BTC (BULL or BEAR) or the coin\'s 200 EMA disagrees with the signal, or BTC data is missing. A tag only: it does not change the answer.',
+  'CHOP':            'BTC 4H is neither BULL nor BEAR: RSI between 45 and 55, or RSI and the 200 EMA disagree. The BTC score points are not earned.',
   'PARTIAL DATA':    'Some score context could not be checked (higher timeframe, open interest or funding, or BTC). It is left out and the score is what was earned out of what could be checked, scaled to 100. In practice it is the open interest change into B: unreadable when price extreme B falls on the first bar of wave B (there is no interval to measure), when the exchange has no hourly OI history that far back, or when the venue reports no funding.',
   'NOT ON BINANCE':  'All-exchanges scan only. Binance does not list this coin, so its data comes from whichever of OKX / Bybit trades more of it (the venue is Data from on the Market card of the opened row).',
-  'BOTH SIDES':      'This coin has a long and a short divergence in the same scan. On the same timeframe the newer completed signal replaces the older one, which answers No. On different timeframes (say a 4H short and a 1H long) both stay: separate trades, often a bounce inside a bigger move. Open the row to see the other side.',
+  'BOTH SIDES':      'This coin has a long and a short row in the same scan (a divergence or a Watch pattern). On the same timeframe the newer completed signal replaces the older one, which answers No. On different timeframes (say a 4H short and a 1H long) both stay: separate trades, often a bounce inside a bigger move. Open the row to see the other side.',
   'ALSO ON':         'All-exchanges scan only. The same divergence, same side and timeframe, also fires on the named venue(s) within one bar of this one. Confirmation only: it adds no points. A venue that could not be fetched is simply not named.',
   'FLAG':            'A sharp move of 3 ATR within 10 candles (the pole), then 5 to 30 candles drifting against it or sideways between two near-parallel lines, giving back under half of the move, on lower average volume than the pole (counted up to the candle before any break). A bull flag follows a rise, a bear flag a fall. On the Patterns tab it is forming (price inside the flag) or broke out (a close above a bull flag\'s top line or below a bear flag\'s bottom line in the last 3 candles, and still beyond it).' + PT_ONLY,
   'TRIANGLE':        'Two lines closing in, with 5 touches or more between them, shown from halfway to nine tenths of the way to the point where they meet. A flat top makes it ascending, a flat bottom descending, neither symmetrical. On the Patterns tab it is forming (price inside the triangle) or broke out (a close beyond either line in the last 3 candles, and still beyond it).' + PT_ONLY,
@@ -5291,7 +5492,8 @@ function tip(k){ return TIP[k] ? ' title="' + TIP[k] + '"' : ''; }
 /* [heading, colour family ('' = plain), tags] */
 var TAG_GROUPS = [
   ['Pattern tags (about the divergence itself)', 'pattern', ['TRIPLE','W-PATTERN','LTF TRIGGER','15M TRIGGER','ZERO-LINE CROSS']],
-  ['Regime (sets how high the grade must be)', '', ['WITH TREND','CHOP','COUNTER TREND']],
+  ['Regime (BTC 4H; a tag only)', '', ['WITH TREND','CHOP','COUNTER TREND']],
+  ['Chart pattern on the same side (listed first)', 'flow', ['+ PATTERN']],
   ['Score', 'caution', ['PARTIAL DATA']],
   ['Exchanges (All scan only, e.g. ALSO ON OKX, BYBIT)', 'caution', ['NOT ON BINANCE','ALSO ON']],
   ['Direction', 'caution', ['BOTH SIDES']],
@@ -5895,11 +6097,18 @@ function sgn(v, unit){ return v == null ? 'n/a' : (v > 0 ? '+' : '') + v + (unit
 function sig3(v){ return v == null ? 'n/a' : fmtPx(Number(Number(v).toPrecision(3))); }
 function firstSentence(t){ var m = String(t).match(/^.*?[.!?](\s|$)/); return m ? m[0].trim() : String(t); }
 function plain(t){ return '<p class="plain"><b>In plain words</b>' + t + '</p>'; }
-function unprefixed(t){ return t.replace(/^(No|Not yet|Yes[^.]*)\.\s*/, ''); }
 
+/* The 4H trend and 15m chips: [class, text]. */
+function trendChip(r){
+  var t = rowTrend(r);
+  return t == null ? ['w', '4H: not checked'] : [t === (r.side === 'bullish' ? 1 : -1) ? '' : 'x', '4H: ' + (t > 0 ? 'above' : 'below') + ' 200 EMA'];
+}
+var M15_CHIP = {on: ['', '15m: on side'], almost: ['', '15m: almost'], against: ['w', '15m: against']};
+function m15Chip(r){ return M15_CHIP[rowM15(r)] || ['w', '15m: not checked']; }
 /* One chip per rule of the answer, for the timeframe that supplies it: [class, text] with
    '' = passed, 'w' = waiting on it, 'x' = failed. The answer itself comes from the scan. */
 function checks(r){
+  if(isWatch(r)) return [trendChip(r), m15Chip(r)];
   var p = primary(r), tf = primaryTf(r), cfg = TFM[tf] || {}, a = [], lim = cfg.fresh_h * 60 / cfg.minutes;
   if(p.replaced_by) a.push(['x', 'Replaced by the newer ' + (p.replaced_by.side === 'bullish' ? 'long' : 'short') + ' on ' + tfLabel(tf)]);
   a.push(p.forming ? (p.trigger_first ? ['', 'Signal bar still forming, lower timeframe already triggered']
@@ -5908,7 +6117,8 @@ function checks(r){
        : p.status === 'active' && p.grade !== 'C' ? ['w', 'Past the fresh window: ' + p.bars_ago + ' ' + tfLabel(tf) + ' bars (limit ' + lim + '), watch only']
                  : ['x', 'Too old: ' + p.bars_ago + ' ' + tfLabel(tf) + ' bars (limit ' + lim + ')']);
   a.push(p.grade === 'C' ? ['x', 'Grade C, needs B or better'] : ['', 'Grade ' + p.grade]);
-  a.push(p.regime === 'COUNTER TREND' && p.grade !== 'A' ? ['w', 'Counter trend, needs grade A'] : ['', cap(p.regime)]);
+  a.push(trendChip(r));
+  a.push(tf === '1h' ? m15Chip(r) : ['w', '4H signal: sets the side, needs a 1H divergence']);
   a.push(p.status === 'invalidated' ? ['x', 'Stop was hit']
        : p.status === 'ran' ? ['x', 'Already ran ' + p.r_reached + 'R']
        : p.status === 'extended' ? ['w', 'Price moved ' + Math.abs(p.pct_chg) + '% from the signal']
@@ -5923,27 +6133,36 @@ function checks(r){
   }
   return a;
 }
-/* What to do with the answer, in one sentence. */
-function whatToDo(r){
-  var v = verdict(r);
-  if(v === 'enter') return (primary(r).forming
-      ? 'This passes early: the lower timeframe triggered before the signal bar closed, so it can still change. '
-      : 'This passes the checklist. ') +
-    'Entry, stop and targets are under the chart. Size the trade so a stop-out is a loss you can accept.';
-  if(v === 'wait'){
-    if(!primary(r).fresh && !primary(r).forming)
-      return 'This one is past its fresh window. Price is still at the entry, so it stays on your watch list, but it will not turn into a Yes. Wait for a new signal.';
-    var w = checks(r).filter(function(c){ return c[0] === 'w'; }).map(function(c){ return c[1]; });
-    return 'Close, but not yet. Watch it' + (w.length ? '; it is waiting on this: ' + w.join('; ') + '.' : '. The sentence above says what it is waiting for.');
-  }
-  return 'Skip this one. Nothing to do until a stronger setup shows up.';
-}
+/* The pill and the short line (a Watch row: its whole reason), the chips, then the 15m now, which loadM15() fills. */
 function verdictStrip(r){
   var ic = {'': '✓', w: '…', x: '×'}, wd = {'': 'passed', w: 'waiting', x: 'failed'};
-  return '<div class="verdict"><div class="vline">' + ansPill(r) + '<span>' + unprefixed(reason(r)) + '</span></div>' +
+  return '<div class="verdict"><div class="vline">' + ansPill(r) + '<span>' + (isWatch(r) ? unprefixed(reason(r)) : shortWhy(r)) + '</span></div>' +
     '<div class="chips">' + checks(r).map(function(c){
       return '<span class="chip ' + (c[0] || 'ok') + '"><i aria-hidden="true">' + ic[c[0]] + '</i><span class="sr">' + wd[c[0]] + ': </span>' + c[1] + '</span>';
-    }).join('') + '</div>' + plain(whatToDo(r)) + '</div>';
+    }).join('') + '</div>' +
+    '<div class="m15now" id="m15Now" role="status"><b>15m now</b><span>checking&hellip;</span></div></div>';
+}
+/* The 15m MACD now, from /m15, next to what the scan saw. The pill stays the scan's. */
+var m15Seq = 0, M15_SAY = {on: 'on side', almost: 'almost', against: 'against'};
+function m15Say(r, j){
+  if(j.error) return '<b>15m now</b><span>' + calEsc(j.error) + '</span>';
+  var was = rowM15(r);
+  return '<b>15m now</b><span>' + (M15_SAY[j.state] || 'not readable') + ' \u00b7 checked ' + phtTime(j.as_of) + ' PHT</span><span class="calm">' +
+    (was == null ? 'Not checked by the scan' : was === j.state ? 'Same as the scan' : 'Changed since the scan: it was ' + M15_SAY[was]) + '</span>' +
+    '<button type="button" class="gbtn" onclick="loadM15()">Check again</button>';
+}
+function loadM15(){
+  var el = document.getElementById('m15Now'), r = pendR.filter(function(x){ return rowKey(x) === openKey; })[0];
+  if(!el || !r) return;
+  var seq = ++m15Seq;
+  fetch('/m15?pair=' + encodeURIComponent(r.pair) + '&side=' + r.side + '&exchange=' + encodeURIComponent(r.exchange || ''))
+    .then(function(res){ return res.json(); })
+    .catch(function(){ return {error: 'The app did not answer. Is it still running?'}; })
+    .then(function(j){
+      var now = document.getElementById('m15Now');
+      if(seq !== m15Seq || !now) return;           /* the row closed or changed meanwhile */
+      now.innerHTML = m15Say(r, j);
+    });
 }
 
 /* The chart enlarges over the page (click or Esc closes it) instead of leaving for a new tab. */
@@ -5958,11 +6177,11 @@ function zoomChart(src, cap){
 function levelsStrip(r, s, tf){
   var t = s.targets || {}, e = s.entry_ref_price, up = r.side === 'bullish', trig = s.targets_from === 'trigger';
   var pct = function(v){ if(v == null || !e) return 'n/a'; var p = (v / e - 1) * 100; return (p > 0 ? '+' : '') + p.toFixed(1) + '%'; };
-  var cell = function(c, n, v, sub, hint){
-    return '<div class="' + c + '"><span class="n">' + n + '</span><span class="num">' + fmtPx(v) + '</span><span class="p num">' + sub + '</span><span class="h">' + hint + '</span></div>'; };
+  var cell = function(c, n, v, sub, hint){      /* the hint is the cell's tooltip */
+    return '<div class="' + c + '" title="' + hint + '"><span class="n">' + n + '</span><span class="num">' + fmtPx(v) + '</span><span class="p num">' + sub + '</span></div>'; };
   return '<div class="levels">' + cell('stop', 'Stop', s.stop_price, pct(s.stop_price), 'get out here if wrong') +
       cell('entry', 'Entry', e, trig ? 'trigger price' : 'signal price', 'where you would get in') +
-      '<div class="now" id="lvNow">' + nowCell(s, r.current_price, 'price at the scan') + '</div>' +      /* showChart() puts the fresh price here */
+      '<div class="now" id="lvNow" title="price at the scan">' + nowCell(s, r.current_price) + '</div>' +      /* showChart() puts the fresh price here */
       cell('', '1R', t['1r'], pct(t['1r']), 'gain = what you risk') + cell('', '2R', t['2r'], pct(t['2r']), 'gain = 2x the risk') +
       cell('', '3R', t['3r'], pct(t['3r']), 'gain = 3x the risk') +
       cell('struct', 'Structure', t.structure, pct(t.structure), up ? 'top of the bump between A and B' : 'bottom of the dip between A and B') + '</div>' +
@@ -5972,10 +6191,10 @@ function levelsStrip(r, s, tf){
       (s.trigger_price != null && !trig ? '; the lower timeframe triggered at <b>' + fmtPx(s.trigger_price) + '</b>' : '') + '.</p>';
 }
 /* The inside of the levels strip's Now cell: the scan's price until the chart's facts bring a fresh one. */
-function nowCell(s, v, hint){
+function nowCell(s, v){
   var e = s.entry_ref_price, p = v == null || !e ? null : (v / e - 1) * 100;
   return '<span class="n">Now</span><span class="num">' + fmtPx(v) + '</span><span class="p num">' +
-    (p == null ? 'n/a' : (p > 0 ? '+' : '') + p.toFixed(1) + '%') + '</span><span class="h">' + hint + '</span>';
+    (p == null ? 'n/a' : (p > 0 ? '+' : '') + p.toFixed(1) + '%') + '</span>';
 }
 
 /* ── The chart: two views, drawn by the app from candles it fetches when asked ──
@@ -6026,7 +6245,7 @@ function nowSay(r, s, f){
 }
 /* The scan said Yes or Not yet, and the fresh candles show the stop hit or the move done: say so. The pill stays the scan's. */
 function staleSay(r, f){
-  var v = verdict(r), word = v === 'enter' && primary(r).forming ? 'Yes (early)' : ANS[v];
+  var v = verdict(r), word = pillWord(r);
   if(v === 'skip' || !(f.stop_touched || f.best_r >= 1)) return '';
   return 'The scan answered ' + word + ', but price has since ' +
     (f.stop_touched ? 'traded through the stop' : 'gone ' + f.best_r + 'R toward the targets: the move has happened') + '. That answer is out of date.';
@@ -6060,7 +6279,7 @@ function showChart(r, tf, f){
   document.getElementById('chSay').innerHTML = (tf === primaryTf(r) ? staleHtml(staleSay(r, f)) : '') +
     plain(openView === 'now' ? nowSay(r, s, f) : SIGNAL_VIEW_SAY);
   var cell = document.getElementById('lvNow');
-  if(cell) cell.innerHTML = nowCell(s, f.last, 'fresh price, ' + phtTime(f.as_of_ms) + ' PHT');
+  if(cell){ cell.innerHTML = nowCell(s, f.last); cell.title = 'fresh price, ' + phtTime(f.as_of_ms) + ' PHT'; }
 }
 function chartFailed(msg){
   var box = document.getElementById('chBox');
@@ -6073,11 +6292,11 @@ function chartFailed(msg){
 /* The "In plain words" line of each context card, chosen from the data. */
 function trendSay(r, s){
   var up = r.side === 'bullish', bet = up ? 'a bet on a rise' : 'a bet on a fall';
-  if(!s.btc_state) return 'BTC data was unavailable at the scan, so the wider trend could not be read. The setup is treated as counter trend and needs grade A.';
+  if(!s.btc_state) return 'BTC data was unavailable at the scan, so the wider trend could not be read. The setup is tagged counter trend; the tag does not change the answer.';
   if(s.regime === 'WITH TREND') return 'The wider market is moving the same way as this trade. That is the easier side to be on.';
   if(s.regime === 'CHOP') return 'The wider market has no clear direction, so it neither helps nor hurts this trade.';
-  if(s.btc_state === (up ? 'BULL' : 'BEAR')) return 'BTC is moving the same way, but this coin is on the wrong side of its own 200 EMA, so this is still ' + bet + ' against its trend. Only the strongest setups (grade A) qualify.';
-  return 'The wider market is moving the other way and this is ' + bet + '. Trades against the market fail more often, so only the strongest setups (grade A) qualify.';
+  if(s.btc_state === (up ? 'BULL' : 'BEAR')) return 'BTC is moving the same way, but this coin is on the wrong side of its own 200 EMA, so this is still ' + bet + ' against its trend.';
+  return 'The wider market is moving the other way and this is ' + bet + '. Trades against the market fail more often.';
 }
 var FLOW_SAY = {
   'CAPITULATION':   'Traders have been closing their bets while price fell. The selling may be running out, but nobody is stepping in to buy yet.',
@@ -6207,7 +6426,7 @@ function words(up){
     ['R', 'Your risk: the distance from entry to stop. 2R means a gain twice the size of what you risked.'],
     ['Stop', 'The price where the idea is proven wrong and you exit.'],
     ['Grade and score', 'How clean the setup is, 0 to 100. A is 70 or more, B is 55 to 69, C is below 55 and is skipped.'],
-    ['Counter trend', 'Trading against the direction of the wider market. Needs grade A.'],
+    ['Counter trend', 'Trading against the direction of the wider market. A tag only; the 4H trend sets the side.'],
     ['Open interest (OI)', 'The amount of money in open futures bets. Falling OI means traders are closing positions.'],
     ['Funding', 'A small fee between buyers and sellers of futures. Strongly positive means buyers are crowded.'],
     ['200 EMA', 'The average price over the last 200 bars. Above it is broadly an uptrend, below it a downtrend.'],
@@ -6224,10 +6443,22 @@ function tfSwitch(r, tf){
       (t === primaryTf(r) ? '<span class="mark">gives the answer</span>' : '') + '</button>'; }).join('') + '</div>';
 }
 /* One timeframe's own answer in the Scan tab's words. */
-function ansWord(own, s){ return own.verdict === 'enter' && s.forming ? 'Yes (early)' : ANS[own.verdict]; }
+function ansWord(own, s){ return own.verdict === 'enter' && (own.early || s.forming) ? 'Yes (early)' : ANS[own.verdict]; }
+/* An opened Watch row: the answer strip and the pattern's chart from the Patterns tab's list. No levels, context or score. */
+function watchDetail(r){
+  var q = r.pattern, p = ptFor(r, q.tf).filter(function(x){ return x.kind === q.kind && x.captured === q.captured && x.side === r.side && x.state === q.state; })[0];
+  var capn = calEsc(r.base + ' ' + tfLabel(q.tf) + ' ' + q.name + ', ' + q.state);
+  return '<tr class="det"><td colspan="10"><div class="detw">' + verdictStrip(r) + bothSides(r) +
+    (p ? '<div class="chartbig"><div class="cbox' + (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '"><a href="' + ptSrc(p, false) +
+         '" data-cap="' + capn + '" onclick="return zoomChart(this.href, this.dataset.cap)" title="Enlarge the chart"><img class="chart" alt="' + capn +
+         ' chart" onerror="this.closest(\'.cbox\').innerHTML = \'<p class=cload>The chart could not be loaded.</p>\'" src="' + ptSrc(p, matchMedia('(max-width:640px)').matches) + '"></a></div></div>'
+       : '<p class="cload">Chart unavailable until the patterns load. Open the Patterns tab.</p>') +
+    '</div></td></tr>';
+}
 function detailRow(r){
+  if(isWatch(r)) return watchDetail(r);
   var tf = shownTf(r), s = r.signals[tf], ptf = primaryTf(r), own = (r.verdicts || {})[tf];
-  return '<tr class="det"><td colspan="8"><div class="detw">' + tfSwitch(r, tf) + verdictStrip(r) +
+  return '<tr class="det"><td colspan="10"><div class="detw">' + tfSwitch(r, tf) + verdictStrip(r) +
     (r.tfs.length > 1 ? plain('Both ' + r.tfs.map(tfLabel).join(' and ') + ' show the same ' + r.side + ' divergence. The answer above comes from ' +
                               tfLabel(ptf) + ', the better of the two; the switch shows each one\'s chart, levels and score.') : '') +
     bothSides(r) +
@@ -6242,24 +6473,31 @@ function detailRow(r){
 function otherSide(r){ return pendR.filter(function(x){ return x.pair === r.pair && x.side !== r.side; })[0]; }
 function bothSides(r){
   var o = otherSide(r); if(!o) return '';
+  if(isWatch(o)) return plain('This coin also has a ' + (o.side === 'bullish' ? 'long' : 'short') + ' Watch row: ' + shortWhy(o) +
+    ' on 1H, with the 4H trend. Context only; check which side you are taking.');
   return plain('This coin also has a ' + (o.side === 'bullish' ? 'long' : 'short') + ' divergence on ' + o.tfs.map(tfLabel).join(' and ') +
     ', signal ' + primary(o).signal_time + ' PHT. On the same timeframe the newer completed one replaces the older (that one answers No); ' +
     'on different timeframes they are separate trades, so check which one you are taking.');
 }
 var openKey = null, showNo = true;    /* No rows show until folded away */
 function buildRow(r){
-  var p = primary(r), k = rowKey(r), tags = tagChips(r), more = tags.length - 2;
+  var p = primary(r), k = rowKey(r), tags = tagChips(r), more = tags.length - 2, w = isWatch(r), dash = mark('n', '\u2013');
+  var brk = w ? ptNow(r.pattern).split(', ') : null;      /* a Watch row's Signal: when its pattern broke */
   return '<tr class="row" data-k="' + k + '" tabindex="0" aria-expanded="' + (openKey === k) + '">' +
     '<td class="coin"><b>' + r.base + '</b><span class="sub">' + patChips(r) + tags.slice(0, 2).join('') + (more > 0 ? '<span class="tag">+' + more + '</span>' : '') + '</span></td>' +
     '<td>' + sideHtml(r) + '</td>' +
-    '<td class="num" data-l="Signal">' + (p.forming ? 'forming' : b2t(p.bars_ago, primaryTf(r)) +
-      '<span class="sub">' + String(p.signal_time).replace(/ \d{4},/, ',') + '</span>') + '</td>' +
-    '<td>' + gradeCell(p) + '</td><td class="why">' + evCell(r) + '</td>' +
-    '<td class="num" data-l="Entry">' + fmtPx(p.entry_ref_price) + '</td>' +
-    '<td class="num" data-l="Stop">' + fmtPx(p.stop_price) + '<span class="sub">risk ' + p.risk_pct + '%</span></td>' +
+    '<td class="num" data-l="Signal">' + (w ? calEsc(brk[0]) + (brk.length > 1 ? '<span class="sub">' + calEsc(brk.slice(1).join(', ')) + '</span>' : '')
+      : p.forming ? 'forming' : b2t(p.bars_ago, primaryTf(r)) + '<span class="sub">' + String(p.signal_time).replace(/ \d{4},/, ',') + '</span>') + '</td>' +
+    '<td>' + (w ? dash : gradeCell(p)) + '</td><td class="why">' + evCell(r) + '</td>' +
+    '<td data-l="4H trend">' + trendCell(r) + '</td><td data-l="15m MACD">' + m15Cell(r) + '</td>' +
+    '<td class="num" data-l="Entry">' + (w ? dash : fmtPx(p.entry_ref_price)) + '</td>' +
+    '<td class="num" data-l="Stop">' + (w ? dash : fmtPx(p.stop_price) + '<span class="sub">risk ' + p.risk_pct + '%</span>') + '</td>' +
     '<td class="num ' + (oiVal(r) > 0 ? 'oi-up' : oiVal(r) < 0 ? 'oi-dn' : '') + '" data-l="7d OI">' + oiCell(r) + '</td></tr>';
 }
-function ageMin(r){ return primary(r).bars_ago * ((TFM[primaryTf(r)] && TFM[primaryTf(r)].minutes) || 240); }
+function ageMin(r){
+  if(isWatch(r)) return ((scanTs || Date.now()) - ((r.pattern.now || {}).break_ms || r.pattern.captured)) / 60000;     /* since the break */
+  return primary(r).bars_ago * ((TFM[primaryTf(r)] && TFM[primaryTf(r)].minutes) || 240);
+}
 
 /* No rows stay folded under the table until asked for: the fold button, or picking All. */
 function renderAll(results){
@@ -6269,7 +6507,8 @@ function renderAll(results){
     if(sortKey === 'oi'){ var x = oiVal(a), y = oiVal(b); return (y == null ? -1e9 : y) - (x == null ? -1e9 : x); }
     if(sortKey === 'age') return (ageMin(a) - ageMin(b)) || (b.score - a.score);
     return (EV_RANK[verdict(a)] - EV_RANK[verdict(b)]) ||
-           (verdict(a) === 'skip' ? ageMin(a) - ageMin(b) : 0) ||   /* played-out rows: newest first */
+           (verdict(a) === 'skip' || verdict(a) === 'watch' ? ageMin(a) - ageMin(b) : 0) ||   /* played-out and Watch rows: newest first */
+           (b.plus_pattern ? 1 : 0) - (a.plus_pattern ? 1 : 0) ||    /* + PATTERN first within its answer */
            (b.score - a.score);
   });
   var h = '', no = 0;
@@ -6278,7 +6517,7 @@ function renderAll(results){
     h += buildRow(r);
     if(openKey === rowKey(r)) h += detailRow(r);
   });
-  if(!h) h = '<tr><td class="none" colspan="8">' + (!results.length ? 'No divergences found.'
+  if(!h) h = '<tr><td class="none" colspan="10">' + (!results.length ? 'No divergences found.'
     : af === 'all' ? 'No setup passes or is waiting right now.' : 'No setup matches this filter.') + '</td></tr>';
   document.getElementById('resB').innerHTML = h;
   document.getElementById('resWrap').style.display = '';
@@ -6287,6 +6526,7 @@ function renderAll(results){
   f.textContent = showNo ? 'Hide the ' + no + ' that did not pass' : 'Show ' + no + ' that did not pass, newest first';
   f.setAttribute('aria-expanded', showNo);
   loadChart();                         /* the opened row's chart, if a row is open */
+  loadM15();                           /* ...and its 15m now */
 }
 function rowEl(k){
   return Array.prototype.filter.call(document.querySelectorAll('#resB tr.row'), function(t){ return t.dataset.k === k; })[0];
@@ -6327,46 +6567,34 @@ document.getElementById('fold').addEventListener('click', function(){ showNo = !
 
 /* ── The brief: what matters now, in sentences ────────────────────────────── */
 var scanMeta = {};
-/* Market and macro lines. Scans saved before the brief existed have no btc /
-   blocker / macro in their meta: those lines are then left out, not guessed. */
+/* One line: BTC 4H, the next USD print, the three-timeframe rule. Scans saved before the brief existed have no
+   btc / blocker / macro in their meta: those parts are then left out, not guessed. */
 function briefState(){
-  var m = scanMeta, b = m.btc, now = Date.now(), s = '';
-  if(b){
-    var means = b.state === 'BULL' ? 'Longs are with the trend when the coin is also above its 200 EMA. Shorts are counter trend and need grade A.'
-      : b.state === 'BEAR' ? 'Shorts are with the trend when the coin is also below its 200 EMA. Longs are counter trend and need grade A.'
-      : 'BTC is neither trending up nor down, so reversals keep the normal bar: grade B or better.';
-    var dp = function(v){ return (fmtPx(v).split('.')[1] || '').length; }, d = Math.max(dp(b.close), dp(b.ema200));
-    s += '<p class="mkt mkt-' + b.state.toLowerCase() + '"><b>Market is ' + (b.state === 'CHOP' ? 'in chop' : b.state.toLowerCase()) +
-      '.</b> BTC 4H closed at <span class="num">' + b.close.toFixed(d) +
-      '</span>, ' + (b.close > b.ema200 ? 'above' : 'below') + ' its 200 EMA at <span class="num">' + b.ema200.toFixed(d) +
-      '</span>, with RSI <span class="num">' + Math.round(b.rsi) + '</span>. ' + means + '</p>';
-  } else if(b === null) s += '<p><b>BTC data is unavailable.</b> Every setup is treated as counter trend.</p>';
+  var m = scanMeta, b = m.btc, now = Date.now(), a = [], em = function(t){ return '<b>' + t + '</b>'; };
+  if(b) a.push('<span class="mkt mkt-' + b.state.toLowerCase() + '" title="BTC 4H closed at ' + fmtPx(b.close) + ', ' +
+    (b.close > b.ema200 ? 'above' : 'below') + ' its 200 EMA at ' + fmtPx(b.ema200) + ', RSI ' + Math.round(b.rsi) + '.">BTC 4H <b>' + b.state + '</b></span>');
+  else if(b === null) a.push('<span>BTC 4H ' + em('not available') + '</span>');
   if(m.blocker){
     var h = (m.blocker.ts_ms - now) / 3600000, t = calEsc(m.blocker.title);
-    s += h < -1 ? '<p><b>' + t + ' printed ' + calUntil(-h * 3600000) + ' ago.</b> Scan again to pick up the next release.</p>'
-      : '<p><b>' + t + (h > 0 ? ' in ' + calUntil(h * 3600000) : ' printed ' + calUntil(-h * 3600000) + ' ago') + '.</b> ' +
-        (h <= TFM['1h'].macro_h ? 'All entries wait until an hour after it prints.'
-         : h <= TFM['4h'].macro_h ? '4H setups wait until it is out. 1H setups are clear for now.'
-         : 'Far enough away that nothing waits on it yet.') + '</p>';
-  } else if(m.blocker === null) s += '<p><b>No major US release on the calendar.</b> Nothing waits on macro.</p>';
-  if(m.macro && m.macro.ts_ms > now) s += '<p>Also due: ' + calEsc(m.macro.title) + ' in ' + calUntil(m.macro.ts_ms - now) +
-    '. Context only, it never blocks an entry.</p>';
-  document.getElementById('briefState').innerHTML = s;
+    a.push(h < -1 ? '<span>Last USD print ' + em(t + ' ' + calUntil(-h * 3600000) + ' ago') + '; scan again for the next</span>'
+      : '<span>Next USD print ' + em(t + (h > 0 ? ' in ' + calUntil(h * 3600000) : ' printed ' + calUntil(-h * 3600000) + ' ago')) + '</span>');
+  } else if(m.blocker === null) a.push('<span>Next USD print ' + em('none on the calendar') + '</span>');
+  if(m.macro && m.macro.ts_ms > now) a.push('<span title="Context only, it never blocks an entry.">Also due ' + em(calEsc(m.macro.title) + ' in ' + calUntil(m.macro.ts_ms - now)) + '</span>');
+  a.push('<span>Rule: ' + em('4H trend') + ' picks the side \u00b7 ' + em('1H divergence') + ' is the setup \u00b7 ' + em('15m MACD') + ' says enter now</span>');
+  document.getElementById('briefState').innerHTML = '<p class="bline">' + a.join('') + '</p>';
 }
 function renderBrief(){
   var R = pendR, byScore = function(a, b){ return b.score - a.score; };
   var yes = R.filter(function(r){ return verdict(r) === 'enter'; }).sort(byScore);
   var wait = R.filter(function(r){ return verdict(r) === 'wait'; }).sort(byScore);
-  var hr = phtParts(new Date()).h, hi = hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
-  document.getElementById('briefH').textContent = hi + '. ' + (
-    yes.length ? yes.length + (yes.length === 1 ? ' setup passes' : ' setups pass') + ' the checklist; the rest can wait.'
-    : wait.length ? 'Nothing passes yet. ' + wait.length + (wait.length === 1 ? ' setup is' : ' setups are') + ' close.'
-    : 'Nothing passes the checklist right now. No trade is a fine answer.');
+  var n = {enter: yes.length, wait: wait.length, watch: R.filter(isWatch).length};
+  document.getElementById('briefH').textContent = ['enter', 'wait', 'watch'].filter(function(v){ return n[v]; })
+    .map(function(v){ return n[v] + ' ' + ANS[v]; }).join(' \u00b7 ') || 'Nothing passes right now.';
   /* the tab says at a glance whether anything passes */
   document.title = (yes.length ? yes.length + ' Yes · ' : wait.length ? wait.length + ' Not yet · ' : '') + 'Divergence Screener';
   briefState();
   var list = yes.length ? yes.slice(0, 3) : wait.length ? wait.slice(0, 2)
-           : R.slice().sort(function(a, b){ return ageMin(a) - ageMin(b); }).slice(0, 3);
+           : R.filter(function(r){ return !isWatch(r); }).sort(function(a, b){ return ageMin(a) - ageMin(b); }).slice(0, 3);   /* never a Watch row */
   document.getElementById('briefLbl').textContent = yes.length ? 'Worth a look' : wait.length ? 'Closest to qualifying'
     : 'Nothing to act on. The three newest signals, and why each is a No';
   document.getElementById('picks').innerHTML = list.map(function(r){
@@ -6416,7 +6644,7 @@ function loadLast(){
     pendR = rows; hasScanned = true;
     scanTs = new Date(d.ts).getTime();
     resetStats();
-    rows.forEach(function(r){ if(verdict(r) !== 'skip') updStats(r.side, verdict(r) === 'enter'); });
+    rows.forEach(function(r){ if(verdict(r) !== 'skip' && !isWatch(r)) updStats(r.side, verdict(r) === 'enter'); });
     scanMeta = d.meta || {};
     document.getElementById('scan-audit').innerHTML = auditLine(d.meta);
     showResults(); updAge();
@@ -6476,10 +6704,10 @@ function startScan(){
   });
   es.addEventListener('result', function(e){
     var d = JSON.parse(e.data);
-    var k = d.pair + '|' + d.side;
+    var k = rowKey(d);
     if(seenSig[k]) return;            // duplicate guard, see es.onerror
     seenSig[k] = 1;
-    if(verdict(d) !== 'skip') updStats(d.side, verdict(d) === 'enter');
+    if(verdict(d) !== 'skip' && !isWatch(d)) updStats(d.side, verdict(d) === 'enter');
     pendR.push(d);
     pushBg(d.pair, true);
   });

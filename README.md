@@ -30,8 +30,8 @@ serves both the API and a browser dashboard.
   but under $5M open interest (latest daily OI point) has its rows dropped.
   On OKX that OI (and the 7d OI column) is the whole coin's, all contracts.
   Unknown spread or OI never filters, a symbol override skips all four, and
-  the audit line counts each. There's no trend/regime gate, since regular
-  divergences are counter-trend by definition.
+  the audit line counts each. There's no BTC regime gate; the
+  coin's own 4H trend decides the side (a signal against it is watch only).
 - **Divergence detection**: the MACD/signal crossovers split the MACD line
   into waves. Each wave below the signal line is one trough (above it, one
   peak). Two neighbouring troughs A and B, 8 to 80 bars apart with a real
@@ -61,16 +61,15 @@ serves both the API and a browser dashboard.
 - **Regime tag**: BTC 4H is BULL (RSI > 55 and close above its 200 EMA),
   BEAR (RSI < 45 and close below it) or CHOP. `WITH TREND` when the BTC state
   and the coin's own 200 EMA both agree with the side, `CHOP` when BTC is
-  CHOP, else `COUNTER TREND` (also when BTC data is missing). It never hides
-  a row; a counter-trend setup needs grade A to answer Yes, a CHOP reversal
-  keeps the normal cutoff.
+  CHOP, else `COUNTER TREND` (also when BTC data is missing). A tag only: it
+  never hides a row or changes the answer (the coin's own 4H trend does).
 - **Transparent scan accounting**: every run reports pairs dispatched,
   analysed, rejected on volume, errored, or missing volume data, and whether
   the scan actually completed — so a quiet-looking result can't be mistaken
   for "the market is quiet" when it was actually a partial/failed scan.
 - **One row per coin and side**: when 4H and 1H diverge the same way they
   share a row, which takes its answer, grade and levels from the better
-  signal (Yes beats Not yet beats No, 4H wins a tie); the brighter timeframe
+  signal (Yes beats Not yet beats No; on a tie 1H gives the answer, and a 4H signal never answers Yes); the brighter timeframe
   shows which. The `4H+1H`, `4H only` and `1H only` filters pick rows by
   which timeframes diverge.
 - **Both sides on one coin**: a coin with a long and a short row is tagged
@@ -107,32 +106,54 @@ serves both the API and a browser dashboard.
   five pages and on the chart axis is PHT (UTC+8) in 12-hour form, whatever
   time zone the browser or the machine is in.
 - **The brief**: the Scan page opens with plain sentences built from the last
-  scan: how many setups pass, BTC's 4H state (close, 200 EMA, RSI) and what it
-  means for entries, the nearest blocking USD print with a live countdown and
-  what waits on it, and up to three cards (the Yes rows, highest score first;
+  scan in one line: how many setups pass, BTC's 4H state (a tag only), the
+  nearest USD print and the three-timeframe rule (4H trend picks the side, 1H
+  divergence is the setup, 15m MACD says enter now), and up to three cards (the Yes rows, highest score first;
   failing that the two closest Not yet rows; failing that the three newest
   signals and why each is a No). A card opens its row in the table.
-- **An eight-column table**: Coin (with two tags and +N), Side and TF, Signal
+- **A ten-column table**: Coin (with two tags and +N), Side and TF, Signal
   (how long ago the signal bar closed, and its PHT time; click to sort newest
-  first), Grade, Answer (with the first sentence of the reason), Entry, Stop,
-  7d OI. No rows are listed by default under the All filter; the button under
+  first), Grade, Answer (with a one-line answer; hover the pill for the full
+  reason), 4H trend, 15m MACD, Entry, Stop, 7d OI. No rows are listed by default under the All filter; the button under
   the table folds them away. The scan controls (exchange, volume floor,
   strictness, max pairs, speed, specific coins) are in the closed
   "Scan settings" panel next to the Run Scan button. The answer pill reads
-  Yes, Yes (early), Not yet or No. On a screen narrower than 640px each row
+  Yes, Yes (early), Not yet, No or Watch. On a screen narrower than 640px each row
   stacks (coin and tags, then side / grade / answer, then entry / stop /
   7d OI with their labels) and the two sortable headers become a sort bar.
 - **Three days, then gone**: the live scan does not list a signal whose signal
   bar closed more than 72 hours ago (`MAX_SIGNAL_AGE_H`, counted in completed
   bars). Nothing further is fetched for it, and the audit line says how many
   were hidden. The backtest still replays every signal.
+- **Three timeframes**: 4H trend picks the side (the coin's last completed 4H
+  close against its 4H 200 EMA), the 1H divergence is the setup, the 15m MACD
+  says enter now. The table has a "4H trend" column (Up / Down agree, against,
+  unknown) and a "15m MACD" column (on side, almost, against, unknown). The
+  opened row adds a "15m now" line from `GET /m15?pair=&side=&exchange=`
+  (completed 15m candles, reused for 60 seconds); the pill stays the scan's.
+- **Watch rows and + PATTERN**: a 1H pattern breakout (flag, triangle,
+  diagonal line) that agrees with the 4H trend is listed after Not yet as a
+  violet `Watch` row: no grade, entry, stop or target, never Yes, and not made
+  where the coin has a live 1H divergence on that side. The `Patterns` filter
+  lists only them. A 1H divergence whose coin also has a same-side 1H pattern
+  breakout gets the `+ PATTERN` tag and is listed first within its answer.
+- **1H stop**: beyond the most recent 1H swing high (short) / low (long), 3
+  candles each side, at or after B, confirmed by the signal bar and beyond the
+  signal price, plus 0.25 ATR at that swing; otherwise beyond B as before. 4H
+  keeps B.
+- **Test numbers** (`docs/superpowers/backtests/2026-12-18-three-timeframes-binance.txt`):
+  1H divergences with the 4H trend won 56.1% at 1R vs 47.6% against it (119 Binance coins, about 180 days to 2026-12-15).
+  Neither the 15m rule nor the swing stop changed the win rate beyond luck.
 - **Good to enter?** (the Answer column): every row answers Yes, Not yet or No in plain language.
   First matching rule wins. No: stop hit, already ran 1R, grade C, or more than 12
   completed 4H bars (48h) / 12 completed 1H bars (12h) after the signal bar
   (counted to the last completed bar's close, not the clock) with price moved
   away from the signal. Not yet: past that window but price still at the signal
-  with the stop untouched (watch only, never a Yes),
-  counter trend below grade A, price more than 2% past the signal price, or
+  with the stop untouched (watch only, never a Yes); any 4H signal (watch
+  only: 4H sets the side); a signal against the 4H trend (the coin's last
+  completed 4H close against its 4H 200 EMA: above = longs only, below =
+  shorts only; unknown never blocks; watch only); price more than 2% past
+  the signal price; the 15m MACD against the side; or
   a high-impact USD print (CPI, Core PCE, PPI, non-farm payrolls, unemployment
   rate, FOMC rate / statement / press conference, Fed Chair) due within 12
   hours for a 4H signal or 4 hours for a 1H signal, or printed in the last
@@ -141,11 +162,13 @@ serves both the API and a browser dashboard.
   does a USD print above that the answer does not name (e.g. CPI in 6h on a
   1H row); the sooner one is shown.
   Otherwise `Yes (confirmed)`. A signal bar that is still
-  forming is listed as provisional: `Yes (early)` if the lower timeframe (1H
-  for 4H, 15m for 1H) has already crossed its MACD and closed beyond its last
-  swing since B, otherwise Not yet. A 4H signal also checks 15m (tag
-  `15M TRIGGER`, counted only if it closes within 8 hours of the 4H close);
-  the trigger price is whichever trigger closed first. It is a checklist judged at scan time,
+  forming is listed as provisional: `Yes (early)` (1H only; a 4H signal
+  always answers Not yet) if the 15m has already crossed its MACD and closed beyond its last
+  swing since B, or the 15m MACD is "almost" (the gap to its signal line
+  closed two candles running and crosses within 3 candles at that pace),
+  otherwise Not yet. A 4H signal's 15m trigger (tag
+  `15M TRIGGER`, within 8 hours of the 4H close) is context only. Each answer has a
+  one-line short form in the row; the full sentence is in the pill's tooltip. It is a checklist judged at scan time,
   not a prediction; the page dims answers once the scan is over an hour old.
 - **Context tags**: for coins that have a divergence, the scan also reads the
   last completed day against the coin's 20-day baseline (volume spike, range
@@ -333,6 +356,7 @@ without re-scanning.
 | `/universe` | GET | Size of the tradable universe at a given volume floor (no scan) |
 | `/chart` | GET | PNG of one row of the last scan, drawn from candles fetched now (`pair`, `side`, `tf`; `view=now` or `signal`; `w=narrow`; `refresh=1`) |
 | `/chart_facts` | GET | JSON from the same candles: as-of time, last price, change since the signal in % and R, high / low, stop touched and when, best R, open-candle flag |
+| `/m15` | GET | The 15m MACD state now for a row of the last scan (`pair`, `side`, `exchange`), from completed 15m candles, reused for 60 seconds |
 | `/patterns` | GET | The last scan's chart patterns, 4H and 1H (`rows`, `ts`); context only, no entry or stop |
 | `/pattern_chart` | GET | PNG of one pattern of the last scan, drawn from candles fetched now (`id`, `pair`, `tf`, `kind`, `captured`, all matching the row or a 404; `w=narrow`) |
 | `/calendar` | GET | Upcoming economic events, cached; `refresh=1` forces a re-fetch (at most every 5 min) |
@@ -415,7 +439,7 @@ table names the nearest blocking USD print as of the last scan. `/#calendar` ope
    and the stop.
 4. **Not yet rows are the ones to keep an eye on.** The reason says what to
    wait for: a pullback to the signal price, the macro print, the signal bar
-   closing, or (counter trend, grade B) nothing: watch only.
+   closing, the 15m MACD turning, or (against the 4H trend, or a 4H signal) nothing: watch only.
 5. **Weigh the context tags.** A bearish divergence `AT RANGE HIGH` with
    `CROWDED LONGS` is a stronger fade than the same divergence mid-range.
    `SQUEEZE FUEL` under a bearish row is a warning. `HIGH OI/VOL` means size

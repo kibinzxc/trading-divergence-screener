@@ -1,0 +1,434 @@
+Three-timeframe tests, 2026-12-18. Binance, 119 most liquid USDT perps (CHIP failed to fetch), about 180 days
+of 4H / 1H / 15m candles to 2026-12-15. Throwaway scripts (not kept): every 1H divergence (balanced) and every
+1H pattern break replayed bar by bar, entered at the 1H close (or later, as each section says) on 15m candles,
+stop as the scan's, exits at 1R / 2R or after 48h, 0.05% slippage, 0.10% fees, a candle touching both counts as the stop.
+95% range = bootstrap over calendar days. Earlier / later = split at the date 70% through the period.
+Double top / bottom, head and shoulders and wedge use rough first rules written for this test, not the screener's.
+Known gaps: only coins liquid today; the scan's thin-coin filters are not replayed; several rules were compared on the
+same data, so a lone good row can be luck.
+
+=== 1. Which 4H rule gives direction (1H divergence, entry at the 1H close or after the old 15m trigger)
+##### ENTRY AT THE 1H CLOSE (today): 2019 trades, 2026-06-21 to 2026-12-15, later part from 2026-10-23
+
+ALL                                   n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+no 4H rule                         2019   49.9   40.1   -0.01   -0.05   [-0.13,+0.03]
+momentum: agrees                    766   48.8   38.9   -0.03   -0.08   [-0.19,+0.03]
+momentum: against                  1253   50.5   40.8   -0.00   -0.03   [-0.13,+0.06]
+structure (5-bar swings): agrees    323   50.5   38.7   -0.01   -0.11   [-0.26,+0.05]
+structure (5-bar swings): against   909   47.3   37.5   -0.06   -0.09   [-0.19,+0.00]
+structure (3-bar swings): agrees    135   52.6   39.3   +0.07   -0.07   [-0.29,+0.14]
+structure (3-bar swings): against  1214   48.9   39.5   -0.03   -0.06   [-0.15,+0.04]
+trend (200 EMA): agrees             558   56.1   46.2   +0.12   +0.14   [+0.02,+0.26]
+trend (200 EMA): against           1461   47.5   37.7   -0.06   -0.13   [-0.22,-0.02]
+momentum AND structure5              88   46.6   37.5   -0.11   -0.18   [-0.39,+0.05]
+structure5 unclear                  787   52.6   43.6   +0.04   +0.02   [-0.10,+0.14]
+
+EARLIER 70%                           n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+no 4H rule                         1411   51.5   41.7   +0.01   -0.01   [-0.11,+0.08]
+momentum: agrees                    543   53.4   44.4   +0.04   +0.01   [-0.11,+0.13]
+momentum: against                   868   50.3   40.1   -0.00   -0.03   [-0.14,+0.08]
+structure (5-bar swings): agrees    223   46.6   35.4   -0.10   -0.22   [-0.37,-0.06]
+structure (5-bar swings): against   665   50.7   40.5   -0.00   -0.03   [-0.14,+0.09]
+structure (3-bar swings): agrees     94   51.1   37.2   +0.04   -0.17   [-0.39,+0.06]
+structure (3-bar swings): against   866   51.7   42.0   +0.02   +0.01   [-0.10,+0.12]
+trend (200 EMA): agrees             389   55.0   43.7   +0.08   +0.07   [-0.08,+0.21]
+trend (200 EMA): against           1022   50.2   41.0   -0.01   -0.04   [-0.15,+0.05]
+momentum AND structure5              56   44.6   39.3   -0.19   -0.26   [-0.49,+0.01]
+structure5 unclear                  523   54.7   46.1   +0.08   +0.09   [-0.05,+0.22]
+
+LATER 30%                             n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+no 4H rule                          608   46.1   36.2   -0.08   -0.14   [-0.31,+0.03]
+momentum: agrees                    223   37.7   25.6   -0.22   -0.31   [-0.49,-0.11]
+momentum: against                   385   50.9   42.3   -0.00   -0.04   [-0.23,+0.15]
+structure (5-bar swings): agrees    100   59.0   46.0   +0.18   +0.14   [-0.14,+0.38]
+structure (5-bar swings): against   244   38.1   29.5   -0.23   -0.27   [-0.43,-0.07]
+structure (3-bar swings): agrees     41   56.1   43.9   +0.13   +0.15   [-0.31,+0.54]
+structure (3-bar swings): against   348   42.0   33.0   -0.16   -0.21   [-0.38,-0.04]
+trend (200 EMA): agrees             169   58.6   52.1   +0.20   +0.31   [+0.09,+0.53]
+trend (200 EMA): against            439   41.2   30.1   -0.19   -0.31   [-0.49,-0.13]
+momentum AND structure5              32   50.0   34.4   +0.04   -0.04   [-0.43,+0.40]
+structure5 unclear                  264   48.5   38.6   -0.04   -0.13   [-0.33,+0.07]
+
+LONGS                                 n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+no 4H rule                         1223   47.3   36.7   -0.05   -0.11   [-0.23,+0.01]
+momentum: agrees                    487   43.9   32.9   -0.11   -0.18   [-0.32,-0.03]
+momentum: against                   736   49.5   39.3   -0.02   -0.06   [-0.19,+0.07]
+structure (5-bar swings): agrees    163   45.4   36.2   -0.10   -0.18   [-0.36,+0.03]
+structure (5-bar swings): against   605   45.5   34.9   -0.09   -0.14   [-0.26,-0.01]
+structure (3-bar swings): agrees     78   55.1   41.0   +0.12   -0.06   [-0.30,+0.18]
+structure (3-bar swings): against   758   46.0   35.6   -0.08   -0.14   [-0.26,-0.00]
+trend (200 EMA): agrees             260   54.2   43.5   +0.09   +0.11   [-0.06,+0.30]
+trend (200 EMA): against            963   45.4   34.9   -0.09   -0.17   [-0.29,-0.05]
+momentum AND structure5              51   39.2   29.4   -0.30   -0.41   [-0.67,-0.06]
+structure5 unclear                  455   50.3   39.3   +0.01   -0.04   [-0.21,+0.12]
+
+SHORTS                                n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+no 4H rule                          796   53.9   45.2   +0.05   +0.03   [-0.10,+0.16]
+momentum: agrees                    279   57.3   49.5   +0.10   +0.09   [-0.06,+0.25]
+momentum: against                   517   52.0   42.9   +0.02   +0.00   [-0.16,+0.15]
+structure (5-bar swings): agrees    160   55.6   41.2   +0.08   -0.04   [-0.26,+0.18]
+structure (5-bar swings): against   304   51.0   42.8   -0.01   +0.00   [-0.15,+0.17]
+structure (3-bar swings): agrees     57   49.1   36.8   +0.00   -0.09   [-0.45,+0.27]
+structure (3-bar swings): against   456   53.7   45.8   +0.05   +0.08   [-0.05,+0.23]
+trend (200 EMA): agrees             298   57.7   48.7   +0.14   +0.16   [-0.01,+0.35]
+trend (200 EMA): against            498   51.6   43.2   -0.01   -0.04   [-0.19,+0.12]
+momentum AND structure5              37   56.8   48.6   +0.16   +0.13   [-0.19,+0.47]
+structure5 unclear                  332   55.7   49.4   +0.08   +0.10   [-0.07,+0.27]
+
+GRADE A/B                             n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+no 4H rule                         1359   50.6   40.3   +0.00   -0.03   [-0.12,+0.06]
+momentum: agrees                    518   49.8   39.0   -0.01   -0.07   [-0.19,+0.04]
+momentum: against                   841   51.0   41.1   +0.01   -0.00   [-0.11,+0.10]
+structure (5-bar swings): agrees    203   50.2   38.9   +0.00   -0.05   [-0.21,+0.12]
+structure (5-bar swings): against   653   48.2   37.8   -0.04   -0.06   [-0.18,+0.06]
+structure (3-bar swings): agrees     75   50.7   33.3   +0.03   -0.12   [-0.38,+0.16]
+structure (3-bar swings): against   842   49.5   39.7   -0.02   -0.04   [-0.15,+0.06]
+trend (200 EMA): agrees             378   56.3   45.5   +0.13   +0.15   [+0.01,+0.30]
+trend (200 EMA): against            981   48.3   38.3   -0.05   -0.10   [-0.19,-0.01]
+momentum AND structure5              53   43.4   35.8   -0.12   -0.13   [-0.38,+0.14]
+structure5 unclear                  503   53.7   44.1   +0.06   +0.01   [-0.11,+0.14]
+momentum minus structure5, r1: -0.024R, 95% range [-0.15,+0.10]
+momentum minus structure5, r2: +0.028R, 95% range [-0.13,+0.19]
+
+##### ENTRY ONLY AFTER A 15m TRIGGER (within 12h): 1360 trades, 2026-06-21 to 2026-12-15, later part from 2026-10-23
+
+ALL                                   n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+no 4H rule                         1360   45.2   38.4   -0.09   -0.12   [-0.22,-0.01]
+momentum: agrees                    829   42.6   37.4   -0.14   -0.16   [-0.29,-0.04]
+momentum: against                   531   49.3   39.9   -0.02   -0.05   [-0.17,+0.08]
+structure (5-bar swings): agrees    191   44.0   38.2   -0.10   -0.08   [-0.26,+0.11]
+structure (5-bar swings): against   629   42.8   35.8   -0.13   -0.18   [-0.29,-0.06]
+structure (3-bar swings): agrees     68   44.1   41.2   -0.14   -0.13   [-0.36,+0.14]
+structure (3-bar swings): against   906   44.6   36.9   -0.09   -0.13   [-0.24,-0.02]
+trend (200 EMA): agrees             403   52.4   43.7   +0.07   +0.06   [-0.07,+0.21]
+trend (200 EMA): against            957   42.2   36.2   -0.16   -0.19   [-0.31,-0.07]
+momentum AND structure5             100   39.0   36.0   -0.18   -0.20   [-0.41,+0.03]
+structure5 unclear                  540   48.5   41.5   -0.04   -0.06   [-0.18,+0.07]
+
+EARLIER 70%                           n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+no 4H rule                          979   47.3   39.9   -0.05   -0.09   [-0.18,+0.01]
+momentum: agrees                    582   46.2   41.1   -0.06   -0.09   [-0.19,+0.02]
+momentum: against                   397   48.9   38.3   -0.03   -0.08   [-0.23,+0.07]
+structure (5-bar swings): agrees    131   42.7   35.9   -0.13   -0.16   [-0.36,+0.07]
+structure (5-bar swings): against   485   45.6   38.4   -0.07   -0.12   [-0.23,+0.00]
+structure (3-bar swings): agrees     44   45.5   40.9   -0.06   -0.04   [-0.35,+0.31]
+structure (3-bar swings): against   667   47.2   38.8   -0.04   -0.08   [-0.20,+0.04]
+trend (200 EMA): agrees             287   49.1   39.0   +0.01   -0.07   [-0.22,+0.09]
+trend (200 EMA): against            692   46.5   40.3   -0.07   -0.09   [-0.21,+0.02]
+momentum AND structure5              61   37.7   34.4   -0.22   -0.30   [-0.51,-0.07]
+structure5 unclear                  363   51.2   43.5   +0.02   -0.01   [-0.15,+0.13]
+
+LATER 30%                             n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+no 4H rule                          381   39.9   34.4   -0.20   -0.20   [-0.40,+0.03]
+momentum: agrees                    247   34.0   28.7   -0.31   -0.33   [-0.57,-0.01]
+momentum: against                   134   50.7   44.8   +0.01   +0.05   [-0.17,+0.32]
+structure (5-bar swings): agrees     60   46.7   43.3   -0.02   +0.10   [-0.26,+0.50]
+structure (5-bar swings): against   144   33.3   27.1   -0.33   -0.38   [-0.57,-0.16]
+structure (3-bar swings): agrees     24  too few
+structure (3-bar swings): against   239   37.2   31.4   -0.25   -0.26   [-0.47,-0.04]
+trend (200 EMA): agrees             116   60.3   55.2   +0.22   +0.38   [+0.14,+0.65]
+trend (200 EMA): against            265   30.9   25.3   -0.38   -0.45   [-0.64,-0.22]
+momentum AND structure5              39   41.0   38.5   -0.12   -0.04   [-0.45,+0.53]
+structure5 unclear                  177   42.9   37.3   -0.15   -0.15   [-0.36,+0.09]
+
+LONGS                                 n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+no 4H rule                          804   41.7   34.0   -0.14   -0.19   [-0.33,-0.05]
+momentum: agrees                    490   37.1   31.2   -0.22   -0.27   [-0.43,-0.10]
+momentum: against                   314   48.7   38.2   -0.01   -0.07   [-0.23,+0.10]
+structure (5-bar swings): agrees     97   41.2   36.1   -0.13   -0.10   [-0.34,+0.18]
+structure (5-bar swings): against   404   41.1   32.4   -0.15   -0.23   [-0.38,-0.09]
+structure (3-bar swings): agrees     43   46.5   41.9   -0.12   -0.16   [-0.46,+0.14]
+structure (3-bar swings): against   541   42.3   33.6   -0.13   -0.20   [-0.34,-0.03]
+trend (200 EMA): agrees             192   50.5   39.1   +0.05   -0.02   [-0.19,+0.19]
+trend (200 EMA): against            612   38.9   32.4   -0.20   -0.25   [-0.40,-0.09]
+momentum AND structure5              57   36.8   35.1   -0.23   -0.24   [-0.49,+0.07]
+structure5 unclear                  303   42.6   35.3   -0.12   -0.16   [-0.35,+0.04]
+
+SHORTS                                n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+no 4H rule                          556   50.4   44.8   -0.02   -0.01   [-0.14,+0.13]
+momentum: agrees                    339   50.4   46.3   -0.01   +0.00   [-0.14,+0.15]
+momentum: against                   217   50.2   42.4   -0.03   -0.02   [-0.24,+0.19]
+structure (5-bar swings): agrees     94   46.8   40.4   -0.06   -0.06   [-0.33,+0.25]
+structure (5-bar swings): against   225   45.8   41.8   -0.10   -0.07   [-0.23,+0.09]
+structure (3-bar swings): agrees     25  too few
+structure (3-bar swings): against   365   47.9   41.6   -0.04   -0.03   [-0.17,+0.13]
+trend (200 EMA): agrees             211   54.0   47.9   +0.09   +0.13   [-0.08,+0.36]
+trend (200 EMA): against            345   48.1   42.9   -0.08   -0.09   [-0.24,+0.07]
+momentum AND structure5              43   41.9   37.2   -0.11   -0.14   [-0.47,+0.23]
+structure5 unclear                  237   56.1   49.4   +0.08   +0.08   [-0.08,+0.24]
+
+GRADE A/B                             n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+no 4H rule                          909   47.9   40.3   -0.05   -0.09   [-0.19,+0.00]
+momentum: agrees                    538   44.8   38.7   -0.12   -0.16   [-0.28,-0.04]
+momentum: against                   371   52.3   42.6   +0.04   +0.01   [-0.13,+0.15]
+structure (5-bar swings): agrees    116   48.3   43.1   -0.02   +0.05   [-0.17,+0.25]
+structure (5-bar swings): against   446   45.1   37.2   -0.10   -0.15   [-0.26,-0.02]
+structure (3-bar swings): agrees     38   50.0   44.7   -0.11   -0.10   [-0.44,+0.25]
+structure (3-bar swings): against   618   46.3   37.9   -0.07   -0.13   [-0.25,-0.01]
+trend (200 EMA): agrees             269   53.9   45.0   +0.09   +0.10   [-0.06,+0.26]
+trend (200 EMA): against            640   45.3   38.3   -0.11   -0.17   [-0.28,-0.05]
+momentum AND structure5              61   41.0   37.7   -0.18   -0.20   [-0.42,+0.05]
+structure5 unclear                  347   51.3   43.2   -0.00   -0.06   [-0.19,+0.06]
+momentum minus structure5, r1: -0.039R, 95% range [-0.17,+0.10]
+momentum minus structure5, r2: -0.080R, 95% range [-0.26,+0.09]
+
+=== 2. 1H divergence, 1H pattern break, or both (4H trend = close vs 4H 200 EMA at entry)
+##### 1H DIVERGENCE / PATTERN / BOTH: 2026-06-21 to 2026-12-15, later from 2026-10-23, 119 coins
+
+ANY TREND                             n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+divergence only                    2025   49.9   40.0   -0.01   -0.05   [-0.13,+0.03]   80.1/week
+any pattern break                 28284   48.9   40.5   -0.03   -0.03   [-0.08,+0.02]   1118.6/week
+BOTH                               1333   49.8   43.1   -0.00   -0.00   [-0.08,+0.08]   52.7/week
+  pat: diagonal line               6212   50.3   41.7   -0.01   -0.02   [-0.07,+0.04]
+  pat: double                      5856   47.8   42.5   -0.02   -0.03   [-0.10,+0.04]
+  pat: flag                         439   51.7   39.6   -0.01   -0.02   [-0.19,+0.15]
+  pat: head&shoulders              3955   48.5   38.5   -0.05   -0.04   [-0.11,+0.05]
+  pat: triangle                    6209   48.2   39.9   -0.05   -0.04   [-0.10,+0.02]
+  pat: wedge                       5613   49.3   39.0   -0.04   -0.03   [-0.09,+0.03]
+  both: diagonal line               491   51.9   45.2   +0.04   +0.03   [-0.08,+0.14]
+  both: double                      172   43.0   37.8   -0.12   -0.11   [-0.29,+0.08]
+  both: flag                          4  too few
+  both: head&shoulders              116   44.0   40.5   -0.12   -0.15   [-0.34,+0.03]
+  both: triangle                    158   48.7   46.2   -0.00   +0.10   [-0.07,+0.29]
+  both: wedge                       392   52.3   42.3   +0.03   +0.01   [-0.13,+0.15]
+
+WITH 4H TREND                         n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+divergence only                     560   56.1   46.2   +0.12   +0.14   [+0.01,+0.27]   22.1/week
+any pattern break                 13681   51.9   43.4   +0.03   +0.04   [-0.03,+0.12]   541.1/week
+BOTH                                419   55.1   48.2   +0.10   +0.15   [+0.01,+0.29]   16.6/week
+  pat: diagonal line               2656   53.7   44.5   +0.05   +0.05   [-0.04,+0.14]
+  pat: double                      3328   50.9   45.9   +0.04   +0.06   [-0.03,+0.14]
+  pat: flag                         240   52.1   41.2   -0.01   +0.00   [-0.19,+0.20]
+  pat: head&shoulders              2078   51.3   41.9   +0.01   +0.05   [-0.06,+0.15]
+  pat: triangle                    3228   51.2   42.3   +0.00   +0.02   [-0.06,+0.11]
+  pat: wedge                       2151   53.0   41.4   +0.03   +0.05   [-0.05,+0.14]
+  both: diagonal line               159   54.1   47.8   +0.08   +0.11   [-0.07,+0.30]
+  both: double                       69   56.5   49.3   +0.20   +0.26   [-0.01,+0.51]
+  both: flag                          2  too few
+  both: head&shoulders               34   47.1   44.1   -0.09   -0.07   [-0.37,+0.22]
+  both: triangle                     60   53.3   53.3   +0.02   +0.19   [-0.12,+0.51]
+  both: wedge                        95   60.0   46.3   +0.18   +0.19   [-0.07,+0.45]
+
+WITH 4H TREND, earlier                n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+divergence only                     389   55.0   43.7   +0.08   +0.07   [-0.07,+0.22]   15.4/week
+any pattern break                  9628   49.0   40.2   -0.03   -0.03   [-0.11,+0.05]   380.8/week
+BOTH                                294   53.1   44.9   +0.05   +0.06   [-0.09,+0.22]   11.6/week
+
+WITH 4H TREND, later                  n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+divergence only                     171   58.5   52.0   +0.19   +0.31   [+0.09,+0.52]   6.8/week
+any pattern break                  4053   58.9   50.8   +0.15   +0.22   [+0.05,+0.39]   160.3/week
+BOTH                                125   60.0   56.0   +0.21   +0.35   [+0.09,+0.62]   4.9/week
+
+AGAINST 4H TREND                      n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+divergence only                    1465   47.6   37.7   -0.06   -0.13   [-0.22,-0.03]   57.9/week
+any pattern break                 14603   46.0   37.7   -0.09   -0.10   [-0.16,-0.03]   577.5/week
+BOTH                                914   47.4   40.8   -0.05   -0.07   [-0.17,+0.03]   36.1/week
+
+BOTH: pattern break minus divergence, hours: {'count': 1333.0, 'mean': 5.6, 'std': 6.7, 'min': -13.0, '25%': 0.0, '50%': 3.0, '75%': 10.0, 'max': 24.0}
+pattern first 125 same candle 246 divergence first 962
+
+=== 3. 15m MACD at entry: already on side / almost (gap shrank two candles running, crosses within 3 at that pace) / against
+
+DIVERGENCE, with 4H trend             n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+enter at once, ignore 15m           560   56.1   46.2   +0.12   +0.14   [+0.02,+0.27]
+15m already on side: enter          538   55.8   46.5   +0.11   +0.14   [+0.02,+0.27]
+15m almost: enter                     3  too few
+15m against: enter anyway            19  too few
+15m against: wait for it, enter      17  too few
+YOUR RULE (now, or wait)            558   55.9   46.4   +0.11   +0.14   [+0.02,+0.28]   no entry: 2
+
+DIVERGENCE, with trend, earlier       n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+enter at once, ignore 15m           389   55.0   43.7   +0.08   +0.07   [-0.08,+0.20]
+15m already on side: enter          371   54.4   43.7   +0.07   +0.06   [-0.09,+0.21]
+15m almost: enter                     2  too few
+15m against: enter anyway            16  too few
+15m against: wait for it, enter      14  too few
+YOUR RULE (now, or wait)            387   54.8   43.9   +0.08   +0.07   [-0.08,+0.22]   no entry: 2
+
+DIVERGENCE, with trend, later         n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+enter at once, ignore 15m           171   58.5   52.0   +0.19   +0.31   [+0.09,+0.54]
+15m already on side: enter          167   58.7   52.7   +0.20   +0.32   [+0.10,+0.55]
+15m almost: enter                     1  too few
+15m against: enter anyway             3  too few
+15m against: wait for it, enter       3  too few
+YOUR RULE (now, or wait)            171   58.5   52.0   +0.19   +0.31   [+0.10,+0.53]   no entry: 0
+
+DIVERGENCE, any trend                 n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+enter at once, ignore 15m          2025   49.9   40.0   -0.01   -0.05   [-0.14,+0.04]
+15m already on side: enter         1960   49.8   40.2   -0.01   -0.05   [-0.14,+0.03]
+15m almost: enter                    17  too few
+15m against: enter anyway            48   58.3   39.6   +0.11   -0.00   [-0.31,+0.33]
+15m against: wait for it, enter      43   58.1   37.2   +0.11   -0.12   [-0.42,+0.21]
+YOUR RULE (now, or wait)           2020   49.9   40.0   -0.01   -0.05   [-0.14,+0.03]   no entry: 5
+
+PATTERN BREAK, with 4H trend          n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+enter at once, ignore 15m         13681   51.9   43.4   +0.03   +0.04   [-0.03,+0.12]
+15m already on side: enter        12309   51.6   43.1   +0.02   +0.04   [-0.04,+0.11]
+15m almost: enter                   337   59.1   49.0   +0.14   +0.20   [+0.03,+0.35]
+15m against: enter anyway          1035   53.9   44.3   +0.05   +0.08   [-0.03,+0.20]
+15m against: wait for it, enter     950   53.9   44.6   +0.07   +0.10   [-0.01,+0.22]
+YOUR RULE (now, or wait)          13596   51.9   43.4   +0.03   +0.04   [-0.03,+0.12]   no entry: 85
+
+PATTERN BREAK, with trend, earlier    n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+enter at once, ignore 15m          9628   49.0   40.2   -0.03   -0.03   [-0.11,+0.05]
+15m already on side: enter         8644   48.7   40.1   -0.03   -0.04   [-0.11,+0.04]
+15m almost: enter                   234   57.7   45.3   +0.10   +0.13   [-0.07,+0.33]
+15m against: enter anyway           750   50.1   39.7   -0.01   +0.00   [-0.12,+0.12]
+15m against: wait for it, enter     688   49.6   40.3   -0.00   +0.01   [-0.12,+0.14]
+YOUR RULE (now, or wait)           9566   49.0   40.3   -0.03   -0.03   [-0.11,+0.05]   no entry: 62
+
+PATTERN BREAK, with trend, later      n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+enter at once, ignore 15m          4053   58.9   50.8   +0.15   +0.22   [+0.05,+0.39]
+15m already on side: enter         3665   58.4   50.2   +0.15   +0.21   [+0.04,+0.39]
+15m almost: enter                   103   62.1   57.3   +0.22   +0.36   [+0.12,+0.56]
+15m against: enter anyway           285   63.9   56.1   +0.20   +0.29   [+0.08,+0.50]
+15m against: wait for it, enter     262   65.3   56.1   +0.25   +0.34   [+0.10,+0.57]
+YOUR RULE (now, or wait)           4030   59.0   50.8   +0.16   +0.22   [+0.05,+0.38]   no entry: 23
+
+PATTERN BREAK, any trend              n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+enter at once, ignore 15m         28284   48.9   40.5   -0.03   -0.03   [-0.08,+0.02]
+15m already on side: enter        25471   48.7   40.4   -0.04   -0.03   [-0.08,+0.02]
+15m almost: enter                   658   55.0   44.1   +0.06   +0.05   [-0.07,+0.16]
+15m against: enter anyway          2155   49.2   39.6   -0.04   -0.04   [-0.12,+0.03]
+15m against: wait for it, enter    1975   49.2   39.7   -0.02   -0.03   [-0.11,+0.04]
+YOUR RULE (now, or wait)          28104   48.9   40.5   -0.03   -0.03   [-0.08,+0.02]   no entry: 180
+
+BOTH, with 4H trend                   n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+enter at once, ignore 15m           419   55.1   48.2   +0.10   +0.15   [+0.01,+0.29]
+15m already on side: enter          382   55.0   48.4   +0.10   +0.16   [+0.01,+0.30]
+15m almost: enter                    10  too few
+15m against: enter anyway            27  too few
+15m against: wait for it, enter      25  too few
+YOUR RULE (now, or wait)            417   55.2   48.4   +0.10   +0.15   [+0.01,+0.29]   no entry: 2
+
+BOTH, with trend, earlier             n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+enter at once, ignore 15m           294   53.1   44.9   +0.05   +0.06   [-0.09,+0.21]
+15m already on side: enter          265   53.6   45.7   +0.07   +0.08   [-0.07,+0.25]
+15m almost: enter                     7  too few
+15m against: enter anyway            22  too few
+15m against: wait for it, enter      20  too few
+YOUR RULE (now, or wait)            292   53.1   45.2   +0.05   +0.06   [-0.09,+0.23]   no entry: 2
+
+BOTH, with trend, later               n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+enter at once, ignore 15m           125   60.0   56.0   +0.21   +0.35   [+0.08,+0.63]
+15m already on side: enter          117   58.1   54.7   +0.18   +0.34   [+0.05,+0.63]
+15m almost: enter                     3  too few
+15m against: enter anyway             5  too few
+15m against: wait for it, enter       5  too few
+YOUR RULE (now, or wait)            125   60.0   56.0   +0.21   +0.35   [+0.08,+0.63]   no entry: 0
+
+BOTH, any trend                       n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+enter at once, ignore 15m          1333   49.8   43.1   -0.00   -0.00   [-0.08,+0.08]
+15m already on side: enter         1218   50.3   43.8   +0.01   +0.02   [-0.07,+0.10]
+15m almost: enter                    29  too few
+15m against: enter anyway            86   40.7   32.6   -0.20   -0.29   [-0.48,-0.08]
+15m against: wait for it, enter      82   40.2   34.1   -0.21   -0.26   [-0.47,-0.04]
+YOUR RULE (now, or wait)           1329   49.8   43.3   -0.00   -0.00   [-0.09,+0.09]   no entry: 4
+
+=== 4. Looking 2h / 4h / 8h after the signal, setup still live: does the 15m MACD state then matter?
+
+DIVERGENCE trend, 2/4/8h pooled       n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+15m already on side                 738   53.7   45.7   +0.08   +0.09   [-0.04,+0.23]
+15m almost                          100   54.0   42.0   +0.08   +0.10   [-0.14,+0.36]
+15m against                         768   54.9   44.3   +0.11   +0.12   [-0.03,+0.27]
+
+DIVERGENCE trend, earlier             n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+15m already on side                 517   50.7   42.0   +0.02   -0.01   [-0.16,+0.14]
+15m almost                           73   58.9   43.8   +0.17   +0.13   [-0.17,+0.42]
+15m against                         523   50.9   38.8   +0.03   -0.04   [-0.18,+0.10]
+
+DIVERGENCE trend, later               n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+15m already on side                 221   60.6   54.3   +0.21   +0.33   [+0.08,+0.58]
+15m almost                           27  too few
+15m against                         245   63.7   55.9   +0.28   +0.45   [+0.19,+0.67]
+
+DIVERGENCE trend, 2h                  n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+15m already on side                 393   55.2   45.8   +0.11   +0.12   [-0.03,+0.27]
+15m almost                           10  too few
+15m against                         172   57.0   44.8   +0.12   +0.14   [-0.07,+0.35]
+
+DIVERGENCE trend, 4h                  n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+15m already on side                 182   51.6   46.2   +0.08   +0.11   [-0.08,+0.32]
+15m almost                           29  too few
+15m against                         342   54.4   42.7   +0.11   +0.08   [-0.09,+0.26]
+
+DIVERGENCE trend, 8h                  n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+15m already on side                 163   52.1   44.8   -0.01   -0.00   [-0.22,+0.20]
+15m almost                           61   59.0   42.6   +0.20   +0.09   [-0.19,+0.38]
+15m against                         254   54.3   46.1   +0.11   +0.15   [-0.05,+0.34]
+
+DIVERGENCE any trend, pooled          n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+15m already on side                2441   47.1   40.3   -0.06   -0.08   [-0.17,+0.01]
+15m almost                          289   54.0   42.2   +0.04   +0.01   [-0.15,+0.16]
+15m against                        2451   48.9   39.1   -0.04   -0.06   [-0.15,+0.04]
+
+PATTERN trend, 2/4/8h pooled          n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+15m already on side               14347   51.4   44.2   +0.02   +0.03   [-0.05,+0.11]
+15m almost                         2375   50.4   42.7   -0.01   +0.02   [-0.07,+0.12]
+15m against                       19639   52.2   44.3   +0.03   +0.06   [-0.01,+0.13]
+
+PATTERN trend, earlier                n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+15m already on side               10083   48.6   41.5   -0.03   -0.04   [-0.11,+0.05]
+15m almost                         1657   47.9   40.1   -0.06   -0.05   [-0.14,+0.04]
+15m against                       14137   49.6   41.6   -0.02   -0.01   [-0.08,+0.05]
+
+PATTERN trend, later                  n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+15m already on side                4264   57.9   50.8   +0.15   +0.20   [+0.03,+0.36]
+15m almost                          718   56.0   48.7   +0.12   +0.19   [-0.03,+0.43]
+15m against                        5502   58.9   51.5   +0.16   +0.25   [+0.08,+0.41]
+
+PATTERN trend, 2h                     n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+15m already on side                7208   51.0   44.0   +0.02   +0.03   [-0.05,+0.11]
+15m almost                          327   51.7   43.7   +0.02   +0.05   [-0.12,+0.21]
+15m against                        5921   51.6   42.7   +0.01   +0.05   [-0.03,+0.13]
+
+PATTERN trend, 4h                     n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+15m already on side                3447   52.9   45.4   +0.06   +0.06   [-0.03,+0.16]
+15m almost                         1033   52.0   45.2   +0.02   +0.09   [-0.03,+0.21]
+15m against                        7977   51.7   43.9   +0.02   +0.04   [-0.03,+0.12]
+
+PATTERN trend, 8h                     n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+15m already on side                3692   50.7   43.6   +0.00   +0.01   [-0.08,+0.09]
+15m almost                         1015   48.3   39.9   -0.04   -0.05   [-0.15,+0.06]
+15m against                        5741   53.5   46.6   +0.06   +0.10   [+0.02,+0.18]
+
+PATTERN any trend, pooled             n  win1R  win2R   avg1R   avg2R   95% range of avg2R
+15m already on side               27674   48.7   41.9   -0.03   -0.03   [-0.08,+0.03]
+15m almost                         4670   48.0   39.3   -0.05   -0.05   [-0.12,+0.02]
+15m against                       38675   48.7   40.2   -0.04   -0.04   [-0.09,+0.01]
+
+=== 5. How often 'almost' on 15m really crosses (all 15m candles, 119 coins)
+2 candles away                       n   289734  crossed within 2: 61%  within 4: 75%
+2 away + gap shrank twice running    n   227631  crossed within 2: 62%  within 4: 76%
+3 away + gap shrank twice (old)      n   308288  crossed within 2: 52%  within 4: 70%
+any candle on the wrong side         n  2076080  crossed within 2: 15%  within 4: 29%
+
+=== 6. 1H divergence stop: at B (today) vs the most recent 1H swing high (low for longs) since B, beyond the entry, + 0.25 ATR; B when there is none
+
+WITH 4H TREND                         n  win1R  win2R   avg1R   avg2R   95% range of avg2R   stop %
+B (today)                           560   56.1   46.2   +0.12   +0.14   [+0.02,+0.27]    5.44% avg, 3.93% median
+swing 3/3                           560   55.2   44.6   +0.09   +0.11   [-0.02,+0.24]    5.06% avg, 3.80% median
+swing 2/2                           560   55.5   43.8   +0.09   +0.08   [-0.03,+0.22]    4.80% avg, 3.62% median
+  swing 3/3 moved: 17% of trades
+  swing 2/2 moved: 32% of trades
+
+with trend, earlier                   n  win1R  win2R   avg1R   avg2R   95% range of avg2R   stop %
+B (today)                           389   55.0   43.7   +0.08   +0.07   [-0.08,+0.21]    4.89% avg, 3.57% median
+swing 3/3                           389   54.2   41.9   +0.06   +0.02   [-0.12,+0.17]    4.54% avg, 3.42% median
+swing 2/2                           389   55.0   41.1   +0.07   -0.00   [-0.14,+0.14]    4.24% avg, 3.10% median
+  swing 3/3 moved: 16% of trades
+  swing 2/2 moved: 34% of trades
+
+with trend, later                     n  win1R  win2R   avg1R   avg2R   95% range of avg2R   stop %
+B (today)                           171   58.5   52.0   +0.19   +0.31   [+0.09,+0.55]    6.68% avg, 5.23% median
+swing 3/3                           171   57.3   50.9   +0.17   +0.30   [+0.07,+0.53]    6.23% avg, 5.07% median
+swing 2/2                           171   56.7   49.7   +0.15   +0.28   [+0.05,+0.51]    6.07% avg, 4.84% median
+  swing 3/3 moved: 18% of trades
+  swing 2/2 moved: 28% of trades
+
+ANY TREND                             n  win1R  win2R   avg1R   avg2R   95% range of avg2R   stop %
+B (today)                          2025   49.9   40.0   -0.01   -0.05   [-0.14,+0.04]    5.33% avg, 4.00% median
+swing 3/3                          2025   49.8   39.2   -0.02   -0.07   [-0.15,+0.01]    5.07% avg, 3.85% median
+swing 2/2                          2025   49.5   38.1   -0.03   -0.08   [-0.16,-0.00]    4.79% avg, 3.65% median
+  swing 3/3 moved: 16% of trades
+  swing 2/2 moved: 32% of trades

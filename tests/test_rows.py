@@ -361,7 +361,7 @@ M15 = {"bullish": "on", "bearish": "against"}
 
 
 def row_with(tf, side, verdict):
-    return {"side": side, "signals": {tf: {}}, "entry": {"verdict": verdict}}
+    return {"side": side, "signals": {tf: {}}, "entry": {"verdict": verdict}, "verdicts": {tf: {"verdict": verdict}}}
 
 
 class WatchRows(unittest.TestCase):
@@ -379,6 +379,13 @@ class WatchRows(unittest.TestCase):
         self.assertEqual(len(m.watch_rows([pat()], [row_with("1h", "bullish", "skip")], 1, M15, COMMON)), 1)
         self.assertEqual(len(m.watch_rows([pat()], [row_with("4h", "bullish", "wait")], 1, M15, COMMON)), 1)
 
+    def test_a_merged_row_is_judged_by_its_1h_verdict_not_the_best_one(self):
+        merged = {"side": "bullish", "signals": {"4h": {}, "1h": {}}, "entry": {"verdict": "wait"},
+                  "verdicts": {"4h": {"verdict": "wait"}, "1h": {"verdict": "skip"}}}
+        self.assertEqual(len(m.watch_rows([pat()], [merged], 1, M15, COMMON)), 1)
+        merged["verdicts"]["1h"]["verdict"] = "wait"
+        self.assertEqual(m.watch_rows([pat()], [merged], 1, M15, COMMON), [])
+
     def test_unknown_trend_makes_no_watch_rows(self):
         self.assertEqual(m.watch_rows([pat()], [], None, M15, COMMON), [])
 
@@ -391,8 +398,8 @@ class WatchRows(unittest.TestCase):
         self.assertEqual(e["short"], "Watch. Bull flag broke up.")
         self.assertIsNone(e["level"])
         self.assertTrue(e["reason"].startswith("Watch. 1H Bull flag broke up at Nov 15, "))
-        self.assertTrue(e["reason"].endswith("PHT, with the 4H trend. Context only: no entry, stop or target. "
-                                             "15m MACD: on your side.") or "15m MACD: on your side." in e["reason"])
+        self.assertTrue(e["reason"].endswith(" PHT, with the 4H trend. Context only: no entry, stop or target. "
+                                             "15m MACD: on your side."))
         bear = m.watch_rows([pat(side="bearish")], [], -1, {"bearish": None}, COMMON)[0]["entry"]
         self.assertIn("broke down", bear["short"])
         self.assertIn("15m MACD: not checked.", bear["reason"])

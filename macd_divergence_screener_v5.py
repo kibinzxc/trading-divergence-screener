@@ -2510,7 +2510,7 @@ def watch_rows(pats, rows, trend, m15, common):
     for side in ("bullish", "bearish"):
         if side != ("bullish" if trend > 0 else "bearish"):
             continue
-        if any(r["side"] == side and "1h" in r["signals"] and r["entry"]["verdict"] in ("enter", "wait")
+        if any(r["side"] == side and "1h" in r["signals"] and r["verdicts"]["1h"]["verdict"] in ("enter", "wait")
                for r in rows):
             continue
         mine = [p for p in pats if p["tf"] == "1h" and p["state"] == "broke out" and p["side"] == side]

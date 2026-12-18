@@ -154,6 +154,7 @@ TF_CFG = {
     "1h": {"label": "1H", "minutes": 60,  "bars": 500, "fresh_h": 12,
            "htf_minutes": 240, "ltf": "15m", "ltf_minutes": 15},
 }
+M15_ALMOST_BARS = 3   # 15m MACD "almost": the gap to its signal line closes within this many candles at its current pace
 LTF15_WINDOW_H = 8    # a 4H signal's 15m trigger must close within this many hours of the 4H close
 MAX_SIGNAL_AGE_H = 72  # the live scan does not list a signal whose signal bar closed longer ago than this
 OI_H_POINTS = 200      # hourly open-interest history per pair: covers wave B of any listed signal (Bybit's cap)
@@ -1167,6 +1168,38 @@ def htf_agrees(htf, close_ts, htf_minutes, side):
     if len(m) < 2:
         return None
     return bool(m.iloc[-1] > m.iloc[-2]) if side == "bullish" else bool(m.iloc[-1] < m.iloc[-2])
+
+
+def trend4h(df4, at_ms):
+    """+1 / -1: the last 4H candle completed by at_ms closed above / below its
+    200 EMA. None without a frame, MIN_HISTORY completed bars, or an EMA."""
+    if df4 is None:
+        return None
+    d = df4.loc[:pd.Timestamp(at_ms, unit="ms") - pd.Timedelta(hours=4)]
+    if len(d) < MIN_HISTORY or pd.isna(d["ema200"].iloc[-1]):
+        return None
+    return 1 if d["close"].iloc[-1] > d["ema200"].iloc[-1] else -1
+
+
+def m15_state(df15, side):
+    """15m MACD vs its signal line on the side: "on", "almost" (gap shrinking
+    every candle and closing within M15_ALMOST_BARS at the last pace) or
+    "against". None without 3 rows."""
+    if df15 is None or len(df15) < 3:
+        return None
+    k = 1 if side == "bullish" else -1
+    g = (k * (df15["macd"] - df15["signal"])).iloc[-3:].tolist()
+    if g[2] > 0:
+        return "on"
+    if g[0] < g[1] < g[2] and -g[2] <= M15_ALMOST_BARS * (g[2] - g[1]):
+        return "almost"
+    return "against"
+
+
+def entry_context(sig, df4, df15, at_ms):
+    sig["trend4h"] = trend4h(df4, at_ms)
+    sig["m15"] = m15_state(df15, sig["side"])
+    return sig
 
 
 def ltf_trigger(ltf, side, since_ts, from_ts, ltf_minutes):

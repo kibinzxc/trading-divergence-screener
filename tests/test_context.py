@@ -224,5 +224,54 @@ class GradeSignals(unittest.TestCase):
         self.assertTrue(m.entry_verdict(s)["reason"].startswith("Yes (early)"))
 
 
+class TrendAndM15(unittest.TestCase):
+    @staticmethod
+    def f4(n=310):
+        idx = pd.date_range("2026-01-01", periods=n, freq="4h")
+        return pd.DataFrame({"close": 110.0, "ema200": 100.0}, index=idx)
+
+    def test_trend_reads_only_completed_4h_candles(self):
+        d = self.f4()
+        d.iloc[-1, d.columns.get_loc("close")] = 90.0      # forming at at_ms
+        at = d.index[-1] + pd.Timedelta(minutes=1)
+        r = m.trend4h(d, int(at.value // 10**6))
+        self.assertEqual(r, 1)
+        self.assertIs(type(r), int)
+        d.iloc[-2, d.columns.get_loc("close")] = 90.0
+        self.assertEqual(m.trend4h(d, int(at.value // 10**6)), -1)
+
+    def test_trend_is_none_on_a_short_frame_or_no_frame(self):
+        d = self.f4(100)
+        self.assertIsNone(m.trend4h(d, int(d.index[-1].value // 10**6) + 10**9))
+        self.assertIsNone(m.trend4h(None, 0))
+        d = self.f4()
+        d.iloc[-1, d.columns.get_loc("ema200")] = np.nan
+        self.assertIsNone(m.trend4h(d, int((d.index[-1] + pd.Timedelta(hours=4)).value // 10**6)))
+
+    @staticmethod
+    def f15(gaps):
+        return pd.DataFrame({"macd": gaps, "signal": [0.0] * 3})
+
+    def test_m15_on_side_almost_and_against(self):
+        for gaps, want in [([-10, -8, -6], "almost"), ([-10, -8.5, -7], "against"),
+                           ([-5, -4, 1], "on"), ([-3, -4, -2], "against")]:
+            self.assertEqual(m.m15_state(self.f15(gaps), "bullish"), want, gaps)
+
+    def test_m15_short_side_is_the_mirror(self):
+        for gaps, want in [([10, 8, 6], "almost"), ([10, 8.5, 7], "against"),
+                           ([5, 4, -1], "on"), ([3, 4, 2], "against")]:
+            self.assertEqual(m.m15_state(self.f15(gaps), "bearish"), want, gaps)
+
+    def test_m15_is_none_without_a_frame(self):
+        self.assertIsNone(m.m15_state(None, "bullish"))
+        self.assertIsNone(m.m15_state(self.f15([1, 2, 3]).iloc[:2], "bullish"))
+
+    def test_entry_context_sets_both_keys(self):
+        d = self.f4()
+        at = int((d.index[-1] + pd.Timedelta(hours=4)).value // 10**6)
+        s = m.entry_context({"side": "bullish"}, d, self.f15([-10, -8, -6]), at)
+        self.assertEqual((s["trend4h"], s["m15"]), (1, "almost"))
+
+
 if __name__ == "__main__":
     unittest.main()

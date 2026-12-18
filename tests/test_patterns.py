@@ -439,13 +439,19 @@ class Doubles(Reversal, unittest.TestCase):
     def test_a_higher_low_before_the_break_keeps_the_double(self):
         # rally, a higher low at 58 (confirmed at 63), then a break at 64. Neither 103 nor 101 is level
         # with the second low (equal lows are within 0.3 ATR), so the pair (15, 45) holds through its break
-        for low in (103, 101):
+        # 100.4 makes a level higher low (100.2 against 100.1): a pair (45, 58) of its own, but the older pair keeps its place
+        for low in (103, 101, 100.4):
             for f, sub in ((lambda x: x, "BOTTOM"), (mirror, "TOP")):
-                df = zigzag_df(f(DOUBLE_BOTTOM + [(52, 105.5), (58, low), (64, 107)]))
+                df = zigzag_df(f(DOUBLE_BOTTOM[:-1] + [(52, 105.5), (58, low), (64, 107)]))
                 ours = lambda i: [p for p in m.detect_patterns(df.iloc[:i + 1]) if p["kind"] == "double" and p["sub"] == sub]
                 for i in range(50, 64):
                     self.assertEqual([p["anchors"] for p in ours(i)], [(15, 45)], (low, sub, i))
                 self.assertEqual([(p["state"], p["anchors"], p["now"]) for p in ours(64)], [("broke out", (15, 45), {"break_bar": 64})])
+
+    def test_a_break_more_than_30_candles_after_the_second_low_does_not_count(self):
+        pts = DOUBLE_BOTTOM[:-1] + [(55, 104), (70, 103), (80, 104), (84, 107)]     # breaks at 84, 39 after the second low
+        for f in (lambda x: x, mirror):
+            self.assertNotIn("double", [k for k, _, _ in kinds(zigzag_df(f(pts)))])
 
     def test_a_double_must_break_within_30_candles_of_its_second_low(self):
         # level lows at 15 and 45, then price drifts under the neckline until candle 85 (40 after the second low)

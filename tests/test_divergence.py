@@ -10,7 +10,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import macd_divergence_screener_v5 as m  # noqa: E402
-from tests.helpers import LONG, wave_df  # noqa: E402
+from tests.helpers import LONG, W, wave_df, zigzag_df  # noqa: E402
 
 RULES = m.STRICTNESS["balanced"]
 
@@ -43,6 +43,47 @@ class Config(unittest.TestCase):
     def test_the_pivot_detector_is_gone(self):
         for name in ("detect_divergences", "swing_pivots", "setup_score", "PIVOT_SYNC"):
             self.assertFalse(hasattr(m, name), name)
+
+
+class SwingStop(unittest.TestCase):
+    def swing(self, pts, b, side="bearish", entry=103, signal_bar=36):
+        return m.recent_swing(zigzag_df(pts, "1h"), b, signal_bar, side, entry)
+
+    def test_recent_swing_high_after_b_and_above_entry_wins(self):
+        pts = [(0, 100), (20, 110), (26, 100), (30, 106), (34, 100), (40, 100)]
+        self.assertEqual(self.swing(pts, 20), 30)
+
+    def test_swing_confirmed_after_the_signal_bar_is_ignored(self):
+        pts = [(0, 100), (21, 100), (26, 100), (34, 106), (40, 100)]     # swing at 34, confirmed at 37
+        self.assertIsNone(self.swing(pts, 21))
+
+    def test_swing_on_the_wrong_side_of_the_entry_is_ignored(self):
+        pts = [(0, 100), (26, 98), (30, 102), (34, 98), (40, 98)]        # swing high 102.2 < entry 103
+        self.assertIsNone(self.swing(pts, 21))
+
+    def test_the_long_side_is_the_mirror(self):
+        pts = [(0, 100), (20, 90), (26, 100), (30, 94), (34, 100), (40, 100)]
+        self.assertEqual(self.swing(pts, 20, "bullish", 97), 30)
+
+    def frame(self, dip):
+        lobes = W[:3] + [(20, 1.0, 8), (8, 1, 0)]       # trough B 32..51, price low near bar 42, signal bar 52
+        df = wave_df(lobes)
+        if dip:                                          # a 3/3 swing low at bar 47, ATR 2 there
+            df.iloc[43:52, df.columns.get_loc("low")] = [97, 97, 97, 97, 94, 97, 97, 97, 97]
+            df.iloc[47, df.columns.get_loc("atr")] = 2.0
+        d = m.detect_wave_divergence(df, "bullish", RULES)
+        self.assertEqual(len(d), 1)
+        return df, d[0]
+
+    def test_mk_uses_the_swing_on_1h_and_b_on_4h(self):
+        df, d = self.frame(True)
+        self.assertLess(d["b_p"], 47)
+        self.assertEqual(m._mk(df, d, m.TF_CFG["1h"])["stop_price"], m.px(94.0 - 0.25 * 2.0))
+        self.assertEqual(m._mk(df, d, m.TF_CFG["4h"])["stop_price"], m.px(d["b_price"] - 0.25))
+
+    def test_no_swing_keeps_b(self):
+        df, d = self.frame(False)
+        self.assertEqual(m._mk(df, d, m.TF_CFG["1h"])["stop_price"], m.px(d["b_price"] - 0.25))
 
 
 class SignalsForTf(unittest.TestCase):

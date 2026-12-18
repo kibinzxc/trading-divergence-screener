@@ -141,6 +141,7 @@ BUMP_MIN    = 0.25     # height of the middle of the W, as a share of the leg's 
 PRICE_TAIL  = 2        # a wave's price extreme may print up to 2 bars after the wave ends
 MAX_BUMPS   = 1        # 2 = the spec's extended mode (off by default)
 STOP_ATR       = 0.25   # the stop sits this many ATR beyond price extreme B
+STOP_SWING     = 3      # candles each side of a 1H swing the stop may sit beyond
 OI_AGAINST_PCT = 5.0    # OI rising more than this into B, against the signal, costs points
 GRADE_A, GRADE_B = 70, 55
 
@@ -913,6 +914,17 @@ def px(v):
 
 
 # ── Build a signal record ──────────────────────────────────────────────────────
+def recent_swing(df, b, signal_bar, side, entry):
+    """Bar of the latest swing (STOP_SWING candles each side) from B on, confirmed by the signal bar
+    and beyond `entry` (above it for bearish, below for bullish); None if there is none."""
+    bull = side == "bullish"
+    col = df["low" if bull else "high"].values
+    highs, lows = find_pivots(col, STOP_SWING, STOP_SWING)
+    ok = [p for p in (lows if bull else highs)
+          if b <= p and p + STOP_SWING <= signal_bar and (col[p] < entry if bull else col[p] > entry)]
+    return ok[-1] if ok else None
+
+
 def _mk(df, d, cfg, forming=False):
     """Signal record for one detect_wave_divergence() hit `d` on frame `df`.
 
@@ -924,7 +936,15 @@ def _mk(df, d, cfg, forming=False):
     atrb = float(df["atr"].iloc[bp])
     if not atrb > 0:
         atrb = sp * 0.01
-    stop = px(d["b_price"] - STOP_ATR * atrb) if bull else px(d["b_price"] + STOP_ATR * atrb)
+    ext = d["b_price"]
+    if cfg is TF_CFG["1h"]:         # a 1H stop sits beyond the most recent 1H swing since B, B if none
+        sw = recent_swing(df, bp, sb, side, sp)
+        if sw is not None:
+            ext = float(df["low" if bull else "high"].iloc[sw])
+            atrb = float(df["atr"].iloc[sw])
+            if not atrb > 0:
+                atrb = sp * 0.01
+    stop = px(ext - STOP_ATR * atrb) if bull else px(ext + STOP_ATR * atrb)
     macd = df["macd"].values
     after = macd[sb + 1:]
     zero_cross = bool(len(after) and ((macd[sb] <= 0 and after.max() > 0) if bull

@@ -16,8 +16,9 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import macd_divergence_screener_v5 as m  # noqa: E402
-from tests.helpers import (CLUSTER, FLAG, FLAG_BREAK, LATE_ANCHOR, RESIST, RESIST_BREAK, SUPPORT, TRIANGLE,  # noqa: E402
-                           flag_volume, zigzag_df)
+from tests.helpers import (CLUSTER, DOUBLE_BOTTOM, DOUBLE_BOTTOM_BREAK, DOUBLE_BOTTOM_GONE, FLAG,  # noqa: E402
+                           FLAG_BREAK, INV_HS, INV_HS_BREAK, INV_HS_GONE, LATE_ANCHOR, RESIST, RESIST_BREAK,
+                           SUPPORT, TRIANGLE, WEDGE, WEDGE_BREAK, WEDGE_GONE, flag_volume, mirror, zigzag_df)
 
 
 class Lines(unittest.TestCase):
@@ -139,13 +140,14 @@ class Diagonals(unittest.TestCase):
         # breaks the line (101.9 at 71) at 71, then closes back under it: 101.0 under 101.6, 99.0 under 101.3
         for pts in (RESIST + [(71, 103), (73, 99)], [(b, 200 - p) for b, p in RESIST + [(71, 103), (73, 99)]]):
             df = zigzag_df(pts)
-            self.assertEqual([s for _, _, s in kinds(df.iloc[:72])], ["broke out"])
+            lines = lambda df: [s for k, _, s in kinds(df) if k in ("resistance", "support")]   # RESIST is a wedge too
+            self.assertEqual(lines(df.iloc[:72]), ["broke out"])
             for i in (72, 73):
-                self.assertEqual(kinds(df.iloc[:i + 1]), [], i)                 # not broke out, not at the line
+                self.assertEqual(lines(df.iloc[:i + 1]), [], i)                 # not broke out, not at the line
 
     def test_a_break_that_holds_two_candles_is_still_reported(self):
         for pts in (RESIST + [(71, 103), (73, 103.5)], [(b, 200 - p) for b, p in RESIST + [(71, 103), (73, 103.5)]]):
-            self.assertEqual([s for _, _, s in kinds(zigzag_df(pts))], ["broke out"])
+            self.assertEqual([s for k, _, s in kinds(zigzag_df(pts)) if k in ("resistance", "support")], ["broke out"])
 
     def drawn_from_first_touch(self, df, p):
         a, b = p["anchors"]
@@ -352,8 +354,149 @@ class Flags(unittest.TestCase):
         self.assertEqual({k for k, _, _ in kinds(flag_df(FLAG))}, {"flag"})
         # the triangle's top line (3 touches, 40 candles) is also a falling resistance, 1.2 ATR over the close
         self.assertEqual(set(kinds(zigzag_df(TRIANGLE))), {("triangle", None, "forming"), ("resistance", "bearish", "near the line")})
-        self.assertEqual({k for k, _, _ in kinds(zigzag_df(RESIST))}, {"resistance"})
+        self.assertEqual({k for k, _, _ in kinds(zigzag_df(RESIST))}, {"resistance", "wedge"})     # its lows fall slower: a falling wedge
         self.assertEqual({k for k, _, _ in kinds(zigzag_df(SUPPORT))}, {"support"})
+
+
+class Reversal:
+    """Shared checks for a reversal fixture and its mirror: FORMING / BREAK / GONE point lists,
+    KIND, SUBS (bullish form, mirror), the bars of the touches."""
+
+    def frames(self):
+        for flip, sub, side in ((False, self.SUBS[0], "bullish"), (True, self.SUBS[1], "bearish")):
+            f = mirror if flip else (lambda pts: pts)
+            yield f, sub, side
+
+    def test_forming(self):
+        for f, sub, side in self.frames():
+            df = zigzag_df(f(self.FORMING))
+            p = one(df, self.KIND)
+            self.assertEqual((p["sub"], p["side"], p["state"]), (sub, side, "forming"), sub)
+            self.assertEqual([b for b, _ in p["touches"]], self.TOUCHES, sub)
+            self.assertEqual(len(p["lines"]), self.N_LINES)
+            self.assertEqual(p["lines"][0][2], len(df) - 1)                      # drawn to the last candle
+            self.assertEqual((p["captured_bar"], p["pole"]), (len(df) - 1, None))
+            close = df["close"].iloc[-1]
+            self.assertGreater((1 if side == "bullish" else -1) * (close - p["stop_ref"]), 0.5 - 1e-9)
+
+    def test_broke_out(self):
+        for f, sub, side in self.frames():
+            df = zigzag_df(f(self.BREAK))
+            p = one(df, self.KIND)
+            self.assertEqual((p["sub"], p["side"], p["state"], p["now"]), (sub, side, "broke out", {"break_bar": len(df) - 1}), sub)
+            s = 1 if side == "bullish" else -1
+            self.assertGreater(s * (df["close"].iloc[-1] - p["break_level"]), 0)
+            self.assertLess(s * (p["stop_ref"] - p["break_level"]), 0)
+
+    def test_gone_three_candles_after_the_break(self):
+        for f, sub, _ in self.frames():
+            self.assertNotIn(self.KIND, [k for k, _, _ in kinds(zigzag_df(f(self.GONE)))], sub)
+
+    def test_no_repaint_as_candles_arrive(self):
+        # touches only grow; a double's or head and shoulders' anchors never move (a wedge's fitted
+        # lines re-anchor on a new touch, as a diagonal's do)
+        for f, sub, _ in self.frames():
+            df = zigzag_df(f(self.GONE))
+            got = {i: [p for p in m.detect_patterns(df.iloc[:i + 1]) if p["kind"] == self.KIND] for i in range(40, len(df))}
+            self.assertTrue(any(got.values()), sub)
+            for i in range(40, len(df) - 1):
+                if got[i] and got[i + 1]:
+                    old, new = ([b for b, _ in g[0]["touches"]] for g in (got[i], got[i + 1]))
+                    self.assertEqual(new[:len(old)], old, (sub, i))
+                    if self.KIND != "wedge":
+                        self.assertEqual(got[i][0]["anchors"], got[i + 1][0]["anchors"], (sub, i))
+
+    def test_same_candles_same_answer_with_or_without_given_pivots(self):
+        df = zigzag_df(self.GONE)
+        hi, lo = m.swing_points(df, 5)
+        fhi, flo = m.swing_points(df, 2)
+        piv = {"hi": hi, "lo": lo, "fhi": fhi, "flo": flo}
+        for i in range(40, len(df)):
+            self.assertEqual(m.detect_patterns(df.iloc[:i + 1], pivots=piv), m.detect_patterns(df.iloc[:i + 1]), i)
+
+    def test_not_before_the_last_swing_point_is_confirmed(self):     # Review Focus 1
+        last = self.TOUCHES[-1]
+        bars = lambda df: [[b for b, _ in p["touches"]] for p in m.detect_patterns(df) if p["kind"] == self.KIND]
+        for f, sub, _ in self.frames():
+            df = zigzag_df(f(self.FORMING))
+            self.assertFalse([t for t in bars(df.iloc[:last + 5]) if last in t], sub)      # 4 candles after it
+            self.assertEqual([last in t for t in bars(df.iloc[:last + 6])], [True], sub)
+
+
+class Doubles(Reversal, unittest.TestCase):
+    KIND, SUBS, N_LINES, TOUCHES = "double", ("BOTTOM", "TOP"), 1, [15, 45]
+    FORMING, BREAK, GONE = DOUBLE_BOTTOM, DOUBLE_BOTTOM_BREAK, DOUBLE_BOTTOM_GONE
+
+    def test_neckline_and_stop(self):
+        df = zigzag_df(DOUBLE_BOTTOM)
+        p = one(df, "double")
+        self.assertEqual(p["lines"], [(15, 106.2, 55, 106.2)])
+        self.assertEqual(p["anchors"], (15, 45))
+        self.assertAlmostEqual(p["break_level"], 106.2)
+        self.assertAlmostEqual(p["stop_ref"], 99.8 - 0.25)
+        self.assertAlmostEqual(p["now"]["gap_pct"], (106.2 - 104) / 104 * 100)
+
+    def test_near_misses(self):
+        cases = {"lows 1.5 ATR apart": [(0, 110), (15, 100), (30, 106), (45, 101.5), (55, 104)],
+                 "a lower low between": [(0, 110), (15, 100), (22, 104), (27, 98), (33, 106), (45, 100.3), (55, 104)]}
+        for why, pts in cases.items():
+            for f in (lambda x: x, mirror):
+                self.assertNotIn("double", [k for k, _, _ in kinds(zigzag_df(f(pts)))], why)
+
+    def test_a_top_and_a_bottom_on_one_frame_are_both_reported(self):      # Review Focus 3
+        df = zigzag_df([(0, 100), (15, 110), (30, 100), (45, 110.3), (60, 100.3), (70, 105)])
+        got = sorted((p["sub"], p["side"], p["state"]) for p in m.detect_patterns(df) if p["kind"] == "double")
+        self.assertEqual(got, [("BOTTOM", "bullish", "forming"), ("TOP", "bearish", "forming")])
+
+    def test_resolution_of_a_forming_double(self):                         # Review Focus 2
+        p = one(zigzag_df(DOUBLE_BOTTOM), "double")
+        for tail, want in (([(60, 109), (90, 109)], "up"), ([(60, 98), (90, 98)], "down"), ([(90, 104)], "neither")):
+            self.assertEqual(m.resolution(zigzag_df(DOUBLE_BOTTOM + tail), 55, p, 30), want, tail)
+        pm = one(zigzag_df(mirror(DOUBLE_BOTTOM)), "double")
+        self.assertEqual(m.resolution(zigzag_df(mirror(DOUBLE_BOTTOM + [(60, 98), (90, 98)])), 55, pm, 30), "up")
+
+
+class HeadShoulders(Reversal, unittest.TestCase):
+    KIND, SUBS, N_LINES, TOUCHES = "head_shoulders", ("INVERSE", None), 1, [15, 25, 35, 45, 55]
+    FORMING, BREAK, GONE = INV_HS, INV_HS_BREAK, INV_HS_GONE
+
+    def test_sloped_neckline_and_stop(self):
+        df = zigzag_df(INV_HS)
+        p = one(df, "head_shoulders")
+        (a, pa, b, pb), = p["lines"]
+        self.assertEqual((a, b), (25, 65))
+        self.assertAlmostEqual(pa, 105.2)
+        self.assertAlmostEqual(pb, 105.7 + 0.025 * 20)
+        self.assertEqual(p["anchors"], (15, 25, 35, 45, 55))
+        self.assertAlmostEqual(p["stop_ref"], 101.1 - 0.25)
+
+    def test_a_shallow_head_is_not_one(self):
+        pts = [(0, 110), (15, 101), (25, 105), (35, 100.5), (45, 105.5), (55, 101.3), (65, 103.5)]   # 0.5 ATR under
+        for f in (lambda x: x, mirror):
+            self.assertNotIn("head_shoulders", [k for k, _, _ in kinds(zigzag_df(f(pts)))])
+
+
+class Wedges(Reversal, unittest.TestCase):
+    KIND, SUBS, N_LINES, TOUCHES = "wedge", ("FALLING", "RISING"), 2, [10, 20, 30, 40, 50, 60]
+    FORMING, BREAK, GONE = WEDGE, WEDGE_BREAK, WEDGE_GONE
+
+    def test_lines_and_progress(self):
+        p = one(zigzag_df(WEDGE), "wedge")
+        (a1, p1, b1, q1), (a2, p2, b2, q2) = p["lines"]
+        self.assertEqual((a1, b1, a2, b2), (10, 70, 20, 70))
+        self.assertAlmostEqual(q1, 102.0)
+        self.assertAlmostEqual(q2, 98.4)
+        self.assertAlmostEqual(p["break_level"], 102.0)                  # the line a falling wedge breaks up through
+        self.assertTrue(0.5 <= p["now"]["progress"] <= 0.9)
+
+    def test_diverging_lines_are_not_a_wedge(self):
+        pts = [(0, 112), (10, 119.8), (20, 105.2), (30, 116.6), (40, 99.2), (50, 113.4), (60, 93.2), (70, 100)]
+        for f in (lambda x: x, mirror):
+            self.assertNotIn("wedge", [k for k, _, _ in kinds(zigzag_df(f(pts)))])
+
+    def test_broken_the_wrong_way_is_not_reported(self):
+        for f in (lambda x: x, mirror):
+            self.assertNotIn("wedge", [k for k, _, _ in kinds(zigzag_df(f(WEDGE + [(72, 97.5)])))])
 
 
 class PatternChart(unittest.TestCase):
@@ -381,6 +524,15 @@ class PatternChart(unittest.TestCase):
             for narrow in (False, True):
                 png = m.render_pattern(df, one(df, kind), "TEST", "4h", narrow)
                 self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n", kind)
+
+    def test_png_for_a_forming_double_and_a_broken_wedge(self):           # Review Focus 4
+        for pts, kind, title in ((DOUBLE_BOTTOM, "double", "double bottom, forming"),
+                                 (WEDGE_BREAK, "wedge", "falling wedge, broke out")):
+            df = zigzag_df(pts)
+            p = one(df, kind)
+            self.assertIn(title, m.pattern_figure(df, p, "TEST", "4h").axes[0].get_title())
+            for narrow in (False, True):
+                self.assertEqual(m.render_pattern(df, p, "TEST", "4h", narrow)[:8], b"\x89PNG\r\n\x1a\n", kind)
 
     def test_phone_labels_name_the_levels_and_the_prices_go_under_the_axis(self):
         df = zigzag_df(RESIST)
@@ -478,7 +630,7 @@ class PatternRows(unittest.TestCase):
                 self.assertIsInstance(got["break_level"], tuple)
                 self.assertEqual(got["break_level"], pat["break_level"])
             seen.add(pat["kind"])
-        self.assertEqual(seen, {"resistance", "triangle", "flag"})
+        self.assertEqual(seen, {"resistance", "triangle", "flag", "wedge"})
 
     def test_pattern_chart_is_frozen(self):
         for df, longer, pat in self.detections(extra=20):
@@ -526,7 +678,11 @@ class PatternRows(unittest.TestCase):
                  ("triangle", "bullish", "DESCENDING"): "Descending triangle",
                  ("triangle", "bearish", "SYMMETRICAL"): "Symmetrical triangle",
                  ("resistance", "bearish", None): "Diagonal resistance",
-                 ("support", "bullish", None): "Diagonal support"}
+                 ("support", "bullish", None): "Diagonal support",
+                 ("double", "bullish", "BOTTOM"): "Double bottom", ("double", "bearish", "TOP"): "Double top",
+                 ("head_shoulders", "bearish", None): "Head and shoulders",
+                 ("head_shoulders", "bullish", "INVERSE"): "Inverse head and shoulders",
+                 ("wedge", "bearish", "RISING"): "Rising wedge", ("wedge", "bullish", "FALLING"): "Falling wedge"}
         for (kind, side, sub), name in cases.items():
             self.assertEqual(m.pattern_name({"kind": kind, "side": side, "sub": sub}), name)
 
@@ -661,7 +817,8 @@ class PatternBacktestRun(unittest.TestCase):
             return {"kind": kind, "sub": sub, "side": side, "state": state, "tf": "4h", "bar": 100, "time": t,
                     "r1": r, "r2": r, "resolved": resolved, "pat": None, **cost}
         recs = ([rec("flag", None, "bearish", "forming", w, -1.1) for w in ("down", "down", "down", "up")]
-                + [rec("triangle", "SYMMETRICAL", None, "forming", "up"), rec("flag", None, "bullish", "broke out", r=1.9)])
+                + [rec("triangle", "SYMMETRICAL", None, "forming", "up"), rec("flag", None, "bullish", "broke out", r=1.9),
+                   rec("head_shoulders", None, "bearish", "forming", "up", -1.1)])
         out = io.StringIO()
         with tempfile.TemporaryDirectory() as tmp, \
              mock.patch.object(m, "make_exchange", return_value=mock.Mock()), \
@@ -675,7 +832,7 @@ class PatternBacktestRun(unittest.TestCase):
             files = sorted(os.listdir(tmp))
         text = out.getvalue()
         self.assertIn("BBB/USDT:USDT: skipped (no data)", text)
-        self.assertIn("AAA/USDT:USDT: 6 pattern(s)", text)
+        self.assertIn("AAA/USDT:USDT: 7 pattern(s)", text)
         self.assertIn("must not be added together", text)
         self.assertIn("before-fee", text)
         flag = [l for l in text.splitlines() if l.startswith("bear flag, forming") and "|" in l][-1]   # the where-it-went row
@@ -683,11 +840,13 @@ class PatternBacktestRun(unittest.TestCase):
         tri = [l for l in text.splitlines() if l.startswith("symmetrical triangle, forming") and "|" in l][-1]
         self.assertEqual(tri.split("|")[1].split(), ["1", "100.0", "0.0", "0.0"])                    # up, down, neither
         self.assertIn("expected", text)
+        hs = [l for l in text.splitlines() if l.startswith("head and shoulders, forming") and "|" in l][-1]
+        self.assertEqual(hs.split("|")[1].split(), ["1", "0.0", "100.0", "0.0"])                      # went the other way
         row = [l for l in text.splitlines() if l.startswith("bull flag, broke out")][0]
         self.assertEqual(row.split("|")[1].split(), ["1", "100.0", "100.0", "+1.90", "+1.90", "+2.00", "1.00"])
         self.assertEqual(files, [
             "flag_broke-out_bullish_1_AAA_4h.png", "flag_forming_bearish_1_AAA_4h.png", "flag_forming_bearish_2_AAA_4h.png",
-            "triangle_symmetrical_forming_noside_1_AAA_4h.png"])
+            "head_shoulders_forming_bearish_1_AAA_4h.png", "triangle_symmetrical_forming_noside_1_AAA_4h.png"])
 
     def test_negative_samples_or_skip_are_refused_before_any_fetch(self):
         script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "macd_divergence_screener_v5.py")

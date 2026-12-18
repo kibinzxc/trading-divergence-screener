@@ -321,6 +321,8 @@ PATTERN = {
     "tri_min_touches": 5, "tri_window": (0.5, 0.9), "flat_atr": 0.05, "line_flat_atr": 1.0,
     "pole_atr": 3.0, "pole_bars": 10, "flag_bars": (5, 30), "flag_retrace": 0.5, "flag_parallel": 0.25,
     "stop_atr": 0.25, "min_risk_atr": 0.5,
+    "dbl_gap": (10, 100), "dbl_tol_atr": 1.0, "dbl_depth_atr": 2.5,   # double top / bottom
+    "hs_span": 120, "hs_head_atr": 1.0, "hs_shoulder_atr": 1.5, "hs_symmetry": (0.4, 2.5),   # head and shoulders
 }
 
 
@@ -664,7 +666,8 @@ def detect_patterns(df, rules=PATTERN, pivots=None):
     ups, downs = fit_lines(df, hi, True, 2, rules, first), fit_lines(df, lo, False, 2, rules, first)
     return [d for d in (_diagonal(df, ups, lo, True, rules),
                         _diagonal(df, downs, hi, False, rules),
-                        _triangle(df, ups, downs, rules)) if d] + _flags(df, fhi, flo, rules)
+                        _triangle(df, ups, downs, rules)) if d] + _flags(df, fhi, flo, rules) + (
+        _doubles(df, hi, lo, rules) + _head_shoulders(df, hi, lo, rules) + _wedges(df, ups, downs, rules))
 
 
 def _break_bar(close, atr, line, upper, rules):
@@ -898,6 +901,165 @@ def _flags(df, fhi, flo, rules):
                         "break_level": float(level), "stop_ref": float(stop), "captured_bar": last,
                         "now": {"bars": last - h} if state == "forming" else {"break_bar": at}})
             break
+    return out
+
+
+def _neckline(df, neck, bull, extreme, kind, sub, anchors, touches, rules):
+    """A one-line reversal (double, head and shoulders) on df's last candle, or None. `neck` is
+    the neckline, a line dict whose "touches" end on the shape's last swing point, where the
+    break search starts; bull: it breaks up. Forming until a close beyond it by touch_atr x ATR;
+    broke out while that break is under break_bars candles old and the last close is still
+    beyond the line, then dead. The stop sits stop_atr x ATR beyond `extreme`."""
+    last, s = len(df) - 1, (1 if bull else -1)
+    close, atr = df["close"].values, df["atr"].values
+    a, level = float(atr[last]), float(line_at(neck, last))
+    j = _break_bar(close, atr, neck, bull, rules)
+    if j is None:
+        state, now = "forming", {"gap_pct": float(abs(level - close[last]) / close[last] * 100)}
+    elif j <= last - rules["break_bars"] or s * (close[last] - level) <= 0:
+        return None
+    else:
+        state, now = "broke out", {"break_bar": j}
+    return {"kind": kind, "side": "bullish" if bull else "bearish", "state": state, "sub": sub,
+            "lines": [(neck["a"], float(neck["pa"]), last, level)], "anchors": anchors, "touches": touches,
+            "pole": None, "break_level": level,
+            "stop_ref": float(_min_risk(extreme - s * rules["stop_atr"] * a, close[last], a, bull, rules)),
+            "captured_bar": last, "now": now}
+
+
+def _sides(df, hi, lo):
+    """(bull, swing points, x, y) per side, in the bullish picture: for a bottom the swing lows,
+    x the lows and y the highs; for a top the swing highs, x the highs and y the lows, negated,
+    so one "lowest x" / "highest y" rule serves both."""
+    low, high = df["low"].values, df["high"].values
+    return ((True, lo, low, high), (False, hi, -high, -low))
+
+
+def _doubles(df, hi, lo, rules):
+    """The double bottom and the double top on df's last candle, at most one of each. The
+    second low is the latest swing low; the first is the nearest earlier swing low dbl_gap
+    candles back within dbl_tol_atr x ATR of it with no lower low from it to the last candle
+    and the highest high between the two (the neckline) dbl_depth_atr x ATR over the lower
+    low, that is forming or just broken up. A top is the mirror on the highs."""
+    last = len(df) - 1
+    a = float(df["atr"].values[last])
+    if not (np.isfinite(a) and a > 0):
+        return []
+    g0, g1 = rules["dbl_gap"]
+    out = []
+    for bull, piv, x, y in _sides(df, hi, lo):
+        s, p2 = (1 if bull else -1), piv[-1] if piv else None
+        for p1 in reversed(piv[:-1]):
+            if p2 - p1 > g1:
+                break
+            bottom = min(x[p1], x[p2])
+            if p2 - p1 < g0 or abs(x[p1] - x[p2]) > rules["dbl_tol_atr"] * a or x[p1:].min() < bottom:
+                continue
+            neck = float(y[p1 + 1:p2].max())
+            if neck - bottom < rules["dbl_depth_atr"] * a:
+                continue
+            p = _neckline(df, {"a": p1, "pa": s * neck, "slope": 0.0, "touches": [p2]}, bull, s * bottom,
+                          "double", "BOTTOM" if bull else "TOP", (p1, p2),
+                          [(p1, float(s * x[p1])), (p2, float(s * x[p2]))], rules)
+            if p:
+                out.append(p)
+                break
+    return out
+
+
+def _head_shoulders(df, hi, lo, rules):
+    """The inverse head and shoulders and the head and shoulders on df's last candle, at most
+    one of each. Inverse: three consecutive swing lows within hs_span candles, the head
+    hs_head_atr x ATR under both shoulders, the shoulders within hs_shoulder_atr x ATR of each
+    other, the right leg hs_symmetry times the left in candles, nothing under the head from
+    the left shoulder on; the neckline runs through the highest high on each side of the head.
+    Forming or just broken up; among several the most recent break, then the latest right
+    shoulder. The other is the mirror on the highs."""
+    last = len(df) - 1
+    a = float(df["atr"].values[last])
+    if not (np.isfinite(a) and a > 0):
+        return []
+    r0, r1 = rules["hs_symmetry"]
+    out = []
+    for bull, piv, x, y in _sides(df, hi, lo):
+        s, best, best_key = (1 if bull else -1), None, None
+        for ls, h, rs in zip(piv, piv[1:], piv[2:]):
+            if (rs - ls > rules["hs_span"] or x[h] > min(x[ls], x[rs]) - rules["hs_head_atr"] * a
+                    or abs(x[ls] - x[rs]) > rules["hs_shoulder_atr"] * a
+                    or not r0 <= (rs - h) / (h - ls) <= r1 or x[ls:].min() < x[h]):
+                continue
+            n1, n2 = ls + 1 + int(np.argmax(y[ls + 1:h])), h + 1 + int(np.argmax(y[h + 1:rs]))
+            neck = {"a": n1, "pa": float(s * y[n1]), "slope": float(s * (y[n2] - y[n1]) / (n2 - n1)), "touches": [rs]}
+            p = _neckline(df, neck, bull, float(s * x[rs]), "head_shoulders", "INVERSE" if bull else None,
+                          (ls, n1, h, n2, rs),
+                          [(b, float(s * (x[b] if b in (ls, h, rs) else y[b]))) for b in (ls, n1, h, n2, rs)], rules)
+            key = p and (p["now"].get("break_bar", -1), rs)
+            if p and (best_key is None or key > best_key):
+                best, best_key = p, key
+        if best:
+            out.append(best)
+    return out
+
+
+def _wedges(df, ups, downs, rules):
+    """The falling wedge and the rising wedge on df's last candle, at most one of each. Falling:
+    an upper line among `ups` and a lower line among `downs` (fit_lines through the highs and
+    the lows) both falling by more than line_flat_atr x ATR from their first touch to the last
+    candle, converging, touches overlapping in time, tri_min_touches in all, and the last
+    candle (a breakout's break candle) tri_window of the way from the first touch to the apex,
+    as for a triangle. Forming, or just broken up with the last close still above the upper
+    line; broken down it is not reported. Stop under the lower line (forming) or under its
+    last touch before the break. Among several: most recent break, most touches, latest last
+    touch. A rising wedge is the mirror and breaks down."""
+    need = rules["tri_min_touches"]
+    if not ups or not downs or len(ups[0]["touches"]) + len(downs[0]["touches"]) < need:
+        return []
+    last = len(df) - 1
+    close, atr, low, high = (df[k].values for k in ("close", "atr", "low", "high"))
+    a = float(atr[last])
+    if not (np.isfinite(a) and a > 0):
+        return []
+    tol, (w0, w1), bb = rules["line_flat_atr"] * a, rules["tri_window"], rules["break_bars"]
+    drift = lambda l: l["slope"] * (last - l["touches"][0])
+    out = []
+    for bull in (True, False):
+        s, best, best_key = (1 if bull else -1), None, None
+        # each line's break computed once, not once per pair
+        us = [(u, _break_bar(close, atr, u, True, rules)) for u in ups if -s * drift(u) > tol]
+        ds = [(d, _break_bar(close, atr, d, False, rules)) for d in downs if -s * drift(d) > tol]
+        for u, ju in us:
+            for d, jd in ds:                            # sorted by touches, so the rest have fewer
+                tu, td = u["touches"], d["touches"]
+                if len(tu) + len(td) < need:
+                    break
+                if d["slope"] <= u["slope"] or max(tu[0], td[0]) > min(tu[-1], td[-1]):
+                    continue                            # not converging, or not overlapping in time
+                t0 = min(tu[0], td[0])
+                top, bot = line_at(u, last), line_at(d, last)
+                apex = last + (top - bot) / (d["slope"] - u["slope"])
+                j = min((x for x in (ju, jd) if x is not None), default=None)
+                at = last if j is None else j           # a breakout is judged on its break candle
+                if apex <= at or not w0 <= (at - t0) / (apex - t0) <= w1:
+                    continue
+                if j is None:
+                    if not bot <= close[last] <= top:
+                        continue
+                    state, now, ext = "forming", {"progress": float((last - t0) / (apex - t0))}, bot if bull else top
+                elif j != (ju if bull else jd) or j <= last - bb or s * (close[last] - (top if bull else bot)) <= 0:
+                    continue                            # broken the wrong way, long ago, or closed back inside
+                else:
+                    p = max(t for t in (td if bull else tu) if t < j)
+                    state, now, ext = "broke out", {"break_bar": j}, low[p] if bull else high[p]
+                key = (-1 if j is None else j, len(tu) + len(td), max(tu[-1], td[-1]))
+                if best_key is None or key > best_key:
+                    best_key = key
+                    best = {"kind": "wedge", "side": "bullish" if bull else "bearish", "state": state,
+                            "sub": "FALLING" if bull else "RISING", **_two_lines(df, u, d), "pole": None,
+                            "break_level": float(top if bull else bot),
+                            "stop_ref": float(_min_risk(ext - s * rules["stop_atr"] * a, close[last], a, bull, rules)),
+                            "captured_bar": last, "now": now}
+        if best:
+            out.append(best)
     return out
 
 
@@ -2882,8 +3044,7 @@ def draw_touches(ax, pat, start, color):
 
 def pattern_title(pat):
     """A detection in a chart's words: 'diagonal support, broke out'."""
-    name = {"flag": ("bull" if pat["side"] == "bullish" else "bear") + " flag",
-            "triangle": f"triangle ({str(pat['sub']).lower()})"}.get(pat["kind"], f"diagonal {pat['kind']}")
+    name = f"triangle ({str(pat['sub']).lower()})" if pat["kind"] == "triangle" else pattern_name(pat).lower()
     state = pat["state"]
     if pat["kind"] == "triangle" and state == "broke out":
         state += " upward" if pat["side"] == "bullish" else " downward"
@@ -2990,6 +3151,12 @@ def pattern_name(pat):
         return ("Bull" if pat["side"] == "bullish" else "Bear") + " flag"
     if pat["kind"] == "triangle":
         return pat["sub"].capitalize() + " triangle"
+    if pat["kind"] == "double":
+        return "Double " + pat["sub"].lower()
+    if pat["kind"] == "head_shoulders":
+        return ("Inverse h" if pat["sub"] == "INVERSE" else "H") + "ead and shoulders"
+    if pat["kind"] == "wedge":
+        return pat["sub"].capitalize() + " wedge"
     return "Diagonal " + pat["kind"]
 
 
@@ -3412,8 +3579,19 @@ def trade_cost(entry, stop, k):
 def resolution(df, i, pat, max_bars, rules=PATTERN):
     """For a forming pattern captured at bar i: the first close within max_bars beyond a line
     (extended at its slope) by more than touch_atr x ATR. "up", "down" or "neither"; "neither"
-    too once the lines meet (a triangle's apex), past which upper and lower have swapped."""
+    too once the lines meet (a triangle's apex), past which upper and lower have swapped. A one-line
+    pattern (a double, head and shoulders) goes its expected way on a close beyond its neckline by
+    that much, the other way on a close beyond its stop_ref."""
     close, atr = df["close"].values, df["atr"].values
+    if len(pat["lines"]) == 1:
+        (a, p, b, q), = pat["lines"]
+        s = 1 if pat["side"] == "bullish" else -1
+        for j in range(i + 1, min(i + max_bars + 1, len(df))):
+            if s * (close[j] - (p + (q - p) / (b - a) * (j - a))) > rules["touch_atr"] * atr[j]:
+                return "up" if s > 0 else "down"
+            if s * (close[j] - pat["stop_ref"]) < 0:
+                return "down" if s > 0 else "up"
+        return "neither"
     (a1, p1, b1, q1), (a2, p2, b2, q2) = pat["lines"]          # upper line, then lower
     apex = apex_bar(pat["lines"])
     for j in range(i + 1, min(i + max_bars + 1, len(df))):
@@ -3497,8 +3675,8 @@ def pattern_label(r):
     """A table row's name in plain words, e.g. "bull flag, broke out"."""
     if r["kind"] == "baseline":
         return f"random entry, {'long' if r['side'] == 'bullish' else 'short'}"
-    if r["kind"] == "flag":
-        return f"{'bull' if r['side'] == 'bullish' else 'bear'} flag, {r['state']}"
+    if r["kind"] in ("flag", "double", "head_shoulders", "wedge"):     # the name says the side
+        return f"{pattern_name(r).lower()}, {r['state']}"
     name = f"{str(r['sub']).lower()} triangle" if r["kind"] == "triangle" else f"{r['kind']} line"
     return f"{name}, {r['state']}" + (f", {'long' if r['side'] == 'bullish' else 'short'}" if r["side"] else "")
 
@@ -3583,11 +3761,12 @@ def run_pattern_backtest(exid="binance", n_pairs=150, symbols=(), samples=0, ski
         head = None
         for key in (k for k in sorted(groups) if k[2] == "forming"):
             g = groups[key]
-            names = ("expected", "other way", "neither") if key[0] == "flag" else ("up", "down", "neither")
-            if names != head:                            # flags and triangles name their columns differently
-                head = names
+            names = ("expected", "other way", "neither") if key[3] else ("up", "down", "neither")   # a triangle has no side
+            if key[0] != head:
+                head = key[0]
                 rcols = f"{'n':>5}" + "".join(f"{c + ' %':>12}" for c in names)
-                print(f"\n{'forming ' + key[0] + 's: where price went next':<42}{rcols:<42} | {rcols}")
+                title = {"head_shoulders": "H&S"}.get(key[0], key[0] + "s")    # fits the 42-wide column
+                print(f"\n{'forming ' + title + ': where price went next':<42}{rcols:<42} | {rcols}")
             ways = ("down", "up", "neither") if key[3] == "bearish" else ("up", "down", "neither")
             print(f"{pattern_label(g[0]):<42}{shares(early(g), ways):<42} | {shares(late(g), ways)}")
     print(f"""
@@ -3613,10 +3792,11 @@ not merely zero: a row near the random entry's numbers is a coin toss. Fees weig
 stop (they are the same share of price, so more R when R is small), so to judge whether a pattern
 has an edge compare its before-fee average (nofee2R) with the random entry's nofee2R on the same
 side; the after-fee avg2R is what would have been kept.
-Forming rows (triangles and flags not yet broken) also show where price went next: up = a close
+Forming rows (patterns not yet broken) also show where price went next: up = a close
 above the upper line by {PATTERN['touch_atr']} ATR, down = below the lower line, within the same {BT_TIME_EXIT['4h']} / {BT_TIME_EXIT['1h']}
-candles; neither = it did not break out either way in time, or a triangle reached its tip first.
-Flags show expected (up for a bull flag, down for a bear flag), the other way, or neither.
+candles; neither = it did not break out either way in time, or a triangle or wedge reached its tip first.
+Flags, doubles, head and shoulders and wedges show expected (the way the pattern points), the other
+way, or neither; a double or head and shoulders goes the other way on a close beyond its stop.
 A forming triangle has no side, so no trade.
 Earlier / later: records split at the date 70% of each timeframe's patterns had appeared; the
 random entry rows are split at that same date, so earlier is compared with earlier and later with later.

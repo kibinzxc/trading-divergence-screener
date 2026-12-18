@@ -64,6 +64,27 @@ FLAG = [(0, 100), (10, 101), (20, 99.5), (30, 100), (40, 118), (45, 113), (50, 1
 FLAG_BREAK = FLAG + [(70, 117)]                                                                           # breaks at 69; 30 candles after the pole
 
 
+# Reversal patterns (ATR 1.0, wick 0.2). Each *_BREAK closes beyond the neckline / upper line on its last bar;
+# each *_GONE runs 3 candles more, so the break is past break_bars.
+DOUBLE_BOTTOM = [(0, 110), (15, 100), (30, 106), (45, 100.3), (55, 104)]   # lows 99.8 / 100.1, neckline 106.2; forming
+DOUBLE_BOTTOM_BREAK = DOUBLE_BOTTOM + [(58, 107)]                         # breaks at 58 (106.5 needed)
+DOUBLE_BOTTOM_GONE = DOUBLE_BOTTOM_BREAK + [(61, 108)]
+# lows 100.8 / 97.8 / 101.1 at 15, 35, 55; neckline through highs 105.2 (25) and 105.7 (45); forming
+INV_HS = [(0, 110), (15, 101), (25, 105), (35, 98), (45, 105.5), (55, 101.3), (65, 103.5)]
+INV_HS_BREAK = INV_HS + [(68, 107)]                                       # breaks at 68 (neckline 106.28)
+INV_HS_GONE = INV_HS_BREAK + [(71, 108)]
+# upper line 120 - 0.3 (b - 10) through highs 10, 30, 50; lower 108 - 0.16 (b - 10) through lows 20, 40, 60;
+# apex about bar 95.7, bar 70 is 70% of the way; forming
+WEDGE = [(0, 112), (10, 119.8), (20, 106.6), (30, 113.8), (40, 103.4), (50, 107.8), (60, 100.2), (70, 101)]
+WEDGE_BREAK = WEDGE + [(72, 102.5)]                                       # breaks the upper line (101.4) at 72
+WEDGE_GONE = WEDGE_BREAK + [(75, 104)]
+
+
+def mirror(points):
+    """The same picture upside down: a top for a bottom, a rising wedge for a falling one."""
+    return [(b, 200 - p) for b, p in points]
+
+
 def flag_volume(n):
     """3.0 on bars 30..40 (the pole), 1.0 elsewhere."""
     v = np.ones(n)

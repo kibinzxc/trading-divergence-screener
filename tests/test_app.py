@@ -809,6 +809,17 @@ class Page(unittest.TestCase):
         self.assertEqual(sorted(re.findall(r'<div id="pg-(\w+)"', self.html)),
                          ["calendar", "learn", "movers", "patterns", "scan", "tags"])
 
+    def test_the_top_bar_floats_and_can_start_a_scan_from_any_page(self):
+        bar = re.search(r"\n\.topbar\{([^}]*)\}", self.html).group(1)
+        for want in ("position:sticky", "top:12px", "border-radius:14px", "backdrop-filter:blur(12px)"):
+            self.assertIn(want, bar, want)
+        self.assertNotIn("border-bottom", bar)
+        header = re.search(r'<header class="topbar">(.*?)</header>', self.html, re.S).group(1)
+        self.assertIn('id="barRun"', header)
+        self.assertIn('id="slbl"', header)
+        # on a phone the page names take their own scrolling line under the logo and the button
+        self.assertRegex(self.html, r"@media \(max-width:640px\)\{[^@]*\.nav\{[^}]*order:3[^}]*flex-basis:100%")
+
     def test_patterns_tab_is_context_only(self):
         page = re.search(r'<div id="pg-patterns".*?<div id="pg-calendar"', self.html, re.S).group(0)
         for want in ("Patterns &mdash; chart setups in the last scan",
@@ -1085,6 +1096,11 @@ class PageLogic(unittest.TestCase):
                              env=dict(os.environ, TZ=tz) if tz else None)
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
+
+    def test_both_scan_buttons_follow_the_scan(self):
+        got = self.js_value("(function(){ setRunBtns('disabled', true); var a = [els.runBtn.disabled, els.barRun.disabled];"
+                            " setRunBtns('textContent', 'Scan again'); return a.concat([els.runBtn.textContent, els.barRun.textContent]); })()")
+        self.assertEqual(got, [True, True, "Scan again", "Scan again"])
 
     def test_every_chart_shaped_tag_has_a_sample_and_no_other(self):
         want = ['VOLUME SPIKE', 'RANGE EXPANSION', 'BIG MOVE', 'AT RANGE HIGH', 'ABOVE 7D HIGH', 'AT RANGE LOW',

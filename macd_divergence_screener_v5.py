@@ -5286,6 +5286,9 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
     <button class="sig-ftab" data-pf="flag" onclick="setPF(this)">Flags</button>
     <button class="sig-ftab" data-pf="triangle" onclick="setPF(this)">Triangles</button>
     <button class="sig-ftab" data-pf="line" onclick="setPF(this)" title="Diagonal resistance and diagonal support.">Lines</button>
+    <button class="sig-ftab" data-pf="double" onclick="setPF(this)" title="Double top and double bottom.">Doubles</button>
+    <button class="sig-ftab" data-pf="head_shoulders" onclick="setPF(this)" title="Head and shoulders and inverse head and shoulders.">H&amp;S</button>
+    <button class="sig-ftab" data-pf="wedge" onclick="setPF(this)" title="Rising wedge and falling wedge.">Wedges</button>
   </div>
   <div class="tw">
     <table id="ptT" style="display:none">
@@ -5672,6 +5675,9 @@ var TIP = {
   'FLAG':            'A sharp move of 3 ATR within 10 candles (the pole), then 5 to 30 candles drifting against it or sideways between two near-parallel lines, giving back under half of the move, on lower average volume than the pole (counted up to the candle before any break). A bull flag follows a rise, a bear flag a fall. On the Patterns tab it is forming (price inside the flag) or broke out (a close above a bull flag\'s top line or below a bear flag\'s bottom line in the last 3 candles, and still beyond it).' + PT_ONLY,
   'TRIANGLE':        'Two lines closing in, with 5 touches or more between them, shown from halfway to nine tenths of the way to the point where they meet. A flat top makes it ascending, a flat bottom descending, neither symmetrical. On the Patterns tab it is forming (price inside the triangle) or broke out (a close beyond either line in the last 3 candles, and still beyond it).' + PT_ONLY,
   'DIAGONAL RESISTANCE': 'A line through 3 swing highs or more, falling by more than 1 ATR from its first touch to the last candle, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG,
+  'DOUBLE TOP / BOTTOM': 'Two swing highs (a top) or lows (a bottom) 10 to 100 candles apart and within 1 ATR of each other, with a reversal of at least 2.5 ATR between them; the neckline is the opposite extreme between them. On the Patterns tab it is forming (price has not closed beyond the neckline) or broke out (a close beyond it in the last 3 candles, and still beyond it). The mirror image exists: a double top is bearish, a double bottom bullish.' + PT_ONLY,
+  'HEAD AND SHOULDERS': 'Three swing highs (or lows, inverse) across at most 120 candles: a head at least 1 ATR beyond both shoulders, the shoulders within 1.5 ATR of each other, and the right leg 0.4 to 2.5 times the left in candles, joined by a sloped neckline through the two swings between them. On the Patterns tab it is forming or broke out (a close beyond the neckline in the last 3 candles, and still beyond it). The inverse is the bullish mirror.' + PT_ONLY,
+  'WEDGE':           'Two lines closing in and both sloping the same way by more than 1 ATR, with 5 touches or more, shown from halfway to nine tenths of the way to the point where they meet. A rising wedge is bearish, a falling wedge bullish. On the Patterns tab it is forming or broke out (a close in the last 3 candles beyond the upper line of a falling wedge or the lower line of a rising one, and still beyond it).' + PT_ONLY,
   'DIAGONAL SUPPORT':    'A line through 3 swing lows or more, rising by more than 1 ATR from its first touch to the last candle, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG
 };
 function tip(k){ return TIP[k] ? ' title="' + TIP[k] + '"' : ''; }
@@ -5689,7 +5695,7 @@ var TAG_GROUPS = [
   ['Open interest: 7-day positioning', 'flow', ['7d OI','NEW LONGS','NEW SHORTS','SHORT COVERING','CAPITULATION']],
   ['Open interest: funding and crowding', 'flow', ['SPOT-LED','CROWDED LONGS','SQUEEZE FUEL','HIGH OI/VOL']],
   ['Daily movers (the last completed day) and quiet coins with volume building', 'mover', ['VOLUME SPIKE','RANGE EXPANSION','BIG MOVE','AT RANGE HIGH','ABOVE 7D HIGH','AT RANGE LOW','BELOW 7D LOW','BUILDING','BUILDING AT HIGHS']],
-  ['Chart patterns (the Patterns tab, 4H and 1H; context only, not entry signals)', '', ['FLAG','TRIANGLE','DIAGONAL RESISTANCE','DIAGONAL SUPPORT']]
+  ['Chart patterns (the Patterns tab, 4H and 1H; context only, not entry signals)', '', ['FLAG','TRIANGLE','DIAGONAL RESISTANCE','DIAGONAL SUPPORT','DOUBLE TOP / BOTTOM','HEAD AND SHOULDERS','WEDGE']]
 ];
 var FAM = {};
 TAG_GROUPS.forEach(function(g){ g[2].forEach(function(k){ FAM[k] = g[1]; }); });
@@ -5744,7 +5750,17 @@ var SAMPLES = {
                       alt: 'Candles: a falling line across three swing highs, ringed, and the last candle closing above it'},
   'DIAGONAL SUPPORT': {w: [[0,97,''],[6,95,'l'],[15,104,'h'],[24,99.5,'l'],[33,109,'h'],[42,104,'l'],[47,110,'h'],[50,106.6,'']],
                       lines: [[6,95,42,104,'l']], amp: 0.7, names: ['support'], say: 'at the line',
-                      alt: 'Candles: a rising line under three swing lows, ringed, with price back down at it'}
+                      alt: 'Candles: a rising line under three swing lows, ringed, with price back down at it'},
+  /* ring = extra touches off the lines (the lows of a bottom): [bar] of a waypoint */
+  'DOUBLE TOP / BOTTOM': {w: [[0,110,''],[15,100,'l'],[30,106,'h'],[45,100.3,'l'],[55,104,'']],
+                      lines: [[30,106,55,106,'h']], ring: [15,45], amp: 0.7, names: ['neckline'], say: 'forming',
+                      alt: 'Candles: two lows at the same level with a rally between them, a flat neckline over the rally, both lows ringed; a double top is the upside-down version'},
+  'HEAD AND SHOULDERS': {w: [[0,110,''],[15,101,'l'],[25,105.2,'h'],[35,98,'l'],[45,105.7,'h'],[55,101.3,'l'],[65,103.5,'']],
+                      lines: [[25,105.2,45,105.7,'h']], ring: [15,35,55], amp: 0.7, names: ['neckline'], say: 'forming',
+                      alt: 'Candles: three lows, the middle one the lowest, joined by a neckline over the two rallies, all five touches ringed; the upside-down version is a head and shoulders top'},
+  'WEDGE':           {w: [[0,112,''],[10,120,'h'],[20,106.4,'l'],[30,114,'h'],[40,103.2,'l'],[50,108,'h'],[60,100,'l'],[70,101,'']],
+                      lines: [[10,120,50,108,'h'],[20,106.4,60,100,'l']], amp: 0.7, names: ['upper','lower'], say: 'forming',
+                      alt: 'Candles: lower highs and lower lows between two falling lines that close in, five touches ringed; a rising wedge is the upside-down version'}
 };
 var TAG_SAMPLES = Object.keys(SAMPLES);
 function mean(a){ return a.reduce(function(s, x){ return s + x; }, 0) / a.length; }
@@ -5789,6 +5805,7 @@ function patSampleData(s){
   }
   var rings = w.filter(function(p){ return p[2] && s.lines.some(function(L){ return L[4] === p[2] && L[0] <= p[0] && p[0] <= L[2]; }); })
                .map(function(p){ return [p[0], p[1]]; });
+  (s.ring || []).forEach(function(b){ w.forEach(function(p){ if(p[0] === b) rings.push([p[0], p[1]]); }); });
   return {candles: cs, lines: s.lines, rings: rings, pole: s.pole || null};
 }
 function tagSampleData(k){
@@ -6982,7 +6999,8 @@ function ptNow(r){
   if(n.bars != null) return s(n.bars, 'candle');
   return '\u2014';
 }
-var PT_TIP = {flag: 'FLAG', triangle: 'TRIANGLE', resistance: 'DIAGONAL RESISTANCE', support: 'DIAGONAL SUPPORT'};
+var PT_TIP = {flag: 'FLAG', triangle: 'TRIANGLE', resistance: 'DIAGONAL RESISTANCE', support: 'DIAGONAL SUPPORT',
+  double: 'DOUBLE TOP / BOTTOM', head_shoulders: 'HEAD AND SHOULDERS', wedge: 'WEDGE'};
 /* The last scan's patterns on a Scan row's coin (and timeframe, when given), in the Patterns tab's order. */
 function ptFor(r, tf){
   return ptPick(_prows.filter(function(p){ return p.pair === r.pair && p.exchange === r.exchange && (!tf || p.tf === tf); }), 'all');

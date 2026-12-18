@@ -402,3 +402,33 @@ PATTERN any trend, pooled             n  win1R  win2R   avg1R   avg2R   95% rang
 2 away + gap shrank twice running    n   227631  crossed within 2: 62%  within 4: 76%
 3 away + gap shrank twice (old)      n   308288  crossed within 2: 52%  within 4: 70%
 any candle on the wrong side         n  2076080  crossed within 2: 15%  within 4: 29%
+
+=== 6. 1H divergence stop: at B (today) vs the most recent 1H swing high (low for longs) since B, beyond the entry, + 0.25 ATR; B when there is none
+
+WITH 4H TREND                         n  win1R  win2R   avg1R   avg2R   95% range of avg2R   stop %
+B (today)                           560   56.1   46.2   +0.12   +0.14   [+0.02,+0.27]    5.44% avg, 3.93% median
+swing 3/3                           560   55.2   44.6   +0.09   +0.11   [-0.02,+0.24]    5.06% avg, 3.80% median
+swing 2/2                           560   55.5   43.8   +0.09   +0.08   [-0.03,+0.22]    4.80% avg, 3.62% median
+  swing 3/3 moved: 17% of trades
+  swing 2/2 moved: 32% of trades
+
+with trend, earlier                   n  win1R  win2R   avg1R   avg2R   95% range of avg2R   stop %
+B (today)                           389   55.0   43.7   +0.08   +0.07   [-0.08,+0.21]    4.89% avg, 3.57% median
+swing 3/3                           389   54.2   41.9   +0.06   +0.02   [-0.12,+0.17]    4.54% avg, 3.42% median
+swing 2/2                           389   55.0   41.1   +0.07   -0.00   [-0.14,+0.14]    4.24% avg, 3.10% median
+  swing 3/3 moved: 16% of trades
+  swing 2/2 moved: 34% of trades
+
+with trend, later                     n  win1R  win2R   avg1R   avg2R   95% range of avg2R   stop %
+B (today)                           171   58.5   52.0   +0.19   +0.31   [+0.09,+0.55]    6.68% avg, 5.23% median
+swing 3/3                           171   57.3   50.9   +0.17   +0.30   [+0.07,+0.53]    6.23% avg, 5.07% median
+swing 2/2                           171   56.7   49.7   +0.15   +0.28   [+0.05,+0.51]    6.07% avg, 4.84% median
+  swing 3/3 moved: 18% of trades
+  swing 2/2 moved: 28% of trades
+
+ANY TREND                             n  win1R  win2R   avg1R   avg2R   95% range of avg2R   stop %
+B (today)                          2025   49.9   40.0   -0.01   -0.05   [-0.14,+0.04]    5.33% avg, 4.00% median
+swing 3/3                          2025   49.8   39.2   -0.02   -0.07   [-0.15,+0.01]    5.07% avg, 3.85% median
+swing 2/2                          2025   49.5   38.1   -0.03   -0.08   [-0.16,-0.00]    4.79% avg, 3.65% median
+  swing 3/3 moved: 16% of trades
+  swing 2/2 moved: 32% of trades

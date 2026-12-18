@@ -176,6 +176,44 @@ The answer chips get a 4H trend chip and a 15m chip.
 - It is its own small route taking pair, exchange and side (`/chart_facts` needs a divergence
   signal, which a Watch row does not have). (My call.)
 
+### The Scan table and the short text (added after the mockup)
+The owner saw the mockup (https://claude.ai/artifact/QBTToNthGZkX3oeuu75RWG) and asked for
+both of these, to "remove the unnecessary sentences so we can maximize and use full info".
+- Two new columns after Answer: **4H trend** (`✓ Up` / `✓ Down` when it agrees, `× Up` /
+  `× Down` when it is against the row, `–` unknown) and **15m MACD** (`✓ On side`,
+  `… Almost`, `× Against`, `–` unknown or a 4H-only row). On a phone they stack with the
+  others, as the row does today. The table's existing columns stay.
+- Every answer reason becomes one short line; the full sentence moves into the pill's tooltip,
+  so nothing is lost. Each case's wording is on the mockup's second board, for example
+  "No. Already ran 1.2R.", "Not yet. CPI m/m in 3h.", "Not yet. 15m MACD still bearish.",
+  "Yes. All checks pass. Risk 1.8% to 183.90.". The row shows the short line under the pill;
+  the opened row shows it next to the pill.
+- The opened row's "In plain words" line under the answer chips is removed (the chips say it);
+  the levels strip loses its small hint lines ("get out here if wrong", ...), which move into
+  the tooltips. The context cards, setup steps, score card, tags and glossary stay.
+- The brief keeps its cards and becomes one heading ("3 Yes · 3 Not yet · 2 Watch") and one
+  line (BTC 4H state, the next USD print, the three-timeframe rule).
+- `entry_verdict` returns both: `reason` (short) and `detail` (today's full sentence, adapted
+  to the new rules). Builder's call how the page fetches the tooltip text.
+
+### The stop of a 1H divergence (added after the mockup)
+The owner: "don't make the stop too far, put it where the recent 1H [swing] is, for
+invalidation". No cap on the stop's distance (the owner declined one).
+- For a 1H divergence the stop sits beyond the **most recent 1H swing high** (short) or
+  **swing low** (long) that is: at or after B's price bar, a swing by 3 candles on each side
+  (`find_pivots(.., 3, 3)`, as `ltf_trigger` uses), confirmed by the signal bar (its third
+  candle after the swing is at or before the signal bar, so later scans never move it), and
+  beyond the signal price. Buffer as today: `STOP_ATR` (0.25) x ATR at that swing bar.
+  No such swing: B, exactly as today. New constant `STOP_SWING = 3`.
+- In `_mk` for `tf == "1h"` only, so the live scan, `evaluate_status`, the levels, the chart
+  and `--backtest` all use the same stop. 4H rows keep B (they never give an entry).
+- Measured (section 6 of the test file): it moves the stop on about 1 trade in 6, median
+  distance 3.9% -> 3.8% of price, win rate at 1R 56.1% -> 55.2% (within luck). In a short
+  divergence the latest higher high is usually B itself, which is why it moves so rarely.
+- Tests: a swing after B and beyond the entry wins over B; a swing confirmed only after the
+  signal bar is ignored; a swing on the wrong side of the entry is ignored; none -> B; a 4H
+  signal keeps B.
+
 ### Page and docs
 - Tags page: `+ PATTERN`; the Watch pill; the 4H trend and 15m chips explained.
 - Method page and the Answer header tooltip: the new rules in order.

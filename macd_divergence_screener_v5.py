@@ -3073,15 +3073,20 @@ _frame_lock = threading.Lock()
 _chart_venues = {}          # exchange id -> (ccxt exchange, RateLimiter), built on first use
 
 
+def _cfg(tf):
+    """Bars, minutes and label of a chart timeframe; 15m is only asked for by /m15, so not in TF_CFG."""
+    return TF_CFG[tf] if tf in TF_CFG else {"bars": LTF_BARS_15M, "minutes": 15, "label": "15m"}
+
+
 def _fetch_frame(exid, pair, tf):
     """Raw candles for one pair and timeframe, the still-open one included,
     as deep as the scan reads so MACD has settled. Raises ChartError."""
-    what = f"{pair} {TF_CFG[tf]['label']} candles"
+    what = f"{pair} {_cfg(tf)['label']} candles"
     try:
         if exid not in _chart_venues:
             _chart_venues[exid] = (make_exchange(exid, rate_limit=False), RateLimiter(SPEED["safe"]["rps"][exid]))
         ex, limiter = _chart_venues[exid]
-        raw = fetch_df_deep(ex, limiter, pair, tf, TF_CFG[tf]["bars"])
+        raw = fetch_df_deep(ex, limiter, pair, tf, _cfg(tf)["bars"])
     except Exception as e:
         raise ChartError(f"{str(exid).upper()} could not be asked for {what}: {e}") from None
     if raw is None or raw.empty:
@@ -3099,7 +3104,7 @@ def fresh_frame(exid, pair, tf, refresh=False):
         if hit and not refresh and time.monotonic() - hit[0] < FRAME_TTL_S:
             return hit[1:]
         raw = _fetch_frame(exid, pair, tf)
-        forming = len(drop_forming_candle(raw, TF_CFG[tf]["minutes"])) < len(raw)
+        forming = len(drop_forming_candle(raw, _cfg(tf)["minutes"])) < len(raw)
         out = (with_indicators(raw), forming, int(time.time() * 1000))
         for old in [k for k, v in _frames.items() if time.monotonic() - v[0] > 10 * FRAME_TTL_S]:
             del _frames[old]
@@ -3772,6 +3777,23 @@ def chart_facts_route():
     return _chart_reply(lambda df, d, sig, forming, as_of: jsonify(chart_facts(df, d, sig, forming, as_of)))
 
 
+@app.route("/m15")
+def m15_route():
+    """The 15m MACD state now for a row of the last scan, from completed 15m candles."""
+    pair, side, exid = (request.args.get(k, "") for k in ("pair", "side", "exchange"))
+    with _lock:
+        row = next((r for r in _state["results"] if (r.get("pair"), r.get("side"), r.get("exchange")) == (pair, side, exid)), None)
+    if row is None:
+        return jsonify({"error": "This row is not in the last scan any more. Scan again."}), 404
+    try:
+        df, forming, as_of = fresh_frame(exid, pair, "15m")
+        return jsonify({"state": m15_state(df.iloc[:-1] if forming else df, side), "as_of": as_of})
+    except ChartError as e:
+        return jsonify({"error": str(e)}), 502
+    except Exception as e:
+        return jsonify({"error": f"The 15m state could not be read: {e}"}), 500
+
+
 @app.route("/patterns")
 def patterns_route():
     """The last scan's chart patterns, without the geometry their charts are drawn from."""
@@ -4007,7 +4029,7 @@ def scan_route():
                         raw = fetch_df_deep(worker_ex(o), V[o]["limiter"], osym, tf, TF_CFG[tf]["bars"])
                         if raw is None or len(raw) < 80:
                             continue
-                        df = drop_forming_candle(raw, TF_CFG[tf]["minutes"])
+                        df = drop_forming_candle(raw, _cfg(tf)["minutes"])
                         fdf, df = forming_df(raw, df), with_indicators(df)
                         for r in rows:
                             if r["primary_tf"] == tf and venue_confirms(r["signals"][tf], df, fdf, rules):

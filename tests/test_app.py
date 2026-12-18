@@ -518,6 +518,47 @@ class ChartData(unittest.TestCase):
                          "touches": [[ms(first), 99.0], [ms(mid), 98.1], [ms(late), 97.5]], "pole": None,
                          "break_level": 97.0, "at": ms(last)}}
 
+    def m15_frame(self, gaps):
+        """Completed 15m candles whose MACD-signal gaps are `gaps`, then a forming one."""
+        now = m.pd.Timestamp.now(tz="UTC").floor("15min").tz_localize(None)
+        idx = m.pd.date_range(end=now, periods=len(gaps), freq="15min")
+        return m.pd.DataFrame({"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0,
+                               "macd": gaps, "signal": 0.0}, index=idx)
+
+    def with_gaps(self, gaps):
+        self.frame = self.m15_frame(gaps)
+        wi, m.with_indicators = m.with_indicators, lambda d: d
+        self.addCleanup(setattr, m, "with_indicators", wi)
+
+    Q15 = {"pair": "ENS/USDT:USDT", "side": "bullish", "exchange": "binance"}
+
+    def test_m15_route_reads_completed_15m_candles(self):
+        self.with_gaps([-10, -8, -6, 5])                    # forming candle alone would be "on"
+        r = self.c.get("/m15", query_string=self.Q15)
+        self.assertEqual((r.status_code, r.get_json()["state"]), (200, "almost"))
+        self.assertIsInstance(r.get_json()["as_of"], int)
+        self.assertEqual(self.calls, [("binance", "ENS/USDT:USDT", "15m")])
+
+    def test_m15_route_refuses_a_row_not_in_the_last_scan(self):
+        for bad in (dict(side="bearish"), dict(exchange="okx"), dict(pair="X/USDT:USDT")):
+            r = self.c.get("/m15", query_string=dict(self.Q15, **bad))
+            self.assertEqual((r.status_code, "error" in r.get_json()), (404, True), bad)
+        self.assertEqual(self.calls, [])
+
+    def test_m15_route_answers_for_a_watch_row(self):
+        m._state["results"] = [{"pair": "ENS/USDT:USDT", "side": "bullish", "exchange": "binance",
+                                "kind": "watch", "signals": {}}]
+        self.with_gaps([-5, -4, 1, 2])
+        self.assertEqual(self.c.get("/m15", query_string=self.Q15).get_json()["state"], "on")
+
+    def test_m15_route_502_on_a_chart_error_and_null_when_too_short(self):
+        self.with_gaps([-5, -4, 1])
+        self.assertIsNone(self.c.get("/m15", query_string=self.Q15).get_json()["state"])   # 2 completed rows
+        self.fail = "no candles"
+        self.assertEqual(self.c.get("/m15", query_string=dict(self.Q15)).status_code, 200)  # reused within 60 s
+        m._frames.clear()
+        self.assertEqual(self.c.get("/m15", query_string=self.Q15).status_code, 502)
+
     def test_the_now_chart_draws_the_rows_pattern_and_never_fails_over_it(self):
         row = self.pattern()
         m._state["patterns"] = [row]

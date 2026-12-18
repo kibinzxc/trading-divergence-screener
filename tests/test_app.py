@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 
+import pandas as pd
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import macd_divergence_screener_v5 as m  # noqa: E402
 from tests.helpers import LONG, RESIST_BREAK, wave_df, zigzag_df  # noqa: E402
@@ -826,7 +828,8 @@ class Page(unittest.TestCase):
                      'id="ptWhen"',
                      "Context only, not entry signals. Ordered by what happened most recently. In the backtest the short setups beat random shorts on 1H but not on 4H, on about 60 days of 1H history: a lead, not a rule. "
                      "See Tags for what each pattern looks like.",
-                     'data-pf="all"', 'data-pf="flag"', 'data-pf="triangle"', 'data-pf="line"'):
+                     'data-pf="all"', 'data-pf="flag"', 'data-pf="triangle"', 'data-pf="line"',
+                     'data-pf="double"', 'data-pf="head_shoulders"', 'data-pf="wedge"', ">Doubles<", ">H&amp;S<", ">Wedges<"):
             self.assertIn(want, page, want)
         head = re.search(r'<table id="ptT"[^>]*>\s*<thead>(.*?)</thead>', page, re.S).group(1)
         self.assertEqual(re.findall(r"<th[^>]*>([^<]+)</th>", head),
@@ -848,9 +851,9 @@ class Page(unittest.TestCase):
     def test_tags_page_lists_the_chart_patterns(self):
         groups = re.search(r"var TAG_GROUPS = \[(.*?)\n\];", self.html, re.S).group(1)
         line = [l for l in groups.splitlines() if "Chart patterns" in l][0]
-        self.assertIn("['FLAG','TRIANGLE','DIAGONAL RESISTANCE','DIAGONAL SUPPORT']", line)
+        self.assertIn("['FLAG','TRIANGLE','DIAGONAL RESISTANCE','DIAGONAL SUPPORT','DOUBLE TOP / BOTTOM','HEAD AND SHOULDERS','WEDGE']", line)
         tip = re.search(r"var TIP = \{(.*?)\n\};", self.html, re.S).group(1)
-        for k in ("FLAG", "TRIANGLE", "DIAGONAL RESISTANCE", "DIAGONAL SUPPORT"):
+        for k in ("FLAG", "TRIANGLE", "DIAGONAL RESISTANCE", "DIAGONAL SUPPORT", "DOUBLE TOP / BOTTOM", "HEAD AND SHOULDERS", "WEDGE"):
             self.assertIn("'" + k + "':", tip, k)
 
     def test_oi_column_and_tags_page(self):
@@ -1106,7 +1109,8 @@ class PageLogic(unittest.TestCase):
         want = ['VOLUME SPIKE', 'RANGE EXPANSION', 'BIG MOVE', 'AT RANGE HIGH', 'ABOVE 7D HIGH', 'AT RANGE LOW',
                 'BELOW 7D LOW', 'BUILDING', 'BUILDING AT HIGHS', 'TRIPLE', 'W-PATTERN', 'ZERO-LINE CROSS',
                 'NEW LONGS', 'NEW SHORTS', 'SHORT COVERING', 'CAPITULATION',
-                'FLAG', 'TRIANGLE', 'DIAGONAL RESISTANCE', 'DIAGONAL SUPPORT']
+                'FLAG', 'TRIANGLE', 'DIAGONAL RESISTANCE', 'DIAGONAL SUPPORT',
+                'DOUBLE TOP / BOTTOM', 'HEAD AND SHOULDERS', 'WEDGE']
         self.assertEqual(self.js_value("TAG_SAMPLES"), want)
         svgs = self.js_value("TAG_SAMPLES.map(tagSample)")
         for k, s in zip(want, svgs):
@@ -1389,6 +1393,25 @@ class PageLogic(unittest.TestCase):
         self.assertEqual(pick("triangle"), [4])
         self.assertEqual(pick("line"), [2, 3])
 
+    def test_the_reversal_filters_pick_only_their_kind(self):
+        rows = ("[{id:0, pair:'A/USDT:USDT', tf:'1h', kind:'double', state:'forming', captured:9, now:{gap_pct:1}},"
+                " {id:1, pair:'B/USDT:USDT', tf:'1h', kind:'head_shoulders', state:'forming', captured:9, now:{gap_pct:1}},"
+                " {id:2, pair:'C/USDT:USDT', tf:'1h', kind:'wedge', state:'forming', captured:9, now:{progress:0.6}},"
+                " {id:3, pair:'D/USDT:USDT', tf:'1h', kind:'flag', state:'forming', captured:9, now:{bars:6}}]")
+        pick = lambda f: self.js_value("ptPick(" + rows + ", '" + f + "').map(function(r){ return r.id; })")
+        self.assertEqual(pick("double"), [0])
+        self.assertEqual(pick("head_shoulders"), [1])
+        self.assertEqual(pick("wedge"), [2])
+        self.assertEqual(pick("line"), [])
+        self.assertEqual(self.js_value("PT_TIP"), {"flag": "FLAG", "triangle": "TRIANGLE", "resistance": "DIAGONAL RESISTANCE",
+                         "support": "DIAGONAL SUPPORT", "double": "DOUBLE TOP / BOTTOM", "head_shoulders": "HEAD AND SHOULDERS", "wedge": "WEDGE"})
+
+    def test_an_empty_reversal_filter_says_so(self):
+        rows = "[{id:0, pair:'A/USDT:USDT', exchange:'binance', tf:'1h', kind:'flag', state:'forming', captured:9, now:{bars:6}}]"
+        for f in ("double", "head_shoulders", "wedge"):
+            got = self.js_value("(_prows = " + rows + ", _pts = '2026-01-01T00:00:00Z', _pf = '" + f + "', renderPatterns(), els.ptEmpty.textContent)")
+            self.assertEqual(got, "No patterns match this filter.", f)
+
     def test_near_the_line_sorts_between_at_the_line_and_forming(self):
         near = (self.PATS[:-1] + ", {id:5, pair:'FFF/USDT:USDT', tf:'1h', kind:'resistance', side:'bearish',"
                 " state:'near the line', name:'Diagonal resistance', n_touches:3, captured:9000}]")
@@ -1548,6 +1571,8 @@ class PageLogic(unittest.TestCase):
     def test_pattern_samples_meet_the_scanner_rules(self):
         names = ['FLAG', 'TRIANGLE', 'DIAGONAL RESISTANCE', 'DIAGONAL SUPPORT']
         d = dict(zip(names, self.js_value(json.dumps(names) + ".map(tagSampleData)")))
+        self.assertEqual(self.js_value("['DOUBLE TOP / BOTTOM','HEAD AND SHOULDERS','WEDGE'].map(function(k){ return !!tagSampleData(k).rings.length; })"),
+                         [True, True, True])
         at = lambda l, i: l[1] + (l[3] - l[1]) * (i - l[0]) / (l[2] - l[0])
         for k, s in d.items():
             self.assertTrue(s["rings"], k)
@@ -1572,6 +1597,18 @@ class PageLogic(unittest.TestCase):
             self.assertTrue(len(t) == 3 and t[-1] - t[0] >= 30, k)
             for i in range(t[0], t[-1] + 1):                                          # no close beyond it
                 self.assertTrue((s["candles"][i]["c"] <= at(line, i)) if upper else (s["candles"][i]["c"] >= at(line, i)), (k, i))
+
+    def test_reversal_samples_are_found_by_the_scanner(self):
+        want = {'DOUBLE TOP / BOTTOM': ("double", "BOTTOM", "bullish"),
+                'HEAD AND SHOULDERS': ("head_shoulders", "INVERSE", "bullish"),
+                'WEDGE': ("wedge", "FALLING", "bullish")}
+        d = dict(zip(want, self.js_value(json.dumps(list(want)) + ".map(function(k){ return tagSampleData(k).candles; })")))
+        for k, (kind, sub, side) in want.items():
+            df = pd.DataFrame(d[k]).rename(columns={"o": "open", "h": "high", "l": "low", "c": "close"})
+            df["volume"] = 1.0
+            df.index = pd.date_range("2026-01-01", periods=len(df), freq="4h")
+            got = [p for p in m.detect_patterns(df.join(m.compute_indicators(df)[["atr"]])) if p["kind"] == kind]
+            self.assertEqual([(p["sub"], p["side"], p["state"]) for p in got], [(sub, side, "forming")], k)
 
 
 def real_rows():

@@ -23,7 +23,7 @@ serves both the API and a browser dashboard.
   never costs the row. The venue the data came from is shown under the pair.
   Picking one exchange scans only that one, without venue tags.
 - **Liquidity gate**: a pair is only scanned if its true rolling 7-day traded
-  value clears a floor (default $70M/week ≈ $10M/day).
+  value clears a floor (default $20M/week ≈ $3M/day, up to 700 pairs).
 - **Thin-coin filters**: a top-of-book spread above 0.10% or a 4H ATR outside
   0.6%–8% of price keeps a pair out of the scan; a timeframe with fewer than
   300 completed bars is not analysed on that timeframe; a pair with a setup
@@ -185,7 +185,7 @@ serves both the API and a browser dashboard.
 
   The **Building** filter lists coins that are not movers yet but have what
   comes before a mover day more often than for other quiet coins. A main-list
-  coin (at or above the default $70M a week) that is not a mover is
+  coin (at or above $70M a week, its own gate, tested on those coins only) that is not a mover is
   tagged `BUILDING` when its last 3 completed days' traded value is at 1.3x+
   its 20-day average (`MOVER_BUILD_MULT`), or `BUILDING AT HIGHS` when its last
   close is also in the top 30% of its 20-day range (`MOVER_BUILD_POS`). Thin
@@ -369,8 +369,8 @@ Common query params (all optional, sane defaults apply):
   above), `okx`, `binance`, or `bybit`. `/movers` takes one exchange (default `okx`)
 - `strictness` — `balanced` (default) or `strict`
 - `speed` — `safe`, `normal` (default), `fast`
-- `min_weekly_vol` — liquidity floor in USD (default `70000000`)
-- `max_pairs` — cap on pairs scanned (default `400`)
+- `min_weekly_vol` — liquidity floor in USD (default `20000000`)
+- `max_pairs` — cap on pairs scanned (default `700`)
 - `symbols` — comma-separated symbol allowlist
 
 ## News calendar

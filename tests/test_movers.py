@@ -2,6 +2,7 @@
 
 Run with:  python -m unittest tests.test_movers -v
 """
+import inspect
 import os
 import sys
 import unittest
@@ -10,6 +11,13 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import macd_divergence_screener_v5 as m  # noqa: E402
+
+
+class ScanDefaults(unittest.TestCase):
+    def test_scan_floor_is_20m_and_building_keeps_its_tested_70m(self):
+        self.assertEqual((m.DEFAULT_MIN_WEEKLY_VOL, m.DEFAULT_MAX_PAIRS, m.BUILDING_MIN_WEEKLY_VOL),
+                         (20_000_000, 700, 70_000_000))
+        self.assertEqual(inspect.signature(m.building_replay).parameters["min_weekly"].default, 70_000_000)
 
 
 class ClassifyMover(unittest.TestCase):

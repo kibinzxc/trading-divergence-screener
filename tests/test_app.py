@@ -1100,6 +1100,14 @@ class PageLogic(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
+    def test_page_defaults_take_700_pairs_and_20m(self):
+        page = m.app.test_client().get("/").get_data(as_text=True)
+        self.assertIn('id="maxPairs" value="700" min="10" max="1000"', page)
+        self.assertIn("$20M/week is about $3M/day", page)
+        self.assertNotIn("|| 70)", page)
+        self.assertEqual(self.js_value("(document.getElementById('maxPairs').value = '975', stepPairs(25), stepPairs(25),"
+                                       " document.getElementById('maxPairs').value)"), 1000)
+
     def test_both_scan_buttons_follow_the_scan(self):
         got = self.js_value("(function(){ setRunBtns('disabled', true); var a = [els.runBtn.disabled, els.barRun.disabled];"
                             " setRunBtns('textContent', 'Scan again'); return a.concat([els.runBtn.textContent, els.barRun.textContent]); })()")

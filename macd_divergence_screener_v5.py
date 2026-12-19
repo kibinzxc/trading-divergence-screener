@@ -42,7 +42,7 @@ WHAT CHANGED FROM v3.3 (and why)
 
 2. WEEKLY VOLUME GATE: NEW, and it is the only universe filter.
    A pair is scanned if its rolling 7-day traded value clears the floor
-   (default $70M/week ≈ $10M/day). That is the "can I actually hold this
+   (default $20M/week ≈ $3M/day). That is the "can I actually hold this
    for a week" test. See weekly_usd_volume() for how it is computed without
    trusting any exchange's OHLCV volume units.
 
@@ -69,7 +69,7 @@ WHAT CHANGED FROM v3.3 (and why)
    listing like ENS could never appear no matter how good the setup. There
    is no basket now. The scanner walks every active linear USDT perp on the
    exchange, keeps the ones above the weekly volume floor, and scans all of
-   them (bounded by Max pairs, default 400).
+   them (bounded by Max pairs, default 700).
 
 7. SPEED: the scan is now threaded (per-thread ccxt instance, one shared
    token-bucket limiter) because scanning 300+ pairs sequentially at
@@ -238,8 +238,9 @@ def is_tradfi(mkt):
         return True
     return mkt.get("base") in EQUITY_BASES
 
-DEFAULT_MIN_WEEKLY_VOL = 70_000_000      # $70M / 7 days ≈ $10M/day
-DEFAULT_MAX_PAIRS      = 400
+DEFAULT_MIN_WEEKLY_VOL = 20_000_000      # $20M / 7 days ≈ $3M/day
+DEFAULT_MAX_PAIRS      = 700
+BUILDING_MIN_WEEKLY_VOL = 70_000_000     # BUILDING was measured on $70M+ coins only
 PREGATE_SLACK          = 0.30            # loose: the real gate is the 7-day measurement
 MOVED_PCT              = 2.0             # beyond this the setup is "extended"
 DISPLAY_TZ_OFFSET_H    = 8               # PHT / UTC+8 for displayed timestamps
@@ -2601,7 +2602,7 @@ def pair_context(ex, limiter, sym, live_price, fund_day, wk_vol):
         mover = analyse_mover(df, live_price)
         if mover is not None:
             mover["flags"] = classify_mover(
-                mover, building_ok=(wk_vol is not None and wk_vol >= DEFAULT_MIN_WEEKLY_VOL))[1]
+                mover, building_ok=(wk_vol is not None and wk_vol >= BUILDING_MIN_WEEKLY_VOL))[1]
         hist = fetch_oi_history(ex, limiter, sym, OI_LOOKBACK_D + 4)
         return mover, flow_context(hist, df, live_price, fund_day, wk_vol), None, df, hist
     except Exception as e:
@@ -3499,7 +3500,7 @@ replayed, and neither are the scan's pair filters: the weekly volume floor, the 
 and the spread / OI thin-coin filters (pairs are the most liquid now). Funding is not replayed.""")
 
 
-def building_replay(df, min_weekly=DEFAULT_MIN_WEEKLY_VOL):
+def building_replay(df, min_weekly=BUILDING_MIN_WEEKLY_VOL):
     """Replay the movers rules on completed daily bars. Day i is classified once,
     from df.iloc[:i + 1] only. A quiet day (not a mover) that passes the weekly
     volume gate is kept with its BUILDING tag, if any, and whether day i + 1 was a
@@ -3578,7 +3579,7 @@ def run_building_backtest(exid="binance", n_pairs=150, symbols=()):
         print(f"{label:<24}{half([r for r in g if r['time'] < cut])} | "
               f"{half([r for r in g if r['time'] >= cut])}")
     print(f"""
-A quiet day is a completed daily bar that passes the ${DEFAULT_MIN_WEEKLY_VOL / 1e6:.0f}M / 7-day volume gate and is not
+A quiet day is a completed daily bar that passes the ${BUILDING_MIN_WEEKLY_VOL / 1e6:.0f}M / 7-day volume gate and is not
 a mover. Mover next day = day D+1 qualifies on the Movers tab rules; strong = volume spike
 and range expansion on D+1 together. BUILDING: 3-day volume >= {MOVER_BUILD_MULT}x the {MOVER_LOOKBACK_D}-day average;
 AT HIGHS: also in the top {100 - MOVER_BUILD_POS}% of the {MOVER_LOOKBACK_D}-day range. Fewer than {BT_MIN_N} -> insufficient.
@@ -4586,7 +4587,7 @@ def movers_route():
 
                 qualifies, flags, score = classify_mover(
                     m, thin=(tier == "thin"),
-                    building_ok=(wk_vol is not None and wk_vol >= DEFAULT_MIN_WEEKLY_VOL))
+                    building_ok=(wk_vol is not None and wk_vol >= BUILDING_MIN_WEEKLY_VOL))
                 if not qualifies:
                     building = is_building(flags)
                     with clock:
@@ -5170,7 +5171,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
 
           <div class="ss"><div class="fl">Minimum weekly volume ($M)</div>
             <div class="nw"><button class="nb" onclick="stepVol(-10)" aria-label="Lower the volume floor">-</button><input type="number" id="minVol" value="__DEFAULT_VOL_M__" min="5" max="2000" step="10"><button class="nb" onclick="stepVol(10)" aria-label="Raise the volume floor">+</button></div>
-            <div class="hint">Rolling 7-day traded value. $70M/week is about $10M/day.</div>
+            <div class="hint">Rolling 7-day traded value. $20M/week is about $3M/day.</div>
             <button class="gbtn" id="uniBtn" style="margin-top:8px" onclick="checkUniverse()">How many coins pass?</button>
             <div id="uniOut" class="hint"></div></div>
 
@@ -5182,7 +5183,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
             <div class="hint" id="strHint">Two MACD waves with a real bump between them; the price and MACD differences must clear a minimum size.</div></div>
 
           <div class="ss"><div class="fl">Max pairs to scan</div>
-            <div class="nw"><button class="nb" onclick="stepPairs(-25)" aria-label="Fewer pairs">-</button><input type="number" id="maxPairs" value="__DEFAULT_MAX_PAIRS__" min="10" max="600" step="25"><button class="nb" onclick="stepPairs(25)" aria-label="More pairs">+</button></div>
+            <div class="nw"><button class="nb" onclick="stepPairs(-25)" aria-label="Fewer pairs">-</button><input type="number" id="maxPairs" value="__DEFAULT_MAX_PAIRS__" min="10" max="1000" step="25"><button class="nb" onclick="stepPairs(25)" aria-label="More pairs">+</button></div>
             <div class="hint">Most liquid first. Raise it to reach deeper into the tail.</div></div>
 
           <div class="ss"><div class="fl">Scan speed</div>
@@ -5264,7 +5265,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
   <div class="wbar">
     <select id="mvExchange"><option value="okx">OKX</option><option value="binance">Binance</option><option value="bybit">Bybit</option></select>
     <button class="rbtn" id="mvRunBtn" onclick="startMovers()">Scan Movers</button>
-    <label class="mv-thin" title="Also measure coins trading $__MOVER_THIN_M__M a week up to the volume floor. They are listed in their own section and need a volume spike AND range expansion together, since on a thin coin one big order is a volume spike by itself. Expect worse fills, slippage through stops, and wicks that clear stops and snap back: size down."><input type="checkbox" id="mvThin" onchange="mvThinPref()"> Include thin coins ($__MOVER_THIN_M__M+/wk)</label>
+    <label class="mv-thin" title="Also measure coins trading $__MOVER_THIN_M__M a week up to the volume floor. They are listed in their own section and need a volume spike AND range expansion together, since on a thin coin one big order is a volume spike by itself. Expect worse fills, slippage through stops, and wicks that clear stops and snap back: size down. At a $__MOVER_THIN_M__M floor or lower this adds nothing: every $__MOVER_THIN_M__M+ coin is already in the main list."><input type="checkbox" id="mvThin" onchange="mvThinPref()"> Include thin coins ($__MOVER_THIN_M__M+/wk)</label>
     <span class="wprog" id="mvProg"></span>
   </div>
   <div class="sig-filters">
@@ -6109,9 +6110,9 @@ function loadMovers(){
 function startMovers(){
   if(mes){ mes.close(); mes = null; }
   var ex  = document.getElementById('mvExchange').value;
-  var vol = (parseInt(document.getElementById('minVol').value) || 70) * 1e6;
+  var vol = (parseInt(document.getElementById('minVol').value) || __DEFAULT_VOL_M__) * 1e6;
   var spd = document.querySelector('#spdG .tbtn.active').dataset.val;
-  var mp  = parseInt(document.getElementById('maxPairs').value) || 400;
+  var mp  = parseInt(document.getElementById('maxPairs').value) || __DEFAULT_MAX_PAIRS__;
   var btn = document.getElementById('mvRunBtn');
   btn.disabled = true;
   _mrows = [];
@@ -6175,16 +6176,16 @@ var STR_HINTS = {
 });
 function stepVol(d){
   var i = document.getElementById('minVol');
-  i.value = Math.max(5, Math.min(2000, (parseInt(i.value) || 70) + d));
+  i.value = Math.max(5, Math.min(2000, (parseInt(i.value) || __DEFAULT_VOL_M__) + d));
 }
 function stepPairs(d){
   var i = document.getElementById('maxPairs');
-  i.value = Math.max(10, Math.min(600, (parseInt(i.value) || 400) + d));
+  i.value = Math.max(10, Math.min(1000, (parseInt(i.value) || __DEFAULT_MAX_PAIRS__) + d));
 }
 function checkUniverse(){
   var btn = document.getElementById('uniBtn'), out = document.getElementById('uniOut');
   var ex = document.getElementById('exchange').value;
-  var vol = (parseInt(document.getElementById('minVol').value) || 70) * 1e6;
+  var vol = (parseInt(document.getElementById('minVol').value) || __DEFAULT_VOL_M__) * 1e6;
   btn.disabled = true; btn.textContent = 'Checking...';
   out.textContent = '';
   fetch('/universe?exchange=' + ex + '&min_weekly_vol=' + vol)
@@ -6912,8 +6913,8 @@ function startScan(){
   var exch = document.getElementById('exchange').value;
   var str  = document.querySelector('#strG .tbtn.active').dataset.val;
   var spd  = document.querySelector('#spdG .tbtn.active').dataset.val;
-  var vol  = (parseInt(document.getElementById('minVol').value) || 70) * 1e6;
-  var mp   = parseInt(document.getElementById('maxPairs').value) || 400;
+  var vol  = (parseInt(document.getElementById('minVol').value) || __DEFAULT_VOL_M__) * 1e6;
+  var mp   = parseInt(document.getElementById('maxPairs').value) || __DEFAULT_MAX_PAIRS__;
   var syms = document.getElementById('symOverride').value.trim();
 
   var url = '/scan?exchange=' + exch + '&strictness=' + str +

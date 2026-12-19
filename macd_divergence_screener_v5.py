@@ -144,6 +144,8 @@ PRICE_TAIL  = 2        # a wave's price extreme may print up to 2 bars after the
 MAX_BUMPS   = 1        # 2 = the spec's extended mode (off by default)
 STOP_ATR       = 0.25   # the stop sits this many ATR beyond price extreme B (a 1H divergence: beyond its most recent 1H swing, see recent_swing; else beyond B)
 STOP_SWING     = 3      # candles each side of a 1H swing the stop may sit beyond
+HL_SWING       = 5      # candles each side of a 1H swing high in the higher-low check
+HL_LOOKBACK    = 150    # 1H candles before A searched for the last leg up
 OI_AGAINST_PCT = 5.0    # OI rising more than this into B, against the signal, costs points
 GRADE_A, GRADE_B = 70, 55
 
@@ -1115,6 +1117,28 @@ def recent_swing(df, b, signal_bar, side, entry):
     return ok[-1] if ok else None
 
 
+def higher_low(df, d):
+    """(hl, hl_ref): does wave B hold above L0, the low the last 1H leg up started from?
+
+    H is the latest 5/5 swing high before A that is higher than the swing high before it; L0 is the
+    lowest low between the two. hl_ref is {"price", "ms"} of L0, or None when there was no leg up
+    (hl False) or fewer than HL_LOOKBACK candles precede A (hl None). Shorts mirror it."""
+    bull, a_p = d["side"] == "bullish", d["a_p"]
+    if a_p < HL_LOOKBACK:
+        return None, None
+    hi, lo = df["high"].values, df["low"].values
+    sw, ext = (hi, lo) if bull else (lo, hi)         # swings of the leg, its far end
+    pivots = find_pivots(sw, HL_SWING, HL_SWING)[0 if bull else 1]
+    pivots = [p for p in pivots if a_p - HL_LOOKBACK <= p < a_p]
+    for i in range(len(pivots) - 1, 0, -1):
+        if (sw[pivots[i]] > sw[pivots[i - 1]]) == bull and sw[pivots[i]] != sw[pivots[i - 1]]:
+            seg = ext[pivots[i - 1]:pivots[i] + 1]
+            j = pivots[i - 1] + int(np.argmin(seg) if bull else np.argmax(seg))
+            ref = {"price": px(float(ext[j])), "ms": int(df.index[j].timestamp() * 1000)}
+            return bool(d["b_price"] > ext[j] if bull else d["b_price"] < ext[j]), ref
+    return False, None
+
+
 def _mk(df, d, cfg, forming=False):
     """Signal record for one detect_wave_divergence() hit `d` on frame `df`.
 
@@ -1139,6 +1163,7 @@ def _mk(df, d, cfg, forming=False):
     after = macd[sb + 1:]
     zero_cross = bool(len(after) and ((macd[sb] <= 0 and after.max() > 0) if bull
                                       else (macd[sb] >= 0 and after.min() < 0)))
+    hl, hl_ref = higher_low(df, d) if cfg is TF_CFG["1h"] else (None, None)
     off = pd.Timedelta(hours=DISPLAY_TZ_OFFSET_H)
 
     def fmt(i):
@@ -1167,7 +1192,7 @@ def _mk(df, d, cfg, forming=False):
         "price_atr": round(d["price_atr"], 3), "macd_frac": round(d["macd_frac"], 4),
         "bump_frac": round(d["bump_frac"], 4),
         "zero_ok": d["zero_ok"], "triple": d["triple"], "vol_dry": d["vol_dry"],
-        "wick": d["wick"], "zero_cross": zero_cross,
+        "wick": d["wick"], "zero_cross": zero_cross, "hl": hl, "hl_ref": hl_ref,
         "_b": sb, "_d": d,
     }
 

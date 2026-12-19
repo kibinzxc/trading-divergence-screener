@@ -229,5 +229,55 @@ class Regime(unittest.TestCase):
         self.assertEqual(m.regime_tag("bullish", True, None), "COUNTER TREND")
 
 
+class HigherLow(unittest.TestCase):
+    LEAD = [(0, 100), (150, 100)]                         # flat: no swings
+
+    def legs(self, b):  # prior high 104 at 155, L0 96 at 165, H 110 at 185, A 102 at 197, bump 106 at 203, B at 213
+        return self.LEAD + [(155, 104), (165, 96), (185, 110), (197, 102), (203, 106), (213, b), (225, b + 3)]
+
+    def d_for(self, df, side="bullish", a_p=197, b=213):
+        col = "low" if side == "bullish" else "high"
+        return {"side": side, "a_p": a_p, "b_price": float(df[col].iloc[b])}
+
+    def test_b_above_the_leg_low_is_a_higher_low(self):
+        df = zigzag_df(self.legs(99), "1h")
+        hl, ref = m.higher_low(df, self.d_for(df))
+        self.assertTrue(hl)
+        self.assertEqual(ref["price"], m.px(95.8))     # 96 - wick 0.2
+        self.assertEqual(ref["ms"], int(df.index[165].timestamp() * 1000))
+
+    def test_b_at_or_below_the_leg_low_is_a_lower_low(self):
+        df = zigzag_df(self.legs(95), "1h")
+        self.assertEqual(m.higher_low(df, self.d_for(df))[0], False)
+
+    def test_the_lowest_low_between_the_swings_is_the_leg_low(self):
+        # swing lows at 160 (94.8) and 165 (95.8); the bounce at 162 is not a 5/5 swing high
+        pts = self.LEAD + [(155, 104), (160, 95), (162, 96.5), (165, 96), (185, 110), (197, 102),
+                           (203, 106), (213, 99), (225, 102)]
+        df = zigzag_df(pts, "1h")
+        self.assertEqual(m.higher_low(df, self.d_for(df))[1]["price"], m.px(94.8))
+
+    def test_only_lower_highs_in_150_candles_is_a_lower_low_without_a_level(self):
+        pts = self.LEAD + [(160, 110), (170, 100), (185, 106), (197, 102), (203, 104), (213, 99), (225, 102)]
+        df = zigzag_df(pts, "1h")
+        self.assertEqual(m.higher_low(df, self.d_for(df)), (False, None))
+
+    def test_too_few_candles_before_a_is_not_checked(self):
+        df = zigzag_df(self.legs(99), "1h")
+        self.assertEqual(m.higher_low(df, self.d_for(df, a_p=120)), (None, None))
+
+    def test_short_side_is_the_mirror(self):
+        df = zigzag_df([(x, 200 - p) for x, p in self.legs(99)], "1h")
+        hl, ref = m.higher_low(df, self.d_for(df, "bearish"))
+        self.assertTrue(hl)
+        self.assertEqual(ref["price"], m.px(104.2))
+
+    def test_mk_sets_hl_on_1h_only(self):
+        df, d = SwingStop().frame(False)
+        s1, s4 = m._mk(df, d, m.TF_CFG["1h"]), m._mk(df, d, m.TF_CFG["4h"])
+        self.assertIn(s1["hl"], (True, False, None))
+        self.assertEqual((s4["hl"], s4["hl_ref"]), (None, None))
+
+
 if __name__ == "__main__":
     unittest.main()

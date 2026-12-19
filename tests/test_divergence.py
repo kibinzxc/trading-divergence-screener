@@ -273,11 +273,15 @@ class HigherLow(unittest.TestCase):
         self.assertEqual(ref["price"], m.px(104.2))
 
     def test_mk_sets_hl_on_1h_only(self):
-        df, d = SwingStop().frame(False)
+        df = zigzag_df(self.legs(99), "1h")             # known answer: higher low over L0 = 95.8 at bar 165
+        for col, v in (("macd", 0.0), ("signal", 0.0), ("atr", 1.0), ("ema200", 100.0)):
+            df[col] = v
+        _, d = SwingStop().frame(False)                 # a divergence record _mk accepts
+        d = dict(d, a_p=197, b_p=213, signal_bar=225, b_price=float(df["low"].iloc[213]))
         s1, s4 = m._mk(df, d, m.TF_CFG["1h"]), m._mk(df, d, m.TF_CFG["4h"])
-        self.assertIn(s1["hl"], (True, False, None))
+        self.assertIs(s1["hl"], True)
+        self.assertEqual(s1["hl_ref"], {"price": m.px(95.8), "ms": int(df.index[165].timestamp() * 1000)})
         self.assertEqual((s4["hl"], s4["hl_ref"]), (None, None))
-
 
 if __name__ == "__main__":
     unittest.main()

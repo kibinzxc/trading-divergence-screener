@@ -119,9 +119,10 @@ class SavedState(unittest.TestCase):
         m.load_state()
         self.assertEqual((m._state["results"], m._state["ts"]), ([], None))
 
-    def test_state_from_version_5_is_ignored(self):
+    def test_state_from_version_6_is_ignored(self):
+        self.assertEqual(m.STATE_VERSION, 7)
         self.write({"results": [{"pair": "X", "tfs": ["4h"]}],
-                    "ts": "2026-11-19T00:00:00+00:00", "meta": {"tfs": ["4h", "1h"], "v": 5}})
+                    "ts": "2026-11-19T00:00:00+00:00", "meta": {"tfs": ["4h", "1h"], "v": 6}})
         m.load_state()
         self.assertEqual((m._state["results"], m._state["ts"]), ([], None))
 
@@ -135,7 +136,7 @@ class SavedState(unittest.TestCase):
         with open(m.STATE_FILE) as f:
             saved = json.load(f)
         self.assertEqual(sorted(saved), ["meta", "patterns", "results", "ts"])
-        self.assertEqual(saved["meta"]["v"], 6)
+        self.assertEqual(saved["meta"]["v"], 7)
         self.assertEqual(m._state["patterns"], [])           # a file from before patterns has none
 
     def test_pattern_rows_round_trip(self):
@@ -906,10 +907,10 @@ class Page(unittest.TestCase):
         self.assertIn("'+ PATTERN'", groups)
         self.assertNotIn("FAM['+ PATTERN']", self.html)
         tags = re.search(r'<div id="pg-tags".*?<div id="tagsBody"', self.html, re.S).group(0)
-        for want in ("Watch", "4H trend", "15m MACD", "Up", "Down", "Almost"):
+        for want in ("Watch", "Trend", "daily", "15m MACD", "Almost"):
             self.assertIn(want, tags, want)
         ans = re.search(r'<th class="sortable sorted" data-sort="score" title="([^"]*)"', self.html).group(1)
-        for want in ("4H trend", "15m MACD", "Watch", "almost"):
+        for want in ("daily trend", "lower low", "15m MACD", "Watch", "almost"):
             self.assertIn(want, ans, want)
         stop = re.search(r'<th title="([^"]*)">Stop</th>', self.html).group(1)
         self.assertIn("most recent 1H swing", stop)
@@ -927,7 +928,7 @@ class Page(unittest.TestCase):
         for stale in ("eight-column", "no trend/regime gate", "means for entries"):
             self.assertNotIn(stale, readme, stale)
         self.assertIn("A ten-column table", readme)
-        self.assertIn("4H trend, 15m MACD", readme)
+        self.assertIn("Trend (4H and daily), 15m MACD", readme)
 
     def test_building_filter_and_tags(self):
         for want in ('data-mf="build"', "function mvPick", "'BUILDING':", "'BUILDING AT HIGHS':"):
@@ -976,8 +977,8 @@ class Page(unittest.TestCase):
     def test_ten_columns(self):
         head = re.search(r'<table id="resT">\s*<thead>(.*?)</thead>', self.html, re.S).group(1)
         self.assertEqual(re.findall(r"<th[^>]*>([^<]+)</th>", head),
-                         ["Coin", "Side and TF", "Signal", "Grade", "Answer", "4H trend", "15m MACD", "Entry", "Stop", "7d OI"])
-        marks = re.findall(r'<th title="([^"]*)">(?:4H trend|15m MACD)</th>', head)
+                         ["Coin", "Side and TF", "Signal", "Grade", "Answer", "Trend", "15m MACD", "Entry", "Stop", "7d OI"])
+        marks = re.findall(r'<th title="([^"]*)">(?:Trend|15m MACD)</th>', head)
         self.assertEqual(len(marks), 2)
         for th in marks:                                      # each says what its marks mean
             self.assertIn("\u2713", th)
@@ -1046,7 +1047,7 @@ class Page(unittest.TestCase):
             self.assertGreaterEqual((hi + 0.05) / (lo + 0.05), 4.5, (fg, bg))
 
     def test_rows_stack_on_a_phone(self):
-        for want in ("@media (max-width:640px)", 'data-l="Entry"', 'data-l="Stop"', 'data-l="7d OI"', 'data-l="4H trend"', 'data-l="15m MACD"',
+        for want in ("@media (max-width:640px)", 'data-l="Entry"', 'data-l="Stop"', 'data-l="7d OI"', 'data-l="Trend"', 'data-l="15m MACD"',
                      "content:attr(data-l)"):
             self.assertIn(want, self.html, want)
 
@@ -1227,13 +1228,32 @@ class PageLogic(unittest.TestCase):
         self.assertIn(">Yes (early)</span>", got[5])                 # early from the answer, the signal bar has closed
         self.assertRegex(got[6], r'^<span class="ans watch" title="Watch\. 1H Bull flag broke up[^"]*">Watch</span>$')
 
+    def test_trend_cell_shows_4h_and_daily(self):
+        got = self.js_value("[[1, 1], [1, -1], [null, null], [1, undefined]].map(function(x){"
+                            " return trendCell(row1h('T', 'enter', 'Yes.', {trend4h: x[0], trend_d: x[1]})); })")
+        self.assertIn("\u2713 4H", got[0]); self.assertIn("\u2713 D", got[0])
+        self.assertIn("\u00d7 D", got[1])
+        self.assertIn("\u2013 4H", got[2]); self.assertIn("\u2013 D", got[2])
+        self.assertIn("\u2013 D", got[3]); self.assertNotIn("undefined", "".join(got))
+
+    def test_checks_carry_the_daily_and_the_1h_structure(self):
+        one = self.js_value("checks(row1h('H', 'wait', 'Not yet.', {trend4h: 1, trend_d: -1, hl: false, hl_ref: {price: 96, ms: 0}}))")
+        self.assertIn(["x", "Daily: below 200 EMA"], one)
+        self.assertIn(["x", "1H: lower low, broke 96"], one)
+        self.assertEqual(self.js_value("checks(WATCH)"), [["", "4H: above 200 EMA"], ["w", "Daily: not checked"], ["", "15m: almost"]])
+        got = self.js_value("[{hl: true, hl_ref: {price: 96, ms: 0}}, {hl: false, hl_ref: null}, {hl: null, hl_ref: null}, {}].map(function(x){"
+                            " return hlChip(row1h('H', 'wait', 'Not yet.', x)); }).concat([(function(r, s){ r.side = s; return hlChip(r); })(row1h('S', 'wait', 'Not yet.', {hl: true, hl_ref: {price: 5, ms: 0}}), 'bearish')])")
+        self.assertEqual(got, [["", "1H: higher low above 96"], ["x", "1H: no leg up in 6 days"],
+                               ["w", "1H structure: not checked"], ["w", "1H structure: not checked"], ["", "1H: lower high below 5"]])
+
     def test_trend_and_15m_cells(self):
         got = self.js_value("(function(){ function w(t, m, side){ return Object.assign({}, WATCH, {trend4h: t, m15: m, side: side || 'bullish'}); }"
                             " var four = row('FFF', 'wait', 'Not yet.', {trend4h: 1, m15: 'on'}), one = row1h('GGG', 'wait', 'Not yet.', {trend4h: -1, m15: 'against'});"
                             " return [[w(1), w(-1), w(null), w(-1, null, 'bearish'), w(1, null, 'bearish'), four, one].map(trendCell),"
                             " [w(1, 'on'), w(1, 'almost'), w(1, 'against'), w(1, null), four, one].map(m15Cell)]; })()")
         txt = [[re.sub(r"<[^>]+>", "", h) for h in hs] for hs in got]
-        self.assertEqual(txt[0], ["\u2713 Up", "\u00d7 Down", "\u2013", "\u2713 Down", "\u00d7 Up", "\u2713 Up", "\u00d7 Down"])
+        self.assertEqual(txt[0], ["\u2713 4H \u2013 D", "\u00d7 4H \u2013 D", "\u2013 4H \u2013 D", "\u2713 4H \u2013 D", "\u00d7 4H \u2013 D",
+                                  "\u2713 4H \u2013 D", "\u00d7 4H \u2013 D"])
         self.assertEqual(txt[1], ["\u2713 On side", "\u2026 Almost", "\u00d7 Against", "\u2013", "\u2013", "\u00d7 Against"])  # a 4H row: no 15m
 
     def test_watch_rows_filters_and_order(self):
@@ -1253,7 +1273,7 @@ class PageLogic(unittest.TestCase):
         cells = [re.sub(r"<[^>]+>", "", c) for c in re.findall(r"<td[^>]*>(.*?)</td>", row)]
         self.assertEqual(len(cells), 10)
         self.assertEqual([cells[i] for i in (3, 7, 8)], ["\u2013"] * 3)          # Grade, Entry, Stop
-        self.assertEqual((cells[5], cells[6], cells[9]), ("\u2713 Up", "\u2026 Almost", "+4.4%"))
+        self.assertEqual((cells[5], cells[6], cells[9]), ("\u2713 4H \u2013 D", "\u2026 Almost", "+4.4%"))
         self.assertIn('colspan="10"', det)
         self.assertIn("Chart unavailable until the patterns load. Open the Patterns tab.", det)
         self.assertIn('id="m15Now"', det)
@@ -1323,7 +1343,7 @@ class PageLogic(unittest.TestCase):
         line = re.sub(r"<[^>]+>", "", b["state"])
         self.assertIn("BTC 4H BEAR", line)
         self.assertIn("Next USD print CPI m/m in 3h 0m", line)
-        self.assertIn("4H trend picks the side \u00b7 1H divergence is the setup \u00b7 15m MACD says enter now", line)
+        self.assertIn("4H + daily trend picks the side \u00b7 1H divergence is the setup \u00b7 B holds above the last 1H leg \u00b7 15m MACD says enter now", line)
 
     def test_brief_with_only_not_yet_rows_and_a_far_print(self):
         b = self.js_value("brief([NO, WAIT], {btc: null,"
@@ -1363,9 +1383,9 @@ class PageLogic(unittest.TestCase):
         got = self.js_value("(scanMeta = {blocker: {ts_ms: 3 * 3600000, title: 'CPI m/m'}}, scanTs = 1,"
                             " [checks(YES), checks(WAIT), checks(NO)])")
         # fresh, grade, 4H trend (not checked), 4H signal (side only), price, the print inside the 12h window
-        self.assertEqual([c[0] for c in got[0]], ["", "", "w", "w", "", "w"])
-        self.assertEqual([c[0] for c in got[1]], ["", "", "w", "w", "w", "w"])
-        self.assertEqual(got[0][2:4], [["w", "4H: not checked"], ["w", "4H signal: sets the side, needs a 1H divergence"]])
+        self.assertEqual([c[0] for c in got[0]], ["", "", "w", "w", "w", "", "w"])
+        self.assertEqual([c[0] for c in got[1]], ["", "", "w", "w", "w", "w", "w"])
+        self.assertEqual(got[0][2:5], [["w", "4H: not checked"], ["w", "Daily: not checked"], ["w", "4H signal: sets the side, needs a 1H divergence"]])
         self.assertNotIn("With trend", json.dumps(got))
         self.assertEqual(got[2][1], ["x", "Grade C, needs B or better"])
         self.assertEqual(got[0][0][1], "Fresh: 1 of 12 bars used")
@@ -1375,9 +1395,8 @@ class PageLogic(unittest.TestCase):
         self.assertEqual(old[1][0], ["x", "Too old: 14 4H bars (limit 12)"])
         one = self.js_value("(scanMeta = {}, [[1, 'on'], [-1, 'almost'], [1, 'against'], [null, null]].map(function(x){"
                             " return checks(row1h('GGG', 'enter', 'Yes.', {trend4h: x[0], m15: x[1]})).map(function(c){ return c.join(' '); }); }))")
-        self.assertEqual([c[2:4] for c in one], [[" 4H: above 200 EMA", " 15m: on side"], ["x 4H: below 200 EMA", " 15m: almost"],
-                                                 [" 4H: above 200 EMA", "w 15m: against"], ["w 4H: not checked", "w 15m: not checked"]])
-        self.assertEqual(self.js_value("checks(WATCH)"), [["", "4H: above 200 EMA"], ["", "15m: almost"]])
+        self.assertEqual([[c[2], c[5]] for c in one], [[" 4H: above 200 EMA", " 15m: on side"], ["x 4H: below 200 EMA", " 15m: almost"],
+                                                      [" 4H: above 200 EMA", "w 15m: against"], ["w 4H: not checked", "w 15m: not checked"]])
 
     def test_building_rows_have_their_own_tab(self):
         rows = ("[{base:'MOV', score:80, flags:['VOLUME SPIKE']},"            # saved before this change

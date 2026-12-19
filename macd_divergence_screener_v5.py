@@ -335,7 +335,7 @@ STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 MOVERS_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                  "movers_state.json")
 STATE_VERSION = 6    # scan_state.json written by an older row shape is ignored (6: row kind, trend4h / m15 on signals; 5: the bar times a chart is drawn from)
-HTF_BARS_1D   = 200   # daily history, for the 4H signal's higher-timeframe check
+HTF_BARS_1D   = 400   # daily history: the 4H signal's higher-timeframe check and the daily 200 EMA trend
 LTF_BARS_15M  = 300   # 15m history (75h), for the 1H and 4H signals' early-entry triggers
 
 # ── News calendar ──────────────────────────────────────────────────────────────
@@ -1359,15 +1359,25 @@ def htf_agrees(htf, close_ts, htf_minutes, side):
     return bool(m.iloc[-1] > m.iloc[-2]) if side == "bullish" else bool(m.iloc[-1] < m.iloc[-2])
 
 
-def trend4h(df4, at_ms):
-    """+1 / -1: the last 4H candle completed by at_ms closed above / below its
-    200 EMA. None without a frame, MIN_HISTORY completed bars, or an EMA."""
-    if df4 is None:
+def _trend(df, at_ms, hours):
+    if df is None:
         return None
-    d = df4.loc[:pd.Timestamp(at_ms, unit="ms") - pd.Timedelta(hours=4)]
+    d = df.loc[:pd.Timestamp(at_ms, unit="ms") - pd.Timedelta(hours=hours)]
     if len(d) < MIN_HISTORY or pd.isna(d["ema200"].iloc[-1]):
         return None
     return 1 if d["close"].iloc[-1] > d["ema200"].iloc[-1] else -1
+
+
+def trend4h(df4, at_ms):
+    """+1 / -1: the last 4H candle completed by at_ms closed above / below its
+    200 EMA. None without a frame, MIN_HISTORY completed bars, or an EMA."""
+    return _trend(df4, at_ms, 4)
+
+
+def trend_d(d1, at_ms):
+    """The same read on daily candles: the last 1D candle completed by at_ms
+    against its 200 EMA. None without a frame, MIN_HISTORY completed bars, or an EMA."""
+    return _trend(d1, at_ms, 24)
 
 
 def m15_state(df15, side):
@@ -1385,8 +1395,9 @@ def m15_state(df15, side):
     return "against"
 
 
-def entry_context(sig, df4, df15, at_ms):
+def entry_context(sig, df4, df15, at_ms, d1=None):
     sig["trend4h"] = trend4h(df4, at_ms)
+    sig["trend_d"] = trend_d(d1, at_ms)
     sig["m15"] = m15_state(df15, sig["side"])
     return sig
 
@@ -2596,7 +2607,7 @@ def pair_context(ex, limiter, sym, live_price, fund_day, wk_vol):
     """
     try:
         df = drop_forming_candle(
-            _to_df(fetch_ohlcv(ex, limiter, sym, "1d", limit=HTF_BARS_1D)), 1440)
+            fetch_df_deep(ex, limiter, sym, "1d", HTF_BARS_1D), 1440)
         if df is None or df.empty:
             return None, None, "no daily candles", None, None
         mover = analyse_mover(df, live_price)
@@ -4359,7 +4370,7 @@ def scan_route():
                 for s in sigs:       # the frame and the raw detection stay behind: a chart is drawn later from
                     s.pop("_df")     # candles fetched when it is asked for, placed by the times the signal carries
                     s.pop("_d")
-                    entry_context(s, df4, df15, now_ms)
+                    entry_context(s, df4, df15, now_ms, d1)
                 rows = build_rows(sigs, mover, flow, cerr, blocker, macro)
                 for r in rows:
                     r["kind"] = "divergence"

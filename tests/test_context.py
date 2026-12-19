@@ -249,6 +249,31 @@ class TrendAndM15(unittest.TestCase):
         self.assertIsNone(m.trend4h(d, int((d.index[-1] + pd.Timedelta(hours=4)).value // 10**6)))
 
     @staticmethod
+    def fd(n=310):
+        idx = pd.date_range("2026-01-01", periods=n, freq="1D")
+        return pd.DataFrame({"close": 110.0, "ema200": 100.0}, index=idx)
+
+    def test_daily_trend_reads_only_completed_daily_candles(self):
+        d = self.fd()
+        d.iloc[-1, d.columns.get_loc("close")] = 90.0      # still forming
+        at = int((d.index[-1] + pd.Timedelta(hours=1)).value // 10**6)
+        self.assertEqual(m.trend_d(d, at), 1)
+        d.iloc[-2, d.columns.get_loc("close")] = 90.0
+        self.assertEqual(m.trend_d(d, at), -1)
+
+    def test_daily_trend_is_none_under_min_history_or_without_a_frame(self):
+        d = self.fd(100)
+        self.assertIsNone(m.trend_d(d, int(d.index[-1].value // 10**6) + 10**10))
+        self.assertIsNone(m.trend_d(None, 0))
+
+    def test_entry_context_sets_trend_d(self):
+        d = self.fd()
+        at = int((d.index[-1] + pd.Timedelta(hours=1)).value // 10**6)
+        s = m.entry_context({"side": "bullish"}, None, None, at, d1=d)
+        self.assertEqual((s["trend4h"], s["trend_d"]), (None, 1))
+        self.assertIsNone(m.entry_context({"side": "bullish"}, None, None, at)["trend_d"])
+
+    @staticmethod
     def f15(gaps):
         return pd.DataFrame({"macd": gaps, "signal": [0.0] * 3})
 

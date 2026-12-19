@@ -2747,17 +2747,20 @@ def build_rows(sigs, mover=None, flow=None, context_error=None, blocker=None, ma
 _M15_WORDS = {"on": "on your side", "almost": "about to cross", "against": "against you"}
 
 
-def watch_rows(pats, rows, trend, m15, common):
-    """Context-only rows: the newest 1H breakout per side that agrees with the 4H trend,
-    unless a live 1H divergence row (enter / wait) already holds that side."""
+def watch_rows(pats, rows, trend, m15, common, trend_d=None):
+    """Context-only rows: the newest 1H breakout per side that agrees with the 4H trend
+    and, when known, the daily trend, unless a live 1H divergence row (enter / wait) already
+    holds that side. A 1H row on a lower low (hl False) is Not yet and holds nothing."""
     if trend is None:
         return []
     out = []
     for side in ("bullish", "bearish"):
         if side != ("bullish" if trend > 0 else "bearish"):
             continue
+        if trend_d == (-1 if side == "bullish" else 1):
+            continue
         if any(r["side"] == side and "1h" in r["signals"] and r["verdicts"]["1h"]["verdict"] in ("enter", "wait")
-               for r in rows):
+               and r["signals"]["1h"].get("hl") is not False for r in rows):
             continue
         mine = [p for p in pats if p["tf"] == "1h" and p["state"] == "broke out" and p["side"] == side]
         if not mine:
@@ -2767,10 +2770,10 @@ def watch_rows(pats, rows, trend, m15, common):
         ms = (p.get("now") or {}).get("break_ms") or p["captured"]
         when = (pd.Timestamp(ms, unit="ms") + pd.Timedelta(hours=DISPLAY_TZ_OFFSET_H)).strftime("%b %d, %I:%M %p")
         out.append(dict(common, kind="watch", side=side, tfs=["1h"], primary_tf="1h", signals={}, score=0,
-                        trend4h=trend, m15=m15.get(side),
+                        trend4h=trend, trend_d=trend_d, m15=m15.get(side),
                         pattern={k: p[k] for k in ("kind", "name", "state", "captured", "tf", "sub", "now")},
                         entry={"verdict": "watch", "short": f"Watch. {p['name']} broke {way}.",
-                               "reason": (f"Watch. 1H {p['name']} broke {way} at {when} PHT, with the 4H trend. "
+                               "reason": (f"Watch. 1H {p['name']} broke {way} at {when} PHT, with the 4H and daily trend. "
                                           "Context only: no entry, stop or target. "
                                           f"15m MACD: {_M15_WORDS.get(m15.get(side), 'not checked')}."),
                                "level": None, "early": False}))
@@ -2899,7 +2902,9 @@ def place_signal(df, sig):
     """Bar positions of a saved signal on `df` (any frame indexed by bar open,
     UTC), found by TIME: the frame may have grown or lost old bars since the
     scan. The shape chart_figure() draws from. A bar the frame does not have
-    raises ChartError: a marker is never put on a neighbouring bar."""
+    raises ChartError: a marker is never put on a neighbouring bar. The exception is
+    "l0", the bar the 1H leg up (down) started from, which only decorates: the bar at or
+    before its time, 0 when that is before the frame, None without hl_ref."""
     def at(key, name):
         ts = pd.Timestamp(sig[key], unit="ms")
         i = int(df.index.get_indexer([ts])[0])
@@ -2916,6 +2921,8 @@ def place_signal(df, sig):
          "a_price": sig["pivot1_price"], "b_price": sig["pivot2_price"],
          "a_macd": sig["pivot1_macd"], "b_macd": sig["pivot2_macd"]}
     found = df.index.get_indexer([pd.Timestamp(t, unit="ms") for t, _ in sig.get("cross_ms", [])])
+    ref = sig.get("hl_ref")
+    d["l0"] = None if not ref else max(0, int(df.index.searchsorted(pd.Timestamp(ref["ms"], unit="ms"), side="right")) - 1)
     d["crosses"] = [(int(i), k) for i, (_, k) in zip(found, sig.get("cross_ms", [])) if i >= 0]
     return d
 
@@ -2923,9 +2930,11 @@ def place_signal(df, sig):
 def chart_span(d, n, view, narrow):
     """(first bar, one past the last bar) a chart of `view` covers on a frame of
     `n` bars, before room is added for labels. Both views start just before
-    wave A. "signal" ends on the signal bar; "now" runs to the last bar, capped
+    wave A (or the leg low `l0` when it has one, with 5 bars before it). "signal" ends on the signal bar; "now" runs to the last bar, capped
     at CHART_MAX_BARS so candles stay readable but never short of the signal bar."""
     start = d["a_start"] - 10
+    if d.get("l0") is not None:
+        start = max(0, min(start, d["l0"] - 5))
     if view == "signal":
         return start, d["signal_bar"] + 1
     return start, max(d["signal_bar"] + 1, min(n, start + CHART_MAX_BARS[bool(narrow)]))
@@ -2955,6 +2964,9 @@ def chart_figure(df, d, sig, narrow=False, view="signal", forming=False, pat=Non
     crossover dots; A and B carry their price and MACD value. `d` holds the bar
     positions in `df` (a detection, or place_signal() on a fresh frame), `sig`
     the finished signal (levels).
+
+    A 1H signal also gets a dashed "leg low" ("leg high" for a bearish one) line at
+    sig["hl_ref"] from bar d["l0"] to the right edge, on the price panel, in both views.
 
     view "signal": up to and including the signal bar, nothing after it.
     view "now": the same start, running to the last bar of `df`. The signal
@@ -3023,6 +3035,12 @@ def chart_figure(df, d, sig, narrow=False, view="signal", forming=False, pat=Non
         levels.append((px(float(df["close"].iloc[-1])), fg, "-.", "Now"))
     for lvl, col, ls, _ in levels:
         ax.axhline(lvl, color=col, lw=0.8, ls=ls)
+    if d.get("l0") is not None:      # where the leg up (down) the higher low is judged from started
+        ref = sig["hl_ref"]["price"]
+        ax.plot([d["l0"] - lo, right - lo], [ref, ref], color=mut, lw=0.8, ls="--")
+        ax.annotate("leg low" if bull else "leg high", (max(d["l0"] - lo, 0), ref), xytext=(4, -4 if bull else 4),
+                    textcoords="offset points", color=mut, fontsize=10, va="top" if bull else "bottom",
+                    bbox={"facecolor": bg, "edgecolor": "none", "pad": 1.5, "alpha": 0.8})
     room(ax, 0.2)
     y0, y1 = ax.get_ylim()
     # a 10pt label is about a tenth of the price panel's height; the line stays where it is
@@ -4430,7 +4448,7 @@ def scan_route():
                           "weekly_volume": round(wk_vol, 2) if wk_vol else None, "mover": mover, "flow": flow,
                           "context_error": cerr, "venue_tags": venue_tags(v, []) if merged else []}
                 m15 = {sd: m15_state(df15, sd) for sd in ("bullish", "bearish")}
-                for row in watch_rows(pats1h, rows, trend, m15, common):
+                for row in watch_rows(pats1h, rows, trend, m15, common, trend_d(d1, now_ms)):
                     q.put(("result", row))
             except Exception as e:
                 with clock:

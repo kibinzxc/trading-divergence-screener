@@ -427,6 +427,21 @@ class WatchRows(unittest.TestCase):
         merged["verdicts"]["1h"]["verdict"] = "wait"
         self.assertEqual(m.watch_rows([pat()], [merged], 1, M15, COMMON), [])
 
+    def test_a_breakout_against_the_daily_gets_no_watch_row_and_unknown_daily_does_not_stop_it(self):
+        self.assertEqual(m.watch_rows([pat()], [], 1, M15, COMMON, trend_d=-1), [])
+        out = m.watch_rows([pat()], [], 1, M15, COMMON, trend_d=None)
+        self.assertEqual(len(out), 1)
+        self.assertIsNone(out[0]["trend_d"])
+        self.assertEqual(m.watch_rows([pat()], [], 1, M15, COMMON, trend_d=1)[0]["trend_d"], 1)
+        self.assertEqual(m.watch_rows([pat(side="bearish")], [], -1, M15, COMMON, trend_d=1), [])
+
+    def test_a_lower_low_row_does_not_hide_the_watch_row(self):
+        r = row_with("1h", "bullish", "wait")
+        r["signals"]["1h"]["hl"] = False
+        self.assertEqual(len(m.watch_rows([pat()], [r], 1, M15, COMMON)), 1)
+        r["signals"]["1h"]["hl"] = True
+        self.assertEqual(m.watch_rows([pat()], [r], 1, M15, COMMON), [])
+
     def test_unknown_trend_makes_no_watch_rows(self):
         self.assertEqual(m.watch_rows([pat()], [], None, M15, COMMON), [])
 
@@ -439,7 +454,7 @@ class WatchRows(unittest.TestCase):
         self.assertEqual(e["short"], "Watch. Bull flag broke up.")
         self.assertIsNone(e["level"])
         self.assertTrue(e["reason"].startswith("Watch. 1H Bull flag broke up at Nov 15, "))
-        self.assertTrue(e["reason"].endswith(" PHT, with the 4H trend. Context only: no entry, stop or target. "
+        self.assertTrue(e["reason"].endswith(" PHT, with the 4H and daily trend. Context only: no entry, stop or target. "
                                              "15m MACD: on your side."))
         bear = m.watch_rows([pat(side="bearish")], [], -1, {"bearish": None}, COMMON)[0]["entry"]
         self.assertIn("broke down", bear["short"])

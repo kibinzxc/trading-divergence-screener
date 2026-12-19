@@ -471,6 +471,26 @@ class Chart(unittest.TestCase):
         late = dict(d, a_start=100, a_p=120, a_m=120, b_p=380, b_m=380, signal_bar=395)     # a leg longer than the phone cap
         self.assertGreater(m.chart_span(late, 5000, "now", True)[1], 395)
 
+    def test_the_chart_starts_five_bars_before_the_leg_low(self):
+        d = dict(self.hit[1], l0=self.hit[1]["a_start"] - 40)
+        self.assertEqual(m.chart_span(d, len(self.hit[0]), "signal", False)[0], d["l0"] - 5)
+        self.assertEqual(m.chart_span(dict(d, l0=None), len(self.hit[0]), "signal", False)[0], d["a_start"] - 10)
+        self.assertEqual(m.chart_span(dict(d, l0=0), len(self.hit[0]), "signal", False)[0], 0)
+
+    def test_both_views_draw_a_dashed_leg_low_line_on_the_price_panel_only(self):
+        frame, d, sig = self.hit
+        sig = dict(sig, hl_ref={"price": 99.0, "ms": int(frame.index[d["a_start"] - 20].timestamp() * 1000)})
+        d = dict(d, l0=d["a_start"] - 20)
+        for view in ("signal", "now"):
+            fig = m.chart_figure(frame, d, sig, view=view)
+            texts = lambda ax: [t.get_text() for t in ax.texts]
+            self.assertTrue(any(t.startswith("leg low") for t in texts(fig.axes[0])))
+            self.assertFalse(any(t.startswith("leg low") for t in texts(fig.axes[1])))
+            self.assertTrue(any(l.get_linestyle() == "--" and list(l.get_ydata()) == [99.0, 99.0]
+                                for l in fig.axes[0].lines))
+        bear = m.chart_figure(frame, dict(d, side="bearish"), sig)
+        self.assertTrue(any(t.get_text().startswith("leg high") for t in bear.axes[0].texts))
+
 
 class ChartData(unittest.TestCase):
     """Charts are drawn on demand from candles fetched then. The exchange is mocked: no network."""
@@ -642,6 +662,17 @@ class ChartData(unittest.TestCase):
             self.assertIn("PHT", str(e.exception))
         with self.assertRaises(m.ChartError):        # history that no longer reaches back to wave A
             m.place_signal(self.df.iloc[self.d["a_p"] + 1:], self.sig)
+
+    def test_the_leg_low_bar_is_found_by_time_and_never_raises(self):
+        ms = lambda i: int(self.df.index[i].timestamp() * 1000)
+        ref = lambda t: dict(self.sig, hl_ref={"price": 90.0, "ms": t})
+        self.assertEqual(m.place_signal(self.df, ref(ms(30)))["l0"], 30)
+        self.assertEqual(m.place_signal(self.df, ref(ms(30) + 1_800_000))["l0"], 30)     # between bars: the bar at or before
+        self.assertIsNone(m.place_signal(self.df, dict(self.sig, hl_ref=None))["l0"])
+        old = ref(ms(0) - 3_600_000 * 50)
+        d = m.place_signal(self.df, old)
+        self.assertEqual(d["l0"], 0)
+        m.render_chart(self.df, d, old)          # older than the candles: no error
 
     # ── facts since the signal ──
     def facts(self, frame, forming=False, sig=None, side="bullish"):

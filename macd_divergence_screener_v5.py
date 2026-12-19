@@ -1532,8 +1532,9 @@ def entry_verdict(sig, blocker=None):
              on the same timeframe (set by build_rows) · grade C · signal bar past the fresh
              window with price moved away from the signal
       wait   signal bar past the fresh window but price still at the entry
-             (watch only, never a Yes) · 4H signal (side only) · price against its 4H 200 EMA ·
-             15m MACD against · price ran >MOVED_PCT from the signal ·
+             (watch only, never a Yes) · 4H signal (side only) · price against its 4H or daily
+             200 EMA · 1H structure broken (B past the low the last 1H leg up started from, or
+             no such leg in 6 days; mirror for shorts) · 15m MACD against · price ran >MOVED_PCT from the signal ·
              a USD blocker due inside MACRO_WAIT_H or printed in the last
              hour · signal bar still forming with no lower-timeframe trigger
       enter  none of the above: "Yes (early)" on a forming signal bar,
@@ -1548,7 +1549,7 @@ def entry_verdict(sig, blocker=None):
         return {"verdict": verdict, "reason": reason, "short": short, "level": level, "early": early}
 
     k = 1 if sig.get("side") == "bullish" else -1
-    t4, m15 = sig.get("trend4h"), sig.get("m15")
+    t4, m15, td, hl = sig.get("trend4h"), sig.get("m15"), sig.get("trend_d"), sig.get("hl")
     risk = sig.get("risk_pct")
     st = sig["status"]
     if st == "invalidated":
@@ -1585,11 +1586,27 @@ def entry_verdict(sig, blocker=None):
     if sig["tf"] == "4h":
         return out("wait", "Not yet. Watch only: 4H sets the direction here; a setup needs a 1H divergence.",
                    "Not yet. 4H sets the side only: watch.")
-    if t4 == -k:
-        below = k == 1
-        return out("wait", f"Not yet. Watch only: price is {'below' if below else 'above'} its 4H 200 EMA, "
-                           f"so the 4H says no {'longs' if below else 'shorts'}.",
-                   f"Not yet. {'Below' if below else 'Above'} its 4H 200 EMA: no {'longs' if below else 'shorts'}.")
+    below, longs = ("below", "longs") if k == 1 else ("above", "shorts")
+    against = [n for n, v in (("4H", t4), ("daily", td)) if v == -k]
+    if against:
+        emas = " and ".join(against)
+        say = "the 4H says" if against == ["4H"] else "the daily says" if against == ["daily"] else "both say"
+        return out("wait", f"Not yet. Watch only: price is {below} its {emas} 200 EMA{'s' * (len(against) > 1)}, "
+                           f"so {say} no {longs}.",
+                   f"Not yet. {below.capitalize()} its {emas} 200 EMA{'s' * (len(against) > 1)}: no {longs}.")
+    if hl is False:
+        ref = sig.get("hl_ref")
+        dirn, brk, lvl, lleg, kind = (("up", "below", "low", "low", "lower low") if k == 1 else
+                                      ("down", "above", "high", "high", "higher high"))
+        if ref is None:
+            return out("wait", f"Not yet. Watch only: no 1H leg {dirn} in the last 6 days, so the 1H "
+                               f"structure is a {'downtrend' if k == 1 else 'uptrend'}.",
+                       f"Not yet. No 1H leg {dirn} in 6 days.")
+        when = (pd.Timestamp(ref["ms"], unit="ms") + pd.Timedelta(hours=DISPLAY_TZ_OFFSET_H)).strftime("%b %d, %I:%M %p")
+        return out("wait", f"Not yet. Watch only: B ({_plain(px(sig['pivot2_price']))}) broke {brk} the 1H {lvl} "
+                           f"the last leg {dirn} started from ({_plain(px(ref['price']))} at {when} PHT), so the "
+                           f"1H {'uptrend' if k == 1 else 'downtrend'} structure is broken.",
+                   f"Not yet. 1H made a {kind}.")
     if st == "extended":
         return out("wait", f"Not yet. Price has already moved {sig['pct_chg']:g}% away from the "
                            "signal. Wait for it to pull back to",
@@ -1618,14 +1635,18 @@ def entry_verdict(sig, blocker=None):
     if m15 == "almost":
         return out("enter", f"Yes (early). The 15m MACD is about to cross your way. Risk {risk}% to the stop at",
                    f"Yes (early). 15m MACD about to cross. Risk {risk}% to", sig["stop_price"], True)
-    if t4 == k and m15 == "on":
-        checks = " The 4H trend agrees and the 15m MACD is on your side."
+    if t4 == k and td == k and hl and m15 == "on":
+        checks = " The 4H and daily trends agree, the 1H low held and the 15m MACD is on your side."
     else:
         checks = (" The 4H trend agrees." if t4 == k else " The 4H trend could not be checked.") + \
+                 (" The daily trend agrees." if td == k else " The daily trend could not be checked.") + \
+                 (" The 1H low held." if hl else " The 1H structure could not be checked.") + \
                  (" The 15m MACD is on your side." if m15 == "on" else " The 15m could not be checked.")
+    un = [n for n, v in (("4H", t4), ("daily", td), ("1H structure", hl), ("15m", m15)) if not v]
+    un = ", ".join(un[:-1]) + " and " + un[-1] if len(un) > 1 else "".join(un)
     return out("enter", f"Yes (confirmed). The signal bar has closed, the grade is {sig['grade']} "
                         f"and the stop is untouched.{checks} Risk {risk}% to the stop at",
-               f"Yes. All checks pass{', ' + ' and '.join(n for n, v in (('4H', t4), ('15m', m15)) if not v) + ' not checked' if not (t4 and m15) else ''}. Risk {risk}% to",
+               f"Yes. All checks pass{', ' + un + ' not checked' if un else ''}. Risk {risk}% to",
                sig["stop_price"])
 
 

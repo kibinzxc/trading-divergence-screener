@@ -434,6 +434,8 @@ class WatchRows(unittest.TestCase):
         self.assertIsNone(out[0]["trend_d"])
         self.assertEqual(m.watch_rows([pat()], [], 1, M15, COMMON, trend_d=1)[0]["trend_d"], 1)
         self.assertEqual(m.watch_rows([pat(side="bearish")], [], -1, M15, COMMON, trend_d=1), [])
+        self.assertIn("with the 4H and daily trend", m.watch_rows([pat()], [], 1, M15, COMMON, trend_d=1)[0]["entry"]["reason"])
+        self.assertIn("with the 4H trend (daily not checked)", out[0]["entry"]["reason"])
 
     def test_a_lower_low_row_does_not_hide_the_watch_row(self):
         r = row_with("1h", "bullish", "wait")
@@ -450,7 +452,7 @@ class WatchRows(unittest.TestCase):
         self.assertEqual([r["pattern"]["captured"] for r in out], [2_000])
 
     def test_watch_text_has_no_entry_stop_or_target_numbers(self):
-        e = m.watch_rows([pat()], [], 1, M15, COMMON)[0]["entry"]
+        e = m.watch_rows([pat()], [], 1, M15, COMMON, trend_d=1)[0]["entry"]
         self.assertEqual(e["short"], "Watch. Bull flag broke up.")
         self.assertIsNone(e["level"])
         self.assertTrue(e["reason"].startswith("Watch. 1H Bull flag broke up at Nov 15, "))

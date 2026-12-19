@@ -147,6 +147,8 @@ Rule order stays as today. Changes in bold:
   that coin and side (my call). It can never become a Yes, and the 12-18 design says a live
   breakout is never hidden behind a row that cannot be a Yes. `watch_rows` checks the reason
   behind a Not yet, not only the verdict. The "past the fresh window" Not yet is left as it is.
+- A 1H row whose signal has `hl` False never hides a Watch row, whatever its Not yet reason
+  (including past the fresh window); neither can become a Yes. (Controller ruling.)
 
 ### The page
 - The **4H trend** column becomes **Trend** and shows both: `✓ 4H ✓ D`, `✓ 4H × D`, `– D` for

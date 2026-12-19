@@ -478,6 +478,16 @@ class Chart(unittest.TestCase):
         self.assertEqual(m.chart_span(dict(d, l0=None), len(self.hit[0]), "signal", False)[0], d["a_start"] - 10)
         self.assertEqual(m.chart_span(dict(d, l0=0), len(self.hit[0]), "signal", False)[0], 0)
 
+    def test_a_far_leg_low_never_pushes_the_phone_now_view_off_the_last_bar_or_past_the_cap(self):
+        d = dict(self.hit[1], a_start=300, a_p=310, signal_bar=360, l0=170)
+        start, end = m.chart_span(d, 372, "now", True)
+        self.assertEqual(end, 372)
+        self.assertLessEqual(end - start, 200)
+        start, end = m.chart_span(d, 372, "signal", True)
+        self.assertEqual(end, 361)
+        self.assertLessEqual(end - start, 200)
+        self.assertEqual(m.chart_span(d, 372, "signal", False)[0], 165)      # wide: room for l0 - 5
+
     def test_both_views_draw_a_dashed_leg_low_line_on_the_price_panel_only(self):
         frame, d, sig = self.hit
         sig = dict(sig, hl_ref={"price": 99.0, "ms": int(frame.index[d["a_start"] - 20].timestamp() * 1000)})

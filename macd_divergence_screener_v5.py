@@ -149,6 +149,7 @@ STOP_ATR       = 0.25   # the stop sits this many ATR beyond price extreme B (a 
 STOP_SWING     = 3      # candles each side of a 1H swing the stop may sit beyond
 HL_SWING       = 5      # candles each side of a 1H swing high in the higher-low check
 HL_LOOKBACK    = 150    # 1H candles before A searched for the last leg up
+# 150 1H candles ≈ 6 days; the answer text says "6 days"
 OI_AGAINST_PCT = 5.0    # OI rising more than this into B, against the signal, costs points
 GRADE_A, GRADE_B = 70, 55
 
@@ -1599,8 +1600,8 @@ def entry_verdict(sig, blocker=None):
                    f"Not yet. {below.capitalize()} its {emas} 200 EMA{'s' * (len(against) > 1)}: no {longs}.")
     if hl is False:
         ref = sig.get("hl_ref")
-        dirn, brk, lvl, lleg, kind = (("up", "below", "low", "low", "lower low") if k == 1 else
-                                      ("down", "above", "high", "high", "higher high"))
+        dirn, brk, lvl, kind = (("up", "below", "low", "lower low") if k == 1 else
+                                ("down", "above", "high", "higher high"))
         if ref is None:
             return out("wait", f"Not yet. Watch only: no 1H leg {dirn} in the last 6 days, so the 1H "
                                f"structure is a {'downtrend' if k == 1 else 'uptrend'}.",
@@ -2045,7 +2046,7 @@ def classify_mover(m, thin=False, building_ok=True):
     tag: "BUILDING AT HIGHS" when 3-day volume is MOVER_BUILD_MULT x its 20-day
     average and the close is in the top of its 20-day range (MOVER_BUILD_POS),
     "BUILDING" on the volume alone. qualifies still means "is a mover".
-    building_ok=False (a coin below DEFAULT_MIN_WEEKLY_VOL, where the odds were
+    building_ok=False (a coin below BUILDING_MIN_WEEKLY_VOL, where the odds were
     never measured) leaves the BUILDING tag off and changes nothing else.
     """
     vm  = m.get("vol_mult") or 0.0
@@ -2776,7 +2777,8 @@ def watch_rows(pats, rows, trend, m15, common, trend_d=None):
                         trend4h=trend, trend_d=trend_d, m15=m15.get(side),
                         pattern={k: p[k] for k in ("kind", "name", "state", "captured", "tf", "sub", "now")},
                         entry={"verdict": "watch", "short": f"Watch. {p['name']} broke {way}.",
-                               "reason": (f"Watch. 1H {p['name']} broke {way} at {when} PHT, with the 4H and daily trend. "
+                               "reason": (f"Watch. 1H {p['name']} broke {way} at {when} PHT, with the 4H "
+                                          f"{'and daily trend' if trend_d is not None else 'trend (daily not checked)'}. "
                                           "Context only: no entry, stop or target. "
                                           f"15m MACD: {_M15_WORDS.get(m15.get(side), 'not checked')}."),
                                "level": None, "early": False}))
@@ -2933,14 +2935,15 @@ def place_signal(df, sig):
 def chart_span(d, n, view, narrow):
     """(first bar, one past the last bar) a chart of `view` covers on a frame of
     `n` bars, before room is added for labels. Both views start just before
-    wave A (or the leg low `l0` when it has one, with 5 bars before it). "signal" ends on the signal bar; "now" runs to the last bar, capped
-    at CHART_MAX_BARS so candles stay readable but never short of the signal bar."""
-    start = d["a_start"] - 10
+    wave A. "signal" ends on the signal bar; "now" runs to the last bar, capped at CHART_MAX_BARS
+    so candles stay readable but never short of the signal bar. `end` is worked out from the start
+    just before A; the start then widens left to 5 bars before the leg low `l0` (when it has one)
+    only as far as the cap allows, so a far leg low never costs the bars since the signal."""
+    cap, start = CHART_MAX_BARS[bool(narrow)], max(0, d["a_start"] - 10)
+    end = d["signal_bar"] + 1 if view == "signal" else max(d["signal_bar"] + 1, min(n, start + cap))
     if d.get("l0") is not None:
-        start = max(0, min(start, d["l0"] - 5))
-    if view == "signal":
-        return start, d["signal_bar"] + 1
-    return start, max(d["signal_bar"] + 1, min(n, start + CHART_MAX_BARS[bool(narrow)]))
+        start = max(0, min(start, d["l0"] - 5), min(start, end - cap))      # never narrower than before l0
+    return start, end
 
 
 def draw_ab(a, ia, ib, ya, yb, lbl, lo, bull, narrow):

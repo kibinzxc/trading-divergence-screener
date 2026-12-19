@@ -262,6 +262,20 @@ class HigherLow(unittest.TestCase):
         df = zigzag_df(pts, "1h")
         self.assertEqual(m.higher_low(df, self.d_for(df)), (False, None))
 
+    def test_a_newer_lower_high_is_walked_past_to_the_older_higher_high(self):
+        pts = self.LEAD + [(155, 104), (165, 96), (175, 110), (185, 100), (190, 106), (197, 102),
+                           (203, 103), (213, 99), (225, 102)]
+        df = zigzag_df(pts, "1h")
+        hl, ref = m.higher_low(df, self.d_for(df))
+        self.assertTrue(hl)
+        self.assertEqual(ref["ms"], int(df.index[165].timestamp() * 1000))   # between the 155 and 175 highs
+
+    def test_equal_swing_highs_are_not_a_higher_high(self):
+        pts = self.LEAD + [(155, 104), (165, 96), (175, 104), (185, 98), (197, 102),
+                           (203, 103), (213, 99), (225, 102)]
+        df = zigzag_df(pts, "1h")
+        self.assertEqual(m.higher_low(df, self.d_for(df)), (False, None))
+
     def test_too_few_candles_before_a_is_not_checked(self):
         df = zigzag_df(self.legs(99), "1h")
         self.assertEqual(m.higher_low(df, self.d_for(df, a_p=120)), (None, None))

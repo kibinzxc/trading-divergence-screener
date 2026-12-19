@@ -186,7 +186,8 @@ serves both the API and a browser dashboard.
   an unusual last completed day (5%+ move, 2x its 20-day volume, or 1.5x its
   ATR20), whether or not the coin diverges. Each row lists the prior-day and
   7-day levels. An opt-in thin band adds coins from $20M a week up to the
-  volume floor, held to volume spike and range expansion together.
+  volume floor, held to volume spike and range expansion together. At the default
+  $20M floor the thin band adds nothing.
 
   The **Building** filter lists coins that are not movers yet but have what
   comes before a mover day more often than for other quiet coins. A main-list

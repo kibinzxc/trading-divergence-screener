@@ -16,7 +16,8 @@ SIG = {"tf": "1h", "status": "active", "fresh": True, "bars_ago": 2, "r_reached"
        "pct_chg": 0.4, "signal_price": 100.0, "stop_price": 97.0, "risk_pct": 3.0,
        "grade": "A", "score": 74, "regime": "WITH TREND",
        "forming": False, "trigger_first": False,
-       "trend4h": 1, "m15": "on", "side": "bullish"}
+       "trend4h": 1, "m15": "on", "side": "bullish",
+       "trend_d": 1, "hl": True, "hl_ref": {"price": 96.0, "ms": 1767225600000}, "pivot2_price": 98.0}
 
 
 def sig(**kw):
@@ -82,7 +83,7 @@ class EntryVerdict(unittest.TestCase):
     def test_against_the_4h_trend_is_watch_only_even_at_grade_a(self):
         v = m.entry_verdict(sig(trend4h=-1, grade="A"))
         self.assertEqual((v["verdict"], v["short"]), ("wait", "Not yet. Below its 4H 200 EMA: no longs."))
-        v = m.entry_verdict(sig(trend4h=1, side="bearish"))
+        v = m.entry_verdict(sig(trend4h=1, side="bearish", trend_d=-1))
         self.assertEqual(v["short"], "Not yet. Above its 4H 200 EMA: no shorts.")
         self.assertIn("price is above its 4H 200 EMA, so the 4H says no shorts", v["reason"])
 
@@ -93,7 +94,7 @@ class EntryVerdict(unittest.TestCase):
     def test_15m_against_is_not_yet(self):
         v = m.entry_verdict(sig(m15="against"))
         self.assertEqual((v["verdict"], v["short"]), ("wait", "Not yet. 15m MACD still bearish."))
-        self.assertEqual(m.entry_verdict(sig(m15="against", side="bearish", trend4h=-1))["short"],
+        self.assertEqual(m.entry_verdict(sig(m15="against", side="bearish", trend4h=-1, trend_d=-1))["short"],
                          "Not yet. 15m MACD still bullish.")
 
     def test_15m_almost_is_yes_early(self):
@@ -114,6 +115,44 @@ class EntryVerdict(unittest.TestCase):
         self.assertEqual(m.entry_verdict(sig(trend4h=None))["verdict"], "enter")
         s = dict(SIG); del s["trend4h"]; del s["m15"]
         self.assertEqual(m.entry_verdict(s)["verdict"], "enter")
+
+    def test_daily_against_blocks_even_with_the_4h_agreeing_and_the_reverse(self):
+        v = m.entry_verdict(sig(trend_d=-1))
+        self.assertEqual((v["verdict"], v["short"]), ("wait", "Not yet. Below its daily 200 EMA: no longs."))
+        self.assertEqual(m.entry_verdict(sig(trend4h=-1))["short"], "Not yet. Below its 4H 200 EMA: no longs.")
+        v = m.entry_verdict(sig(trend4h=-1, trend_d=-1))
+        self.assertEqual(v["short"], "Not yet. Below its 4H and daily 200 EMAs: no longs.")
+        self.assertEqual(v["reason"], "Not yet. Watch only: price is below its 4H and daily 200 EMAs, so both say no longs.")
+        self.assertEqual(m.entry_verdict(sig(trend_d=-1))["reason"],
+                         "Not yet. Watch only: price is below its daily 200 EMA, so the daily says no longs.")
+        self.assertEqual(m.entry_verdict(sig(side="bearish", trend4h=-1, trend_d=1))["short"],
+                         "Not yet. Above its daily 200 EMA: no shorts.")
+
+    def test_a_lower_low_is_watch_only_and_names_the_leg_low(self):
+        v = m.entry_verdict(sig(hl=False))
+        self.assertEqual((v["verdict"], v["short"]), ("wait", "Not yet. 1H made a lower low."))
+        self.assertIn("B (98) broke below the 1H low the last leg up started from (96 at", v["reason"])
+        self.assertIn(" PHT), so the 1H uptrend structure is broken.", v["reason"])
+        self.assertEqual(m.entry_verdict(sig(side="bearish", trend4h=-1, trend_d=-1, hl=False))["short"],
+                         "Not yet. 1H made a higher high.")
+
+    def test_no_leg_in_six_days_is_its_own_reason(self):
+        self.assertEqual(m.entry_verdict(sig(hl=False, hl_ref=None))["short"], "Not yet. No 1H leg up in 6 days.")
+        self.assertEqual(m.entry_verdict(sig(side="bearish", trend4h=-1, trend_d=-1, hl=False, hl_ref=None))["short"],
+                         "Not yet. No 1H leg down in 6 days.")
+
+    def test_unknown_daily_and_structure_never_block_and_are_named(self):
+        sh = lambda s: m.entry_verdict(s)["short"]
+        self.assertEqual(sh(sig(trend_d=None)), "Yes. All checks pass, daily not checked. Risk 3.0% to")
+        self.assertEqual(sh(sig(trend4h=None, trend_d=None, hl=None, m15=None)),
+                         "Yes. All checks pass, 4H, daily, 1H structure and 15m not checked. Risk 3.0% to")
+        self.assertIn(" The 4H and daily trends agree, the 1H low held and the 15m MACD is on your side.",
+                      m.entry_verdict(sig())["reason"])
+
+    def test_rule_order_trend_before_structure_and_both_after_no(self):
+        self.assertEqual(m.entry_verdict(sig(trend_d=-1, hl=False))["short"], "Not yet. Below its daily 200 EMA: no longs.")
+        self.assertEqual(m.entry_verdict(sig(hl=False, status="invalidated"))["verdict"], "skip")
+        self.assertEqual(m.entry_verdict(sig(hl=False, m15="against"))["short"], "Not yet. 1H made a lower low.")
 
     def test_short_lines_for_every_rule(self):
         sh = lambda s, *a: m.entry_verdict(s, *a)["short"]
@@ -255,7 +294,7 @@ class FlowContext(unittest.TestCase):
 def full_sig(tf, side, **kw):
     base = dict(SIG, tf=tf, side=side, pair="ENS/USDT:USDT", base="ENS",
                 current_price=100.5, weekly_volume=9e7, score=60,
-                trend4h=1 if side == "bullish" else -1)
+                trend4h=1 if side == "bullish" else -1, trend_d=1 if side == "bullish" else -1)
     return dict(base, **kw)
 
 
@@ -388,6 +427,23 @@ class WatchRows(unittest.TestCase):
         merged["verdicts"]["1h"]["verdict"] = "wait"
         self.assertEqual(m.watch_rows([pat()], [merged], 1, M15, COMMON), [])
 
+    def test_a_breakout_against_the_daily_gets_no_watch_row_and_unknown_daily_does_not_stop_it(self):
+        self.assertEqual(m.watch_rows([pat()], [], 1, M15, COMMON, trend_d=-1), [])
+        out = m.watch_rows([pat()], [], 1, M15, COMMON, trend_d=None)
+        self.assertEqual(len(out), 1)
+        self.assertIsNone(out[0]["trend_d"])
+        self.assertEqual(m.watch_rows([pat()], [], 1, M15, COMMON, trend_d=1)[0]["trend_d"], 1)
+        self.assertEqual(m.watch_rows([pat(side="bearish")], [], -1, M15, COMMON, trend_d=1), [])
+        self.assertIn("with the 4H and daily trend", m.watch_rows([pat()], [], 1, M15, COMMON, trend_d=1)[0]["entry"]["reason"])
+        self.assertIn("with the 4H trend (daily not checked)", out[0]["entry"]["reason"])
+
+    def test_a_lower_low_row_does_not_hide_the_watch_row(self):
+        r = row_with("1h", "bullish", "wait")
+        r["signals"]["1h"]["hl"] = False
+        self.assertEqual(len(m.watch_rows([pat()], [r], 1, M15, COMMON)), 1)
+        r["signals"]["1h"]["hl"] = True
+        self.assertEqual(m.watch_rows([pat()], [r], 1, M15, COMMON), [])
+
     def test_unknown_trend_makes_no_watch_rows(self):
         self.assertEqual(m.watch_rows([pat()], [], None, M15, COMMON), [])
 
@@ -396,11 +452,11 @@ class WatchRows(unittest.TestCase):
         self.assertEqual([r["pattern"]["captured"] for r in out], [2_000])
 
     def test_watch_text_has_no_entry_stop_or_target_numbers(self):
-        e = m.watch_rows([pat()], [], 1, M15, COMMON)[0]["entry"]
+        e = m.watch_rows([pat()], [], 1, M15, COMMON, trend_d=1)[0]["entry"]
         self.assertEqual(e["short"], "Watch. Bull flag broke up.")
         self.assertIsNone(e["level"])
         self.assertTrue(e["reason"].startswith("Watch. 1H Bull flag broke up at Nov 15, "))
-        self.assertTrue(e["reason"].endswith(" PHT, with the 4H trend. Context only: no entry, stop or target. "
+        self.assertTrue(e["reason"].endswith(" PHT, with the 4H and daily trend. Context only: no entry, stop or target. "
                                              "15m MACD: on your side."))
         bear = m.watch_rows([pat(side="bearish")], [], -1, {"bearish": None}, COMMON)[0]["entry"]
         self.assertIn("broke down", bear["short"])

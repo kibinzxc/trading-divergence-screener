@@ -23,7 +23,7 @@ serves both the API and a browser dashboard.
   never costs the row. The venue the data came from is shown under the pair.
   Picking one exchange scans only that one, without venue tags.
 - **Liquidity gate**: a pair is only scanned if its true rolling 7-day traded
-  value clears a floor (default $70M/week ≈ $10M/day).
+  value clears a floor (default $20M/week ≈ $3M/day, up to 700 pairs).
 - **Thin-coin filters**: a top-of-book spread above 0.10% or a 4H ATR outside
   0.6%–8% of price keeps a pair out of the scan; a timeframe with fewer than
   300 completed bars is not analysed on that timeframe; a pair with a setup
@@ -31,7 +31,7 @@ serves both the API and a browser dashboard.
   On OKX that OI (and the 7d OI column) is the whole coin's, all contracts.
   Unknown spread or OI never filters, a symbol override skips all four, and
   the audit line counts each. There's no BTC regime gate; the
-  coin's own 4H trend decides the side (a signal against it is watch only).
+  coin's own 4H and daily trend decide the side (a signal against either is watch only).
 - **Divergence detection**: the MACD/signal crossovers split the MACD line
   into waves. Each wave below the signal line is one trough (above it, one
   peak). Two neighbouring troughs A and B, 8 to 80 bars apart with a real
@@ -62,7 +62,7 @@ serves both the API and a browser dashboard.
   BEAR (RSI < 45 and close below it) or CHOP. `WITH TREND` when the BTC state
   and the coin's own 200 EMA both agree with the side, `CHOP` when BTC is
   CHOP, else `COUNTER TREND` (also when BTC data is missing). A tag only: it
-  never hides a row or changes the answer (the coin's own 4H trend does).
+  never hides a row or changes the answer (the coin's own 4H and daily trend do).
 - **Transparent scan accounting**: every run reports pairs dispatched,
   analysed, rejected on volume, errored, or missing volume data, and whether
   the scan actually completed — so a quiet-looking result can't be mistaken
@@ -107,14 +107,14 @@ serves both the API and a browser dashboard.
   time zone the browser or the machine is in.
 - **The brief**: the Scan page opens with plain sentences built from the last
   scan in one line: how many setups pass, BTC's 4H state (a tag only), the
-  nearest USD print and the three-timeframe rule (4H trend picks the side, 1H
-  divergence is the setup, 15m MACD says enter now), and up to three cards (the Yes rows, highest score first;
+  nearest USD print and the rule (4H + daily trend picks the side, 1H
+  divergence is the setup, B holds above the last 1H leg, 15m MACD says enter now), and up to three cards (the Yes rows, highest score first;
   failing that the two closest Not yet rows; failing that the three newest
   signals and why each is a No). A card opens its row in the table.
 - **A ten-column table**: Coin (with two tags and +N), Side and TF, Signal
   (how long ago the signal bar closed, and its PHT time; click to sort newest
   first), Grade, Answer (with a one-line answer; hover the pill for the full
-  reason), 4H trend, 15m MACD, Entry, Stop, 7d OI. No rows are listed by default under the All filter; the button under
+  reason), Trend (4H and daily), 15m MACD, Entry, Stop, 7d OI. No rows are listed by default under the All filter; the button under
   the table folds them away. The scan controls (exchange, volume floor,
   strictness, max pairs, speed, specific coins) are in the closed
   "Scan settings" panel next to the Run Scan button. The answer pill reads
@@ -125,14 +125,17 @@ serves both the API and a browser dashboard.
   bar closed more than 72 hours ago (`MAX_SIGNAL_AGE_H`, counted in completed
   bars). Nothing further is fetched for it, and the audit line says how many
   were hidden. The backtest still replays every signal.
-- **Three timeframes**: 4H trend picks the side (the coin's last completed 4H
-  close against its 4H 200 EMA), the 1H divergence is the setup, the 15m MACD
-  says enter now. The table has a "4H trend" column (Up / Down agree, against,
-  unknown) and a "15m MACD" column (on side, almost, against, unknown). The
+- **Three timeframes**: the 4H and daily trend pick the side (the coin's last
+  completed 4H and daily closes against their 200 EMA), the 1H divergence is
+  the setup, the 15m MACD says enter now. On 1H, wave B must also hold above
+  (below, for shorts) the low (high) the last 1H leg started from: a lower
+  low, or no 1H leg in 6 days, is watch only. The chart draws that low as a
+  dashed "leg low" line. Unknown never blocks. The table has a "Trend" column
+  (4H and D marks: agree, against, unknown) and a "15m MACD" column (on side, almost, against, unknown). The
   opened row adds a "15m now" line from `GET /m15?pair=&side=&exchange=`
   (completed 15m candles, reused for 60 seconds); the pill stays the scan's.
 - **Watch rows and + PATTERN**: a 1H pattern breakout (flag, triangle,
-  diagonal line) that agrees with the 4H trend is listed after Not yet as a
+  diagonal line) that agrees with the 4H and daily trend (daily unknown does not block) is listed after Not yet as a
   violet `Watch` row: no grade, entry, stop or target, never Yes, and not made
   where the coin has a live 1H divergence on that side. The `Patterns` filter
   lists only them. A 1H divergence whose coin also has a same-side 1H pattern
@@ -150,9 +153,11 @@ serves both the API and a browser dashboard.
   (counted to the last completed bar's close, not the clock) with price moved
   away from the signal. Not yet: past that window but price still at the signal
   with the stop untouched (watch only, never a Yes); any 4H signal (watch
-  only: 4H sets the side); a signal against the 4H trend (the coin's last
-  completed 4H close against its 4H 200 EMA: above = longs only, below =
-  shorts only; unknown never blocks; watch only); price more than 2% past
+  only: 4H sets the side); a signal against the 4H or daily trend (the
+  coin's last completed 4H and daily closes against their 200 EMA: above =
+  longs only, below = shorts only; watch only); on 1H a lower low (wave B
+  broke the low the last 1H leg up started from; mirror for shorts) or no 1H
+  leg in 6 days (watch only); unknown never blocks; price more than 2% past
   the signal price; the 15m MACD against the side; or
   a high-impact USD print (CPI, Core PCE, PPI, non-farm payrolls, unemployment
   rate, FOMC rate / statement / press conference, Fed Chair) due within 12
@@ -181,11 +186,12 @@ serves both the API and a browser dashboard.
   an unusual last completed day (5%+ move, 2x its 20-day volume, or 1.5x its
   ATR20), whether or not the coin diverges. Each row lists the prior-day and
   7-day levels. An opt-in thin band adds coins from $20M a week up to the
-  volume floor, held to volume spike and range expansion together.
+  volume floor, held to volume spike and range expansion together. At the default
+  $20M floor the thin band adds nothing.
 
   The **Building** filter lists coins that are not movers yet but have what
   comes before a mover day more often than for other quiet coins. A main-list
-  coin (at or above the default $70M a week) that is not a mover is
+  coin (at or above $70M a week, its own gate, tested on those coins only) that is not a mover is
   tagged `BUILDING` when its last 3 completed days' traded value is at 1.3x+
   its 20-day average (`MOVER_BUILD_MULT`), or `BUILDING AT HIGHS` when its last
   close is also in the top 30% of its 20-day range (`MOVER_BUILD_POS`). Thin
@@ -369,8 +375,8 @@ Common query params (all optional, sane defaults apply):
   above), `okx`, `binance`, or `bybit`. `/movers` takes one exchange (default `okx`)
 - `strictness` — `balanced` (default) or `strict`
 - `speed` — `safe`, `normal` (default), `fast`
-- `min_weekly_vol` — liquidity floor in USD (default `70000000`)
-- `max_pairs` — cap on pairs scanned (default `400`)
+- `min_weekly_vol` — liquidity floor in USD (default `20000000`)
+- `max_pairs` — cap on pairs scanned (default `700`)
 - `symbols` — comma-separated symbol allowlist
 
 ## News calendar
@@ -441,7 +447,7 @@ table names the nearest blocking USD print as of the last scan. `/#calendar` ope
    and the stop.
 4. **Not yet rows are the ones to keep an eye on.** The reason says what to
    wait for: a pullback to the signal price, the macro print, the signal bar
-   closing, the 15m MACD turning, or (against the 4H trend, or a 4H signal) nothing: watch only.
+   closing, the 15m MACD turning, or (against the 4H or daily trend, a 1H lower low, or a 4H signal) nothing: watch only.
 5. **Weigh the context tags.** A bearish divergence `AT RANGE HIGH` with
    `CROWDED LONGS` is a stronger fade than the same divergence mid-range.
    `SQUEEZE FUEL` under a bearish row is a warning. `HIGH OI/VOL` means size

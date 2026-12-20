@@ -2,6 +2,7 @@
 
 Run with:  python -m unittest tests.test_movers -v
 """
+import inspect
 import os
 import sys
 import unittest
@@ -10,6 +11,13 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import macd_divergence_screener_v5 as m  # noqa: E402
+
+
+class ScanDefaults(unittest.TestCase):
+    def test_scan_floor_is_20m_and_building_keeps_its_tested_70m(self):
+        self.assertEqual((m.DEFAULT_MIN_WEEKLY_VOL, m.DEFAULT_MAX_PAIRS, m.BUILDING_MIN_WEEKLY_VOL),
+                         (20_000_000, 700, 70_000_000))
+        self.assertEqual(inspect.signature(m.building_replay).parameters["min_weekly"].default, 70_000_000)
 
 
 class ClassifyMover(unittest.TestCase):
@@ -74,6 +82,20 @@ class Building(unittest.TestCase):
     def test_zero_volume_and_a_flat_range_do_not_crash(self):
         a = m.analyse_mover(days([100] * 25, [0] * 25).assign(high=100.0, low=100.0), 100.0)
         self.assertEqual((a["vol3_mult"], a["pos_in_20d"]), (None, 50.0))
+
+    def test_a_deeper_daily_frame_gives_the_same_mover_and_flow(self):
+        n = 400
+        closes = [100 + (i % 7) for i in range(n)]
+        df = days(closes, [100 + (i % 5) * 10 for i in range(n)])
+        tail = df.iloc[-200:]
+        price = float(closes[-1])
+        idx = pd.date_range(end=df.index[-1], periods=8, freq="D")
+        hist = [{"timestamp": int(t.timestamp() * 1000), "openInterestValue": v}
+                for t, v in zip(idx, [100, 104, 108, 112, 116, 120, 125, 130])]
+        self.assertEqual(m.analyse_mover(df, price), m.analyse_mover(tail, price))
+        self.assertEqual(m.flow_context(hist, df, price, 0.0, 7e9),
+                         m.flow_context(hist, tail, price, 0.0, 7e9))
+        self.assertEqual(m.HTF_BARS_1D, 400)
 
     def test_is_building(self):
         self.assertTrue(m.is_building(["AT RANGE HIGH", "BUILDING AT HIGHS"]))

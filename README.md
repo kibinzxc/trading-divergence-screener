@@ -111,6 +111,14 @@ serves both the API and a browser dashboard.
   visible candles, so a far 2R or 3R can be off the top; **Fit targets**
   stretches the axis to show them. **Image** opens the PNG version, to save or
   share. Without the CDN (offline, blocked) the PNG is shown instead.
+- **TradingView controls**: every coin row on Scan (Watch rows included), Early, Movers and
+  Patterns, and every chart header, has three buttons. **TV** opens the coin's USDT perpetual on
+  TradingView (`BINANCE:BTCUSDT.P`, `OKX:...`, `BYBIT:...`, from the row's exchange); **Copy**
+  copies that symbol, over plain HTTP on the LAN too; the tick marks the coin as charted today
+  and dims its rows on every tab. Ticks are kept in the browser and start empty each Philippine
+  day. Each tab shows `Charted N/M` for the coins it lists; **Reset** unticks those. TV asks for
+  one shared browser tab (`screener_tv`), but TradingView's `Cross-Origin-Opener-Policy` header
+  makes Chrome open a new tab each time (checked 2026-12-25).
 - **Philippine time everywhere**: every clock time and calendar day on the
   seven pages and on the chart axis is PHT (UTC+8) in 12-hour form, whatever
   time zone the browser or the machine is in.

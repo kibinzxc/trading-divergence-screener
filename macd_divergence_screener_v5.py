@@ -126,8 +126,10 @@ import ccxt, pandas as pd, numpy as np, json, time, threading, queue, datetime, 
 import re, statistics, urllib.request, urllib.error, math, random
 from matplotlib.figure import Figure   # no pyplot: Figure alone is safe across Flask threads
 from matplotlib.ticker import FuncFormatter
+import screener_console
 
 app = Flask(__name__)
+con = screener_console.Console()
 
 # ── Indicator constants ────────────────────────────────────────────────────────
 MACD_FAST, MACD_SLOW, MACD_SIG = 12, 26, 9
@@ -2260,7 +2262,7 @@ def save_movers():
             json.dump({"rows": rows, "ts": ts.isoformat() if ts else None,
                        "meta": meta}, f)
     except Exception as e:
-        print(f"[movers] save failed: {e}")
+        con.line("movers", f"save failed: {e}", "red")
 
 
 def load_movers():
@@ -2272,11 +2274,11 @@ def load_movers():
             _movers_state["rows"] = data.get("rows", [])
             _movers_state["ts"]   = datetime.datetime.fromisoformat(ts) if ts else None
             _movers_state["meta"] = data.get("meta", {})
-        print(f"[movers] restored {len(_movers_state['rows'])} row(s) from last scan")
+        con.line("movers", f"restored {len(_movers_state['rows'])} row(s) from last scan")
     except FileNotFoundError:
         pass
     except Exception as e:
-        print(f"[movers] load failed: {e}")
+        con.line("movers", f"load failed: {e}", "red")
 
 
 # ── News calendar ──────────────────────────────────────────────────────────────
@@ -2632,7 +2634,7 @@ def save_calendar():
         with open(CAL_STATE_FILE, "w") as f:
             json.dump(data, f)
     except Exception as e:
-        print(f"[calendar] save failed: {e}")
+        con.line("calendar", f"save failed: {e}", "red")
 
 
 def load_calendar():
@@ -2651,11 +2653,11 @@ def load_calendar():
             _cal_state["jb"] = {"events": jb.get("events", []),
                                 "ts": datetime.datetime.fromisoformat(jb_ts) if jb_ts else None,
                                 "attempt": datetime.datetime.fromisoformat(jb_ts) if jb_ts else None}
-        print(f"[calendar] restored {len(_cal_state['events'])} event(s)")
+        con.line("calendar", f"restored {len(_cal_state['events'])} event(s)")
     except FileNotFoundError:
         pass
     except Exception as e:
-        print(f"[calendar] load failed: {e}")
+        con.line("calendar", f"load failed: {e}", "red")
 
 
 # ── Rate limiting + fetching ───────────────────────────────────────────────────
@@ -4132,7 +4134,7 @@ def save_state():
         with open(STATE_FILE, "w") as f:
             json.dump(data, f)
     except Exception as e:
-        print(f"[state] save failed: {e}")
+        con.line("state", f"save failed: {e}", "red")
 
 
 def load_state():
@@ -4143,7 +4145,7 @@ def load_state():
         if meta.get("v") != STATE_VERSION:
             # Written with an older row shape. The page cannot draw it, so
             # start empty rather than broken.
-            print("[state] last scan is from an older version - ignored")
+            con.line("state", "last scan is from an older version - ignored")
             return
         with _lock:
             _state["results"] = data.get("results", [])
@@ -4152,11 +4154,11 @@ def load_state():
             _state["meta"] = meta
             _state["patterns"] = data.get("patterns", [])     # a file from before patterns has none
             _state["early"] = data.get("early", [])           # nor early rows
-        print(f"[state] restored {len(_state['results'])} row(s) from last scan")
+        con.line("state", f"restored {len(_state['results'])} row(s) from last scan")
     except FileNotFoundError:
         pass
     except Exception as e:
-        print(f"[state] load failed: {e}")
+        con.line("state", f"load failed: {e}", "red")
 
 
 def sse(event, data):
@@ -8079,8 +8081,20 @@ if __name__ == "__main__":
     elif args.backtest:
         run_backtest(args.exchange, args.pairs, symbols, args.strictness)
     else:
-        load_dotenv()     # JBLANKED_API_KEY from .env, if there is one
+        import logging
+        from werkzeug.serving import run_simple
+
+        load_dotenv()     # JBLANKED_API_KEY and SCREENER_LAN from .env, if they are there
+        port = int(os.environ.get("SCREENER_PORT") or 5099)      # set by the launcher's -Port
+        lan = os.environ.get("SCREENER_LAN") == "1"              # off by default: the page has no login
+        con.banner(port, [v.upper() for v in (PRIMARY_VENUE, *(v for v in VENUE_ORDER if v != PRIMARY_VENUE))],
+                   lan, screener_console.lan_ip())
         load_state()      # restore the last scan so the dashboard isn't amnesiac
         load_movers()     # ...and the last movers scan
         load_calendar()   # ...and the news calendar
-        app.run(debug=False, threaded=True, port=5099)
+        if not os.environ.get("SCREENER_CONSOLE"):               # the launcher shows its own keys
+            con.line("ready", "press Ctrl+C to stop")
+        logging.getLogger("werkzeug").setLevel(logging.WARNING)
+        # run_simple is what app.run calls, minus Flask's own startup text
+        run_simple("0.0.0.0" if lan else "127.0.0.1", port, app, threaded=True,
+                   request_handler=screener_console.request_handler(con))

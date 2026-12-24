@@ -102,6 +102,15 @@ serves both the API and a browser dashboard.
   hit, or 1R reached) the row says the answer is out of date; the pill itself
   stays the scan's. Fetched candles are reused for 60 seconds; Refresh
   fetches again. A scan fetches nothing for charts.
+- **Interactive charts** (TradingView's lightweight-charts, loaded from the
+  jsDelivr CDN at a pinned version): candles over a synced MACD panel. A chart
+  opens with 70 bars before wave A, or before a pattern's first touch or flag
+  pole. Drag to pan, scroll or pinch to zoom; the line above the chart reads
+  the candle under the crosshair (time, OHLC, MACD, signal line, histogram).
+  **Fit / Reset** goes back to the opening zoom. The price axis follows the
+  visible candles, so a far 2R or 3R can be off the top; **Fit targets**
+  stretches the axis to show them. **Image** opens the PNG version, to save or
+  share. Without the CDN (offline, blocked) the PNG is shown instead.
 - **Philippine time everywhere**: every clock time and calendar day on the
   seven pages and on the chart axis is PHT (UTC+8) in 12-hour form, whatever
   time zone the browser or the machine is in.
@@ -240,7 +249,8 @@ serves both the API and a browser dashboard.
   pattern backtest the short setups beat random shorts on 1H but not on 4H, on
   about 60 days of 1H history, which is a lead and not a rule, so a row has no
   entry, stop or target. Clicking a row draws its chart from candles fetched
-  then, but frozen at capture: it ends on the candle the pattern was found on.
+  then. It opens frozen at capture, ending on the candle the pattern was found
+  on; **Now** adds the candles since.
   The Tags page shows what each pattern looks like.
 - **News calendar** (`/calendar`): the scheduled macro prints that actually
   move crypto perps — US CPI/PCE/PPI, the jobs report, FOMC and Powell, GDP,
@@ -376,11 +386,13 @@ without re-scanning.
 | `/mover_signals` | GET | Last cached `/movers` result (`rows`, `meta`, `ts`), including the non-mover rows marked `building: true` (counted in `meta.building`) |
 | `/universe` | GET | Size of the tradable universe at a given volume floor (no scan) |
 | `/chart` | GET | PNG of one row of the last scan, drawn from candles fetched now (`pair`, `side`, `tf`; `view=now` or `signal`; `w=narrow`; `refresh=1`) |
+| `/chart_data` | GET | JSON for the interactive chart of the same row (`pair`, `side`, `tf`; `pat` and `pcap` add the coin's pattern): every candle with MACD, wave A / B, the signal bar, levels, and the bar to open the view on |
 | `/chart_facts` | GET | JSON from the same candles: as-of time, last price, change since the signal in % and R, high / low, stop touched and when, best R, open-candle flag |
 | `/m15` | GET | The 15m MACD state now for a row of the last scan (`pair`, `side`, `exchange`), from completed 15m candles, reused for 60 seconds |
 | `/patterns` | GET | The last scan's chart patterns, 4H and 1H (`rows`, `ts`); context only, no entry or stop |
 | `/early` | GET | The last scan's Early list (`rows`, `meta`, `ts`), highest score first; context only |
 | `/pattern_chart` | GET | PNG of one pattern of the last scan, drawn from candles fetched now (`id`, `pair`, `tf`, `kind`, `captured`, all matching the row or a 404; `w=narrow`) |
+| `/pattern_chart_data` | GET | JSON for the interactive chart of one pattern (same parameters as `/pattern_chart`), candles after the capture included |
 | `/calendar` | GET | Upcoming economic events, cached; `refresh=1` forces a re-fetch (at most every 5 min) |
 
 Common query params (all optional, sane defaults apply):

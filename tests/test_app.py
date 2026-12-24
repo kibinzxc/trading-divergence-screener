@@ -14,7 +14,7 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import macd_divergence_screener_v5 as m  # noqa: E402
-from tests.helpers import LONG, RESIST_BREAK, wave_df, zigzag_df  # noqa: E402
+from tests.helpers import FLAG, LONG, RESIST_BREAK, TRIANGLE, wave_df, zigzag_df  # noqa: E402
 
 
 class Routes(unittest.TestCase):
@@ -644,6 +644,123 @@ class ChartData(unittest.TestCase):
         finally:
             m._state["patterns"] = []
 
+    # ── the same charts as numbers, for the interactive view ──
+    def pat_q(self, row):
+        return {k: row[k] for k in ("id", "pair", "tf", "kind", "captured")}
+
+    def test_chart_data_holds_every_candle_and_the_marked_bars(self):
+        self.frame = self.later(5)
+        r = self.c.get("/chart_data", query_string=self.Q)
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn(b"NaN", r.data)                 # a browser's JSON.parse refuses it
+        j, df = r.get_json(), m.fresh_frame("binance", "ENS/USDT:USDT", "1h")[0]
+        self.assertEqual((len(j["bars"]), j["step"], j["end"], j["forming"]), (len(df), 3600, self.d["signal_bar"], False))
+        last = df.iloc[-1]
+        self.assertEqual(j["bars"][-1][:5], [int(df.index[-1].timestamp())] + [float(last[k]) for k in self.OHLCV[:4]])
+        self.assertAlmostEqual(j["bars"][-1][5], float(last["macd"]), places=5)
+        self.assertAlmostEqual(j["bars"][-1][6], float(last["signal"]), places=5)
+        s, d, (ab,) = self.sig, self.d, j["divs"]
+        self.assertEqual((ab["side"], ab["price"], ab["macd"]),
+                         ("bullish", [[d["a_p"], s["pivot1_price"]], [d["b_p"], s["pivot2_price"]]],
+                          [[d["a_m"], s["pivot1_macd"]], [d["b_m"], s["pivot2_macd"]]]))
+        self.assertEqual(ab["crosses"], [list(c) for c in d["crosses"]])
+        t = s["targets"]
+        self.assertEqual(j["levels"], [["entry", "Entry", s["entry_ref_price"]], ["stop", "Stop", s["stop_price"]],
+                                       ["target", "1R", t["1r"]], ["target", "2R", t["2r"]], ["target", "3R", t["3r"]]])
+        self.assertIsNone(j["pattern"])
+        self.assertEqual(self.calls, [("binance", "ENS/USDT:USDT", "1h")])        # one fetch, shared with the other routes
+
+    def test_chart_data_opens_60_to_80_bars_before_wave_a(self):
+        self.assertTrue(60 <= m.CHART_CONTEXT <= 80)
+        self.assertEqual(self.c.get("/chart_data", query_string=self.Q).get_json()["from"], 0)    # history shorter than that
+        old = self.df[self.OHLCV]
+        idx = m.pd.date_range(end=old.index[0] - m.pd.Timedelta(hours=1), periods=100, freq="1h")
+        self.frame = m.pd.concat([m.pd.DataFrame(100.0, index=idx, columns=self.OHLCV), old])
+        m._frames.clear()
+        self.assertEqual(self.c.get("/chart_data", query_string=self.Q).get_json()["from"],
+                         100 + self.d["a_start"] - m.CHART_CONTEXT)
+
+    def test_chart_data_carries_the_leg_low_and_the_open_candle(self):
+        ref = {"price": 90.0, "ms": int(self.df.index[30].timestamp() * 1000)}
+        m._state["results"][0]["signals"]["1h"]["hl_ref"] = ref
+        now = m.pd.Timestamp.now(tz="UTC").floor("h").tz_localize(None)
+        shift = now - self.df.index[-1]                  # the fixture moved so that its last bar is open now
+        self.frame = self.frame.set_axis(self.frame.index + shift)
+        sig = m._state["results"][0]["signals"]["1h"]
+        by, was = int(shift.total_seconds() * 1000), dict(sig)
+        for k in ("a_start_ms", "a_ms", "a_m_ms", "b_ms", "b_m_ms", "signal_ms"):
+            sig[k] += by
+        sig["hl_ref"] = dict(ref, ms=ref["ms"] + by)
+        try:
+            j = self.c.get("/chart_data", query_string=self.Q).get_json()
+            self.assertEqual((j["leg"], j["forming"]), ([30, 90.0], True))
+        finally:
+            sig.update(was)
+
+    def test_chart_data_draws_the_rows_pattern_and_never_fails_over_it(self):
+        row = self.pattern()
+        m._state["patterns"] = [row]
+        try:
+            j = self.c.get("/chart_data", query_string=dict(self.Q, pat=0, pcap=row["captured"])).get_json()
+            last = len(self.df) - 1
+            self.assertEqual(j["pattern"]["title"], "diagonal support, broke out")
+            (a, p, b, q, c, z), = j["pattern"]["lines"]
+            self.assertEqual((a, p, b, c), (20, 99.0, last, last + 8))           # dashed 8 candles on
+            self.assertAlmostEqual(q, 97.0)
+            self.assertAlmostEqual(z, 97.0 - 8 * 2.0 / (last - 20))
+            self.assertEqual(j["pattern"]["touches"], [[20, 99.0], [55, 98.1], [80, 97.5]])
+            r = self.c.get("/chart_data", query_string=dict(self.Q, pat=99, pcap=1))
+            self.assertEqual((r.status_code, r.get_json()["pattern"]), (200, None))
+        finally:
+            m._state["patterns"] = []
+
+    def test_pattern_chart_data_runs_past_the_capture_candle(self):
+        row = self.pattern(85, 90, 95)
+        m._state["patterns"], self.frame = [row], self.later(6)
+        try:
+            j = self.c.get("/pattern_chart_data", query_string=self.pat_q(row)).get_json()
+            cap = len(self.df) - 1
+            self.assertEqual((j["end"], len(j["bars"])), (cap, cap + 7))         # the bars after the capture are there to show
+            self.assertEqual(j["levels"], [["break", "Break", 97.0]])            # context only: no entry, stop or target
+            self.assertEqual([x["side"] for x in j["divs"]], ["bullish"])
+            self.assertEqual(j["from"], max(0, self.d["a_start"] - m.CHART_CONTEXT))        # wave A comes before the first touch
+            m._state["results"] = []
+            j = self.c.get("/pattern_chart_data", query_string=self.pat_q(row)).get_json()
+            self.assertEqual((j["divs"], j["from"]), ([], 85 - m.CHART_CONTEXT))
+        finally:
+            m._state["patterns"] = []
+
+    def test_pattern_data_shapes_flag_pole_and_two_sided_levels(self):
+        from tests.test_patterns import flag_df
+        flag = [p for p in m.detect_patterns(flag_df(FLAG)) if p["kind"] == "flag"][0]
+        got = m.pattern_data(flag)
+        self.assertEqual(got["pole"], flag["pole"])
+        self.assertEqual(m.first_bar(flag), flag["pole"][0])                     # the context counts from the pole's start
+        tri = [p for p in m.detect_patterns(zigzag_df(TRIANGLE)) if p["kind"] == "triangle"][0]
+        self.assertEqual([l[:2] for l in m.pattern_levels(tri)], [["up", "Up"], ["down", "Down"]])
+        self.assertEqual(m.first_bar(tri), tri["touches"][0][0])
+        apex = m.apex_bar(tri["lines"])
+        for line in m.pattern_data(tri)["lines"]:
+            self.assertLessEqual(line[4], max(apex, line[2]))                    # no line runs past the apex
+            self.assertTrue(all(isinstance(line[k], int) for k in (0, 2, 4)))    # bars, so each has a time on the axis
+        json.dumps([got, m.pattern_data(tri), m.pattern_levels(tri)])
+
+    def test_the_data_routes_fail_like_the_image_routes(self):
+        row = self.pattern()
+        m._state["patterns"] = [row]
+        try:
+            gone = [("/chart_data", dict(self.Q, tf="4h")), ("/pattern_chart_data", dict(self.pat_q(row), captured=1)),
+                    ("/pattern_chart_data", dict(self.pat_q(row), id="x"))]
+            for path, q in gone:
+                r = self.c.get(path, query_string=q)
+                self.assertEqual((r.status_code, "error" in r.get_json()), (404, True), (path, q))
+            self.fail = "no candles"
+            for path, q in (("/chart_data", self.Q), ("/pattern_chart_data", self.pat_q(row))):
+                r = self.c.get(path, query_string=q)
+                self.assertEqual((r.status_code, r.get_json()), (502, {"error": "no candles"}), path)
+        finally:
+            m._state["patterns"] = []
+
     # ── saved times -> bars of a fresh frame ──
     def test_the_saved_signal_carries_the_time_of_every_bar_the_chart_marks(self):
         ms = lambda i: int(self.df.index[i].timestamp() * 1000)
@@ -1165,6 +1282,20 @@ class PageLogic(unittest.TestCase):
         for d, want in (({"rows": [], "ts": None}, "No scan yet"), ({"rows": [], "ts": "2026-12-24T00:00:00+00:00"}, "before this tab existed"),
                         ({"rows": [], "meta": meta, "ts": "2026-12-24T00:00:00+00:00"}, "No coin cleared the bar")):
             self.assertIn(want, self.js_value(show % json.dumps(d))[2])
+
+    def test_the_interactive_chart_is_pinned_and_falls_back_to_the_image(self):
+        self.assertRegex(self.js_value("LWC.src"), r"lightweight-charts@\d+\.\d+\.\d+/dist/lightweight-charts\.standalone\.production\.js$")
+        self.assertRegex(self.js_value("LWC.sri"), r"^sha384-[A-Za-z0-9+/]{64}$")
+        watch = self.js_value("(_prows = [{id: 7, pair: 'EEE/USDT:USDT', exchange: 'binance', tf: '1h', kind: 'flag', side: 'bullish',"
+                              " state: 'broke out', captured: WATCH.pattern.captured}], detailRow(WATCH))")
+        self.assertIn('data-src="/pattern_chart_data?id=7&amp;', watch)
+        self.assertRegex(watch, r"<template><a .*<img class=\"chart\".*</a></template>")      # inert: no image is drawn unless needed
+
+    def test_chart_times_decimals_and_future_bars(self):
+        self.assertEqual(self.js_value("[decimals(100.5), decimals(0.0000198), decimals(97000), decimals(0), decimals(1e-20)]"), [3, 10, 1, 5, 12])
+        bars = "{step: 3600, bars: [[1000], [4600], [8200]]}"
+        self.assertEqual(self.js_value("[0, 2, 3, 5].map(function(i){ return barTime(%s, i); })" % bars),
+                         [x + 8 * 3600 for x in (1000, 8200, 11800, 19000)])     # PHT, and on past the last candle
 
     def test_both_scan_buttons_follow_the_scan(self):
         got = self.js_value("(function(){ setRunBtns('disabled', true); var a = [els.runBtn.disabled, els.barRun.disabled];"
@@ -1875,7 +2006,7 @@ class OpenedRow(PageLogic):
             self.assertIn('id="chAsOf"', h)
             self.assertIn('id="lvNow"', h)
         self.assertIn("nothing after it is drawn", sig)
-        self.assertIn("dash-dot line is the price now", now)
+        self.assertIn("dotted line marked Now is the last price", now)
 
     def test_chart_address_names_the_view_and_is_unique_per_fetch(self):
         got = self.js_value("[chartSrc(ONE, '1h', 'now', 111, false), chartSrc(ONE, '1h', 'signal', 222, true)]")

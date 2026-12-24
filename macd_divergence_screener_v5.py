@@ -5359,7 +5359,7 @@ dialog.zoom[open]{display:flex;flex-direction:column;animation:zoomIn .16s ease-
 dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
 @keyframes zoomIn{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:none}}
 .zhead{display:flex;align-items:center;gap:12px;padding:12px 14px 12px 18px;border-bottom:1px solid var(--line)}
-.zhead b{font-weight:600} .zhead span{color:var(--tx3);font-size:13px;margin-right:auto}
+.zhead b{font-weight:600} .zhead .zhint{color:var(--tx3);font-size:13px} .zhead #zoomTv{margin-right:auto}
 .zhead button{background:var(--sf2);border:1px solid var(--line);border-radius:8px;color:var(--tx2);padding:5px 14px;cursor:pointer}
 .zhead button:hover{color:var(--tx)}
 .zbody{overflow:auto;padding:14px;background:var(--bg)}
@@ -5414,6 +5414,8 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
   #ptT thead{display:none}
   #ptT tr.row{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 12px;padding:14px 12px;border-bottom:1px solid var(--line)}
   #ptT tr.row td{display:block;padding:0;border:0}
+  #ptT td.ptc{flex:1 1 100%}
+  #ptT td.ptc div{display:inline-block;margin-left:10px}
   #ptT td.pn{flex:1 1 50%}
   #ptT td[data-l]{flex:1 1 26%}
   #ptT td[data-l]::before{content:attr(data-l);display:block;font-family:var(--sans);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
@@ -5435,6 +5437,23 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
   #erT td.erg{flex:1 1 100%}
   #erT td[data-l]::before{content:attr(data-l);display:block;font-family:var(--sans);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
 }
+
+/* ── TradingView controls: on every coin row and in the chart headers ── */
+.tvc{display:inline-flex;gap:4px;margin-top:6px;vertical-align:middle;cursor:default}
+.tvc .tvb{min-width:34px;height:26px;padding:0 7px;background:var(--sf2);border:1px solid var(--line);border-radius:6px;color:var(--tx2);font:500 12px var(--sans);white-space:nowrap}
+.tvc .tvb:hover{border-color:var(--acc);color:var(--tx)}
+.tvc .tvcopy{min-width:58px}      /* room for "Copied" */
+.tvc .tvtick{color:var(--tx3)}
+.tvc .tvtick[aria-pressed="true"]{background:var(--yes-bg);border-color:var(--yes);color:var(--yes)}
+.tvc textarea{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0}
+.chead .tvc,.zhead .tvc{margin:0}
+tr.charted>td{opacity:.6}
+.cht{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--tx2);white-space:nowrap}
+.sig-filters .cht{align-self:center}
+.page>.cht{align-self:flex-start}
+.cht[hidden]{display:none}
+.cht .gbtn{padding:3px 10px;font-size:13px}
+@media (max-width:640px){.tvc{gap:6px} .tvc .tvb{height:34px;min-width:40px} .zhead{flex-wrap:wrap} .zhead .zhint{display:none} .zhead #zoomCap{flex:1 1 100%}}
 
 /* ── Calendar ── */
 .cal-next,.cal-strip{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;background:var(--sf);border:1px solid var(--line);border-radius:10px;padding:14px 18px}
@@ -5655,6 +5674,7 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
         <span class="spill" id="stBull"><span class="num" id="cBull">0</span> long</span>
         <span class="spill" id="stBear"><span class="num" id="cBear">0</span> short</span>
         <span class="spill" id="stEnter"><span class="num" id="cEnter">0</span> Yes</span>
+        <span class="cht" data-tb="resB" hidden onclick="tvHold(event)">Charted <b class="num"></b> <button type="button" class="gbtn" onclick="tvReset(this)" title="Untick the coins listed here">Reset</button></span>
         <div class="fbar">
           <button class="ftab" data-f="live" onclick="setF(this)" title="Everything still worth watching: answer Yes, Not yet or Watch.">Live</button>
           <button class="ftab" data-f="enter" onclick="setF(this)" title="Only rows whose answer is Yes.">Enter now</button>
@@ -5699,6 +5719,7 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
     <div class="sig-sub" id="erWhen"></div>
   </div>
   <div id="er-audit" class="audit"></div>
+  <span class="cht" data-tb="erB" hidden onclick="tvHold(event)">Charted <b class="num"></b> <button type="button" class="gbtn" onclick="tvReset(this)" title="Untick the coins listed here">Reset</button></span>
   <div class="tw">
     <table id="erT" style="display:none">
       <thead><tr>
@@ -5726,6 +5747,7 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
     <button class="rbtn" id="mvRunBtn" onclick="startMovers()">Scan Movers</button>
     <label class="mv-thin" title="Also measure coins trading $__MOVER_THIN_M__M a week up to the volume floor. They are listed in their own section and need a volume spike AND range expansion together, since on a thin coin one big order is a volume spike by itself. Expect worse fills, slippage through stops, and wicks that clear stops and snap back: size down. At a $__MOVER_THIN_M__M floor or lower this adds nothing: every $__MOVER_THIN_M__M+ coin is already in the main list."><input type="checkbox" id="mvThin" onchange="mvThinPref()"> Include thin coins ($__MOVER_THIN_M__M+/wk)</label>
     <span class="wprog" id="mvProg"></span>
+    <span class="cht" data-tb="mvB" hidden onclick="tvHold(event)">Charted <b class="num"></b> <button type="button" class="gbtn" onclick="tvReset(this)" title="Untick the coins listed here">Reset</button></span>
   </div>
   <div class="sig-filters">
     <button class="sig-ftab active" data-mf="all" onclick="setMF(this)">All</button>
@@ -5769,6 +5791,7 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
     <button class="sig-ftab" data-pf="double" onclick="setPF(this)" title="Double top and double bottom.">Doubles</button>
     <button class="sig-ftab" data-pf="head_shoulders" onclick="setPF(this)" title="Head and shoulders and inverse head and shoulders.">H&amp;S</button>
     <button class="sig-ftab" data-pf="wedge" onclick="setPF(this)" title="Rising wedge and falling wedge.">Wedges</button>
+    <span class="cht" data-tb="ptB" hidden onclick="tvHold(event)">Charted <b class="num"></b> <button type="button" class="gbtn" onclick="tvReset(this)" title="Untick the coins listed here">Reset</button></span>
   </div>
   <div class="tw">
     <table id="ptT" style="display:none">
@@ -6462,6 +6485,76 @@ function fmtPct(v){
   if(v === null || v === undefined) return '&mdash;';
   return (v >= 0 ? '+' : '') + v + '%';
 }
+/* ── TradingView: open, copy and tick off a coin ──
+   Ticks live in localStorage under the Philippine date, as "EXCHANGE:COINUSDT.P", so a coin is ticked on every tab at once. */
+/* 'BTC/USDT:USDT', 'BTC/USDT', 'BTC-USDT-SWAP', 'BTCUSDT' or 'BTC' -> 'BINANCE:BTCUSDT.P'; All, or no exchange, means Binance */
+function tvSymbol(ex, sym){
+  return (!ex || ex === 'all' ? 'binance' : ex).toUpperCase() + ':' + sym.toUpperCase().replace(/[\/-]?USDT(:USDT|-SWAP)?$/, '') + 'USDT.P';
+}
+/* On the group around the buttons: a click must not open the row under it or close the enlarged chart. */
+function tvHold(e){ e.stopPropagation(); }
+function tvCtl(r, ex){
+  var s = calEsc(tvSymbol(r.exchange || ex, r.pair || r.base));
+  return '<span class="tvc" data-tv="' + s + '" onclick="tvHold(event)">' +
+    '<button type="button" class="tvb" onclick="tvOpen(this)" title="Open ' + s + ' on TradingView">TV</button>' +
+    '<button type="button" class="tvb tvcopy" onclick="tvCopy(this)" title="Copy ' + s + '" aria-live="polite">Copy</button>' +
+    '<button type="button" class="tvb tvtick" onclick="tvTick(this)" aria-pressed="false" aria-label="Charted today" title="Charted today">&#10003;</button></span>';
+}
+function tvOf(b){ return b.closest('.tvc').dataset.tv; }
+function tvOpen(b){ window.open('https://www.tradingview.com/chart/?symbol=' + encodeURIComponent(tvOf(b)), 'screener_tv'); }
+function tvCopy(b){
+  var sym = tvOf(b), say = function(ok){ b.textContent = ok ? 'Copied' : 'Failed'; setTimeout(function(){ b.textContent = 'Copy'; }, 1200); };
+  var old = function(){      /* plain HTTP on the LAN has no navigator.clipboard */
+    var t = document.createElement('textarea');
+    t.value = sym; t.setAttribute('readonly', '');
+    b.parentNode.appendChild(t);      /* not body: an open dialog makes the rest of the page unselectable */
+    t.select();
+    var ok = document.execCommand('copy');
+    t.remove(); b.focus({preventScroll: true});
+    say(ok);
+  };
+  if(!navigator.clipboard) return old();
+  return navigator.clipboard.writeText(sym).then(function(){ say(true); }, old);
+}
+function tvKey(){ return 'charted:' + new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10); }
+function tvTicked(){
+  try { var a = JSON.parse(localStorage.getItem(tvKey())); return Array.isArray(a) ? a : []; } catch(x){ return []; }
+}
+function tvSave(a){
+  try {
+    Object.keys(localStorage).forEach(function(k){ if(k.indexOf('charted:') === 0 && k !== tvKey()) localStorage.removeItem(k); });
+    localStorage.setItem(tvKey(), JSON.stringify(a));
+  } catch(x){}
+  tvPaint();
+}
+function tvTick(b){
+  var s = tvOf(b), a = tvTicked();
+  tvSave(a.indexOf(s) < 0 ? a.concat(s) : a.filter(function(x){ return x !== s; }));
+}
+/* The coins a table lists, once each */
+function tvListed(tb){
+  return Array.from(new Set(Array.from(document.querySelectorAll('#' + tb + ' .tvc')).map(function(el){ return el.dataset.tv; })));
+}
+function tvReset(b){
+  var here = tvListed(b.closest('.cht').dataset.tb);
+  tvSave(tvTicked().filter(function(s){ return here.indexOf(s) < 0; }));
+}
+/* Show today's ticks on whatever is on the page: the buttons, the dimmed rows, each tab's count */
+function tvPaint(){
+  var a = tvTicked(), has = function(s){ return a.indexOf(s) >= 0; };
+  document.querySelectorAll('.tvc').forEach(function(el){
+    var on = has(el.dataset.tv), tr = el.closest('tr.row,tr.mvr');
+    el.querySelector('.tvtick').setAttribute('aria-pressed', on);
+    if(tr) tr.classList.toggle('charted', on);
+  });
+  document.querySelectorAll('.cht').forEach(function(c){
+    var here = tvListed(c.dataset.tb);
+    c.hidden = !here.length;
+    c.querySelector('b').textContent = here.filter(has).length + '/' + here.length;
+  });
+}
+setInterval(tvPaint, 60000);      /* a new day starts unticked, on an open page too */
+
 /* ── Early (coins that have not run yet; found by the normal scan) ─────────── */
 function erSqueeze(r){
   var o = r.oi, f = r.funding, b = [];
@@ -6486,7 +6579,7 @@ function erRow(r){
   var g = function(k, max, txt){ return '<td class="erg" data-l="' + k + '"><b class="num">' + r.groups[k.toLowerCase()] + '</b><span class="lo">/' + max + '</span>' +
     '<span class="sub">' + calEsc(txt) + '</span></td>'; };
   return '<tr class="row"><td class="pn"><b>' + calEsc(r.base) + '</b> <span class="lo">' + calEsc(r.exchange.toUpperCase()) + '</span>' +
-    '<span class="sub num">' + fmtPx(r.current_price) + ' (' + fmtPct(r.live_pct) + ')</span></td>' +
+    '<span class="sub num">' + fmtPx(r.current_price) + ' (' + fmtPct(r.live_pct) + ')</span>' + tvCtl(r) + '</td>' +
     '<td class="num" data-l="Score"><b>' + r.score + '</b></td>' +
     g('Squeeze', 40, erSqueeze(r)) + g('Base', 40, erBase(r)) + g('Setup', 20, r.setups.join(' · ') || '\u2014') +
     '<td class="num" data-l="7d price">' + fmtPct(r.chg_7d) + '</td>' +
@@ -6505,6 +6598,7 @@ function renderEarly(d){
     : m.early_extended == null ? 'The last scan is from before this tab existed. Run a new scan to fill it.'
     : 'No coin cleared the bar in the last scan.';
   document.getElementById('erB').innerHTML = rows.map(erRow).join('');
+  tvPaint();
 }
 function loadEarly(){
   fetch('/early').then(function(r){ return r.json(); }).then(renderEarly)
@@ -6512,7 +6606,7 @@ function loadEarly(){
 }
 
 /* ── Movers (daily watchlist) ─────────────────────────────────────────────── */
-var _mf = 'all', _mrows = [], mes = null;
+var _mf = 'all', _mrows = [], mes = null, mvExch = null;      /* mvExch = the exchange the rows came from */
 
 function mMatches(r, f){
   if(f === 'build') return !!r.building;
@@ -6566,7 +6660,7 @@ function mvRow(r, i, thin){
   tr.className = 'mvr';
   tr.innerHTML =
     '<td><span class="mrank' + (!thin && !r.building && i < 4 ? ' top' : '') + '">' + (i + 1) + '</span></td>' +
-    '<td class="mvc"><b>' + r.base + '</b><span class="sub num">' + fmtPx(r.current_price) + '</span>' + badge + '</td>' +
+    '<td class="mvc"><b>' + r.base + '</b><span class="sub num">' + fmtPx(r.current_price) + '</span>' + badge + '<div>' + tvCtl(r, mvExch) + '</div></td>' +
     '<td data-l="Standout">' + qcell(r.score) + '</td>' +
     '<td class="num" data-l="1 day"><span class="' + hit(Math.abs(r.chg_1d_pct || 0) >= TH.chg, r.chg_1d_pct >= 0 ? 'up' : 'dn') + '">' + fmtPct(r.chg_1d_pct) + '</span>' +
       '<span class="sub">today ' + fmtPct(r.chg_live_pct) + '</span></td>' +
@@ -6594,6 +6688,7 @@ function renderMovers(){
     var e = document.getElementById('mvEmpty');
     e.style.display = '';
     var nb = mvBuilding();
+    tvPaint();
     e.textContent = !_mrows.length ? 'No movers scan yet - hit Scan Movers.'
       : _mf !== 'build' && nb ? 'No movers match. ' + nb + ' coin(s) are under the Building tab.'
       : 'No pairs match this filter.';
@@ -6618,6 +6713,7 @@ function renderMovers(){
     tb.appendChild(sep);
     thin.forEach(function(r, i){ tb.appendChild(mvRow(r, i, true)); });
   }
+  tvPaint();
 }
 function mvBuilding(){ return _mrows.filter(function(r){ return r.building; }).length; }
 function mvCount(n){ var b = mvBuilding(); return n + ' movers' + (b ? ', ' + b + ' building' : ''); }
@@ -6628,6 +6724,7 @@ function loadMovers(){
   fetch('/mover_signals').then(function(r){ return r.json(); }).then(function(d){
     _mrows = d.rows || [];
     var m = d.meta || {};
+    mvExch = m.exchange;
     if(d.ts){
       var ma = Math.round((Date.now() - new Date(d.ts)) / 60000);
       document.getElementById('mv-sub').textContent =
@@ -6651,7 +6748,7 @@ function startMovers(){
   var mp  = parseInt(document.getElementById('maxPairs').value) || __DEFAULT_MAX_PAIRS__;
   var btn = document.getElementById('mvRunBtn');
   btn.disabled = true;
-  _mrows = [];
+  _mrows = []; mvExch = ex;
   renderMovers();
   document.getElementById('mv-audit').innerHTML = '';
   var mtot = 0, prog = document.getElementById('mvProg');
@@ -6949,6 +7046,8 @@ function zoomChart(src, cap){
   document.getElementById('zoomCap').textContent = cap || 'Chart';
   img.alt = (cap || 'Chart') + ', enlarged';
   img.src = src;
+  var open = document.querySelector('#pg-' + curPg + ' .chartbig .tvc');      /* the open row's, whose chart this is */
+  document.getElementById('zoomTv').innerHTML = open ? open.outerHTML : '';
   d.showModal();
   return false;
 }
@@ -6996,6 +7095,7 @@ function chartBlock(r, tf){
   return '<div class="chartbig"><div class="chead"><div class="vsw" role="group" aria-label="Chart shown">' +
       [['signal', 'At the signal'], ['now', 'Now']].map(function(v){
         return '<button type="button" data-view="' + v[0] + '" aria-pressed="' + (openView === v[0]) + '">' + v[1] + '</button>'; }).join('') + '</div>' +
+      tvCtl(r, scanMeta.exchange) +
       '<span class="asof" id="chAsOf" role="status"></span>' +
       (openView === 'now' ? '<button type="button" class="gbtn" onclick="loadChart(true)">Refresh</button>' : '') + '</div>' +
     /* A phone gets the narrow render, readable at its width; chosen when the row opens */
@@ -7399,7 +7499,7 @@ function watchDetail(r){
   var q = r.pattern, p = ptFor(r, q.tf).filter(function(x){ return x.kind === q.kind && x.captured === q.captured && x.side === r.side && x.state === q.state; })[0];
   var capn = calEsc(r.base + ' ' + tfLabel(q.tf) + ' ' + q.name + ', ' + q.state);
   return '<tr class="det"><td colspan="10"><div class="detw">' + verdictStrip(r) + bothSides(r) +
-    (p ? '<div class="chartbig"><div class="cbox' + (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '" id="wtBox" data-src="' + calEsc(ptData(p)) +
+    (p ? '<div class="chartbig"><div class="chead">' + tvCtl(r, scanMeta.exchange) + '</div><div class="cbox' + (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '" id="wtBox" data-src="' + calEsc(ptData(p)) +
          '">' + chartLoading(r) + '<template>' + ptPng(p, capn) + '</template></div></div>'
        : '<p class="cload">Chart unavailable until the patterns load. Open the Patterns tab.</p>') +
     '</div></td></tr>';
@@ -7439,7 +7539,7 @@ function buildRow(r){
   var p = primary(r), k = rowKey(r), tags = tagChips(r), more = tags.length - 2, w = isWatch(r), dash = mark('n', '\u2013');
   var brk = w ? ptNow(r.pattern).split(', ') : null;      /* a Watch row's Signal: when its pattern broke */
   return '<tr class="row" data-k="' + k + '" tabindex="0" aria-expanded="' + (openKey === k) + '">' +
-    '<td class="coin"><b>' + r.base + '</b><span class="sub">' + patChips(r) + tags.slice(0, 2).join('') + (more > 0 ? '<span class="tag">+' + more + '</span>' : '') + '</span></td>' +
+    '<td class="coin"><b>' + r.base + '</b><span class="sub">' + patChips(r) + tags.slice(0, 2).join('') + (more > 0 ? '<span class="tag">+' + more + '</span>' : '') + '</span>' + tvCtl(r, scanMeta.exchange) + '</td>' +
     '<td>' + sideHtml(r) + '</td>' +
     '<td class="num" data-l="Signal">' + (w ? calEsc(brk[0]) + (brk.length > 1 ? '<span class="sub">' + calEsc(brk.slice(1).join(', ')) + '</span>' : '')
       : p.forming ? 'forming' : b2t(p.bars_ago, primaryTf(r)) + '<span class="sub">' + String(p.signal_time).replace(/ \d{4},/, ',') + '</span>') + '</td>' +
@@ -7475,6 +7575,7 @@ function renderAll(results){
   if(!h) h = '<tr><td class="none" colspan="10">' + (!results.length ? 'No divergences found.'
     : af === 'all' ? 'No setup passes or is waiting right now.' : 'No setup matches this filter.') + '</td></tr>';
   document.getElementById('resB').innerHTML = h;
+  tvPaint();
   document.getElementById('resWrap').style.display = '';
   var f = document.getElementById('fold');
   f.style.display = no ? '' : 'none';
@@ -7793,7 +7894,7 @@ function openPattern(id){
 function ptRow(r){
   var c = r.side === 'bullish' ? 'up' : r.side === 'bearish' ? 'dn' : '';
   return '<tr class="row" data-id="' + r.id + '" tabindex="0" aria-expanded="' + (_popen === r.id) + '">' +
-    '<td><b>' + calEsc(ptBase(r)) + '</b></td><td>' + calEsc(tfLabel(r.tf)) + '</td>' +
+    '<td class="ptc"><b>' + calEsc(ptBase(r)) + '</b><div>' + tvCtl(r) + '</div></td><td>' + calEsc(tfLabel(r.tf)) + '</td>' +
     '<td class="pn">' + (c ? '<span class="' + c + '">' + calEsc(r.name) + '</span>' : calEsc(r.name)) + '</td>' +
     '<td data-l="State">' + calEsc(r.state) + '</td><td class="num" data-l="Now">' + calEsc(ptNow(r)) + '</td>' +
     '<td data-l="Divergence">' + ptDivCell(r) + '</td>' +
@@ -7813,7 +7914,7 @@ function ptPng(r, cap){
 }
 /* The divergence rows' viewer with the chart only. */
 function ptDetail(r){
-  return '<tr class="det"><td colspan="7"><div class="detw"><div class="chartbig"><div class="cbox' +
+  return '<tr class="det"><td colspan="7"><div class="detw"><div class="chartbig"><div class="chead">' + tvCtl(r) + '</div><div class="cbox' +
     (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '" id="ptBox">' + chartLoading(r) + '</div></div></div></td></tr>';
 }
 function renderPatterns(){
@@ -7829,6 +7930,7 @@ function renderPatterns(){
   e.textContent = _pts === null ? 'No scan yet. Run a scan on the Scan tab; patterns are found in the same pass.'
     : !_prows.length ? 'No patterns in the last scan.' : 'No patterns match this filter.';
   document.getElementById('ptB').innerHTML = rows.map(function(r){ return ptRow(r) + (r.id === _popen ? ptDetail(r) : ''); }).join('');
+  tvPaint();
   loadPatChart();
 }
 function loadPatChart(){
@@ -8142,7 +8244,7 @@ document.addEventListener('DOMContentLoaded', function(){
 });
 </script>
 <dialog id="zoom" class="zoom" aria-labelledby="zoomCap" onclick="if(!event.target.closest('.zhead') || event.target.tagName === 'BUTTON') this.close()">
-  <div class="zhead"><b id="zoomCap"></b><span>Esc or a click closes this</span><button type="button">Close</button></div>
+  <div class="zhead"><b id="zoomCap"></b><span id="zoomTv"></span><span class="zhint">Esc or a click closes this</span><button type="button">Close</button></div>
   <div class="zbody"><img id="zoomImg" alt=""></div>
 </dialog>
 </body>

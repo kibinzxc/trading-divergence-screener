@@ -126,6 +126,7 @@ import ccxt, pandas as pd, numpy as np, json, time, threading, queue, datetime, 
 import re, statistics, urllib.request, urllib.error, math, random
 from matplotlib.figure import Figure   # no pyplot: Figure alone is safe across Flask threads
 from matplotlib.ticker import FuncFormatter
+import daily_brief
 import screener_console
 
 app = Flask(__name__)
@@ -368,6 +369,8 @@ LTF_BARS_15M  = 300   # 15m history (75h), for the 1H and 4H signals' early-entr
 # primary source; ForexFactory's own weekly JSON is the keyless fallback.
 CAL_STATE_FILE    = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                  "calendar_state.json")
+BRIEF_STATE_FILE  = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 "daily_brief_state.json")
 CAL_REFRESH_MIN   = 30    # minutes between ForexFactory fetches (free feed)
 # JBlanked's calendar endpoints are metered: every call costs an account credit.
 # It only supplies the schedule past the ForexFactory week, which barely moves,
@@ -4832,6 +4835,18 @@ def calendar_route():
                         "now": _iso_z(datetime.datetime.now(datetime.timezone.utc))})
 
 
+@app.route("/daily_brief")
+def daily_brief_route():
+    """The News tab. Reads the calendar as it is saved: it never triggers a calendar fetch."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    with _lock:
+        events, covered_to = list(_cal_state["events"]), _cal_state["meta"].get("covered_to")
+        ts = _movers_state["ts"]
+        movers = list(_movers_state["rows"]) if ts and now - ts < datetime.timedelta(hours=24) else []
+    return jsonify(daily_brief.get_brief(BRIEF_STATE_FILE, request.args.get("refresh") == "1",
+                                         events, covered_to, movers, now))
+
+
 @app.route("/movers")
 def movers_route():
     """Daily movers scan — one SSE stream, ~1 API call per pair.
@@ -5453,6 +5468,28 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
 .cal-imp.hi{color:var(--tx);border-color:var(--tx3)}
 .cal-day-hdr{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:12px}
 
+/* ── News ── */
+.news{background:var(--sf);border:1px solid var(--line);border-radius:14px;padding:32px 36px;max-width:920px;width:100%;margin:0 auto}
+.news-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:22px}
+.news-date{font-size:16px;font-weight:600;margin-right:auto}
+.news-cap{text-transform:uppercase;letter-spacing:.04em}
+.news-hl{font-size:23px;font-weight:600;line-height:1.3;text-transform:uppercase;text-wrap:balance;margin-bottom:18px;overflow-wrap:anywhere}
+.news-mkt{display:flex;flex-wrap:wrap;gap:4px 22px;font-size:14px;color:var(--tx2);margin-bottom:18px}
+.news-mkt b{font-family:var(--mono);font-weight:500;color:var(--tx)}
+.news ul{padding-left:26px;display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere}
+.news li::marker{color:var(--tx3)}
+.news li b{font-weight:600}
+.news-src{font-size:13px;color:var(--tx3);text-decoration:none;white-space:nowrap;margin-left:4px}
+a.news-src:hover{color:var(--acc);text-decoration:underline}
+.news-sent{border-top:1px solid var(--line);margin-top:28px;padding-top:24px}
+.news-sent h4{font-size:16px;font-weight:600;margin-bottom:14px}
+.news-sent ul{list-style:none;padding-left:0}
+.news-sent li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;color:var(--tx2)}
+.news-sent li b{color:var(--tx)}
+.news .audit{margin-top:20px}
+.news.busy #newsBody{opacity:.45}
+@media (max-width:640px){.news{padding:20px 16px} .news-date{flex-basis:100%;font-size:14px} .news-top .wprog{margin-right:auto} .news-hl{font-size:19px} .news ul{padding-left:20px} .news .news-sent ul{padding-left:0}}
+
 /* ── Tags and Method ── */
 .dash-sec{display:flex;flex-direction:column;gap:12px}
 #tagsBody{display:flex;flex-direction:column;gap:28px}
@@ -5537,6 +5574,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
     <button class="nav-btn" data-pg="movers">Movers</button>
     <button class="nav-btn" data-pg="patterns">Patterns</button>
     <button class="nav-btn" data-pg="calendar">Calendar</button>
+    <button class="nav-btn" data-pg="news">News</button>
     <button class="nav-btn" data-pg="tags">Tags</button>
     <button class="nav-btn" data-pg="learn">Method</button>
   </nav>
@@ -5783,6 +5821,17 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
       <div class="no-sig" id="calEmpty">Nothing scheduled.</div>
     </div>
   </div>
+</div>
+
+<div id="pg-news" class="page">
+  <article class="news" id="newsCard" aria-live="polite">
+    <header class="news-top">
+      <h2 class="news-date"><span aria-hidden="true">&#128680;</span> <span class="news-cap">Crypto news</span> <span id="newsDate"></span></h2>
+      <span class="wprog" id="newsUpd"></span>
+      <button class="gbtn" id="newsBtn" type="button" onclick="loadNews(true)">Refresh</button>
+    </header>
+    <div id="newsBody"></div>
+  </article>
 </div>
 
 <div id="pg-tags" class="page">
@@ -6087,6 +6136,7 @@ function showPg(name){
   if(name === 'movers') loadMovers();
   if(name === 'patterns') loadPatterns();
   if(name === 'calendar') loadCalendar();
+  if(name === 'news') loadNews();
 }
 document.querySelectorAll('.nav-btn').forEach(function(b){
   b.addEventListener('click', function(){ showPg(b.dataset.pg); });
@@ -8032,6 +8082,56 @@ function setCF(btn){
   btn.classList.add('active'); _cf = btn.dataset.cf; renderCalendar();
 }
 setInterval(function(){ if(_cal.events.length) calBanner(Date.now()); }, 60000);
+
+/* ── News ─────────────────────────────────────────────────────────────────── */
+/* Headlines come from outside feeds: escape first, then turn **bold** into tags. */
+function newsText(s){ return calEsc(s).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>'); }
+function newsSrc(b){
+  var name = calEsc(b.source || 'Source');
+  return /^https?:\/\//i.test(b.url || '') ?
+    ' <a class="news-src" href="' + calEsc(b.url) + '" target="_blank" rel="noopener noreferrer">' + name + ' &#8599;</a>' :
+    (b.source ? ' <span class="news-src">' + name + '</span>' : '');
+}
+function newsTick(name, t){
+  if(!t || !isFinite(t.price) || !isFinite(t.chg_pct)) return '';
+  var c = Number(t.chg_pct), p = Number(t.price);
+  return '<span>' + name + ' <b>$' + p.toLocaleString('en-US', {maximumFractionDigits: p >= 1000 ? 0 : 2}) + '</b> <span class="' +
+         (c < 0 ? 'oi-dn' : 'oi-up') + '">' + (c > 0 ? '+' : '') + c.toFixed(2) + '%</span> 24h</span>';
+}
+function newsHtml(d){
+  var m = d.market || {}, s = d.sentiment || {}, none = 'Nothing in this brief.';
+  var strip = newsTick('BTC', m.btc) + newsTick('ETH', m.eth) +
+    (m.fng ? '<span>Fear &amp; Greed <b>' + calEsc(m.fng.value) + '</b> ' + calEsc(m.fng.label) + '</span>' : '');
+  var row = function(icon, label, text){
+    return '<li><span aria-hidden="true">' + icon + '</span><span><b>' + label + ':</b> ' + newsText(text || none) + '</span></li>';
+  };
+  return '<h3 class="news-hl">' + newsText(d.headline) + '</h3>' +
+    (strip ? '<div class="news-mkt">' + strip + '</div>' : '') +
+    '<ul>' + (Array.isArray(d.bullets) ? d.bullets : []).map(function(b){ return '<li>' + newsText(b.text) + newsSrc(b) + '</li>'; }).join('') + '</ul>' +
+    '<section class="news-sent"><h4>Market sentiment</h4><ul>' +
+    row('&#128994;', 'Short-term bullish', s.short_term) +
+    row('&#128308;', 'Medium-term caution', s.medium_term) +
+    row('&#9888;&#65039;', 'Upcoming volatility', s.upcoming) + '</ul></section>' +
+    (d.error ? '<div class="audit' + (d.degraded ? ' warn' : '') + '">' + calEsc(d.error) + '</div>' : '');
+}
+function newsDay(day){
+  var d = new Date(day + 'T12:00:00Z');
+  return isNaN(d) ? String(day || '') : d.toLocaleDateString('en-US', {timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric'});
+}
+function loadNews(refresh){
+  var card = document.getElementById('newsCard'), b = document.getElementById('newsBtn'), upd = document.getElementById('newsUpd');
+  card.classList.add('busy'); b.disabled = true; upd.textContent = refresh ? 'Refreshing...' : 'Loading...';
+  fetch('/daily_brief' + (refresh ? '?refresh=1' : '')).then(function(r){
+    if(!r.ok) throw new Error(r.status);
+    return r.json();
+  }).then(function(d){
+    document.getElementById('newsBody').innerHTML = newsHtml(d);
+    document.getElementById('newsDate').textContent = '\u2014 ' + newsDay(d.date);
+    var t = new Date(d.updated);
+    upd.textContent = d.updated && !isNaN(t) ? 'Updated ' + phtTime(t) + ' PHT' : '';
+  }).catch(function(){ upd.textContent = 'Could not load the brief. Try Refresh.'; })
+    .then(function(){ card.classList.remove('busy'); b.disabled = false; });
+}
 
 document.addEventListener('DOMContentLoaded', function(){
   renderWelcome();

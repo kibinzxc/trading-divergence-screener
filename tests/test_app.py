@@ -964,11 +964,11 @@ class Page(unittest.TestCase):
     def setUp(self):
         self.html = m.app.test_client().get("/").get_data(as_text=True)
 
-    def test_seven_pages(self):
+    def test_eight_pages(self):
         self.assertEqual(re.findall(r'class="nav-btn[^"]*" data-pg="(\w+)"', self.html),
-                         ["scan", "early", "movers", "patterns", "calendar", "tags", "learn"])
+                         ["scan", "early", "movers", "patterns", "calendar", "news", "tags", "learn"])
         self.assertEqual(sorted(re.findall(r'<div id="pg-(\w+)"', self.html)),
-                         ["calendar", "early", "learn", "movers", "patterns", "scan", "tags"])
+                         ["calendar", "early", "learn", "movers", "news", "patterns", "scan", "tags"])
 
     def test_the_top_bar_floats_and_can_start_a_scan_from_any_page(self):
         bar = re.search(r"\n\.topbar\{([^}]*)\}", self.html).group(1)

@@ -103,7 +103,7 @@ serves both the API and a browser dashboard.
   stays the scan's. Fetched candles are reused for 60 seconds; Refresh
   fetches again. A scan fetches nothing for charts.
 - **Philippine time everywhere**: every clock time and calendar day on the
-  five pages and on the chart axis is PHT (UTC+8) in 12-hour form, whatever
+  seven pages and on the chart axis is PHT (UTC+8) in 12-hour form, whatever
   time zone the browser or the machine is in.
 - **The brief**: the Scan page opens with plain sentences built from the last
   scan in one line: how many setups pass, BTC's 4H state (a tag only), the
@@ -182,6 +182,19 @@ serves both the API and a browser dashboard.
   change the answer, and neither does `MACRO` (a calendar print due within
   24 hours that the answer does not name). Pattern tags sit with them under the coin name: TRIPLE,
   W-PATTERN, LTF TRIGGER, 15M TRIGGER, ZERO-LINE CROSS.
+- **Early tab** (`/early`): coins that may be loading up before a move, longs only, filled by
+  the normal scan. The score is Squeeze (40: open interest rising over 7 days while price stays
+  within 10%, sized against market cap and 24h volume, with settled funding negative or just
+  flipped) + Base (40: 4H Bollinger Bands and daily range tightening, higher lows on 4H and 1D,
+  volume rising quietly) + Setup (20: a live bullish divergence, or a bullish pattern that has
+  not broken out). A coin is listed from 40 points with clues from at least two groups, so a
+  strong base with a setup qualifies without a squeeze and one group alone never does. Coins up
+  more than 20% in 7 days or more than 3 daily ATR above their 20-day average are left out. The
+  open interest floor is $2M here and stays $5M on the Scan tab. The clues use completed candles
+  and settled funding only; data an exchange does not supply earns no points and is named
+  on the row (market cap comes from Binance only). Context only: no entry or stop, and no effect
+  on the Scan tab. The numbers (`EARLY`) are starting values; only the cutoff was checked, on
+  SKYAI's August and December 2026 bases.
 - **Movers tab** (`/movers`): a separate scan of every liquid crypto perp for
   an unusual last completed day (5%+ move, 2x its 20-day volume, or 1.5x its
   ATR20), whether or not the coin diverges. Each row lists the prior-day and
@@ -366,6 +379,7 @@ without re-scanning.
 | `/chart_facts` | GET | JSON from the same candles: as-of time, last price, change since the signal in % and R, high / low, stop touched and when, best R, open-candle flag |
 | `/m15` | GET | The 15m MACD state now for a row of the last scan (`pair`, `side`, `exchange`), from completed 15m candles, reused for 60 seconds |
 | `/patterns` | GET | The last scan's chart patterns, 4H and 1H (`rows`, `ts`); context only, no entry or stop |
+| `/early` | GET | The last scan's Early list (`rows`, `meta`, `ts`), highest score first; context only |
 | `/pattern_chart` | GET | PNG of one pattern of the last scan, drawn from candles fetched now (`id`, `pair`, `tf`, `kind`, `captured`, all matching the row or a 404; `w=narrow`) |
 | `/calendar` | GET | Upcoming economic events, cached; `refresh=1` forces a re-fetch (at most every 5 min) |
 

@@ -334,6 +334,22 @@ PATTERN = {
 }
 
 
+# ── Early tab (coins that have not run yet) ───────────────────────────────────
+# Three groups of clues, longs only: squeeze 40 + base 40 + setup 20. A coin needs the cutoff AND two groups
+# at their own minimum, so base + setup can qualify without a squeeze but one group alone never can.
+# Starting values: only the cutoff was checked, against SKYAI's August and December 2026 bases.
+# (lo, hi) pairs: no points at lo, full points at hi.
+EARLY = {
+    "cutoff": 40, "min_oi": 2_000_000,    # the Early tab's own open-interest floor; the Scan tab keeps MIN_OI_USD
+    "group_min": {"squeeze": 15, "base": 20, "setup": 15}, "min_groups": 2,
+    "max_7d": 20.0, "max_stretch": 3.0,   # already ran: up more than this % in 7 days, or this many daily ATR above the 20-day average
+    "flat_7d": 10.0,                      # squeeze points need price within this % of 7 days ago
+    "oi_chg": (5, 30), "oi_mcap": (0.3, 1.5), "oi_vol": (5, 40),   # 7d OI rise in %; that rise as % of market cap / of 24h volume
+    "fund_neg": -0.01,                    # settled funding, % per day, that counts as negative
+    "bb_bars": 120, "bb_pct": (50, 10), "atr_ratio": (0.9, 0.5), "vol3": (1.0, 1.5),
+}
+
+
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                           "scan_state.json")
 # Own file on purpose: a movers scan must never be able to clobber the
@@ -396,7 +412,7 @@ MACRO_BLOCKERS = [re.compile(p, re.I) for p in (
     r"^fed chair \w+ (speaks|testifies)")]
 
 # ── Server state ───────────────────────────────────────────────────────────────
-_state = {"results": [], "ts": None, "meta": {}, "patterns": []}
+_state = {"results": [], "ts": None, "meta": {}, "patterns": [], "early": []}
 _lock  = threading.Lock()
 _movers_state = {"rows": [], "ts": None, "meta": {}}
 _cal_state = {"events": [], "ts": None, "attempt": None, "meta": {},
@@ -1844,12 +1860,12 @@ def atr_pct_out_of_range(atr, close):
     return not ATR_PCT_RANGE[0] <= pct <= ATR_PCT_RANGE[1]
 
 
-def oi_too_thin(hist, price):
-    """Latest point of an OI history below MIN_OI_USD. Unknown: False."""
+def oi_too_thin(hist, price, floor=MIN_OI_USD):
+    """Latest point of an OI history below `floor`. Unknown: False."""
     # shortcut: OKX's OI history is per coin (all its contracts), so there this is coin-wide, not this contract's; filter per contract from fetch_open_interest if a coin with several OKX contracts slips through.
     pts = [p for p in (hist or []) if p.get("timestamp")]
     usd = oi_point_usd(max(pts, key=lambda p: p["timestamp"]), price) if pts else None
-    return usd is not None and usd < MIN_OI_USD
+    return usd is not None and usd < floor
 
 
 def coin_venues(perps, vols, primary):
@@ -1896,6 +1912,15 @@ def fetch_oi_history(ex, limiter, sym, limit, tf="1d", tries=3):
                 continue
             return None
     return None
+
+
+def fetch_funding_history(ex, limiter, sym):
+    """The last settled funding payments (200 covers a week even at hourly funding), or None."""
+    try:
+        limiter.acquire()
+        return ex.fetch_funding_rate_history(sym, limit=200)
+    except Exception:
+        return None
 
 
 def classify_flow(price_chg, oi_chg, fund_day):
@@ -1965,6 +1990,139 @@ def flow_context(hist, df, live_price, fund_day, wk_vol):
     return {"quadrant": quad, "flags": flags,
             "oi_chg_pct": round(oi_chg, 1), "price_chg_pct": round(price_chg, 1),
             "funding_day_pct": round(fund_day, 4) if fund_day is not None else None}
+
+
+# ── Early tab helpers ──────────────────────────────────────────────────────────
+def _ramp(x, span, pts):
+    """0 points at span[0], `pts` at span[1], straight in between. Unknown: 0."""
+    return 0.0 if x is None else float(np.clip((x - span[0]) / (span[1] - span[0]), 0, 1)) * pts
+
+
+def early_extended(df4, d1):
+    """Why a coin has already run (text), or None. Completed candles only."""
+    close = df4["close"]
+    chg = (float(close.iloc[-1]) / float(close.iloc[-43]) - 1) * 100
+    if chg > EARLY["max_7d"]:
+        return f"up {chg:.0f}% in 7 days"
+    if d1 is not None and len(d1) >= 21:
+        atr = float(_true_range(d1).iloc[-14:].mean())
+        if atr > 0 and float(close.iloc[-1]) - float(d1["close"].iloc[-20:].mean()) > EARLY["max_stretch"] * atr:
+            return f"more than {EARLY['max_stretch']:g} daily ATR above its 20-day average"
+    return None
+
+
+def _true_range(df):
+    pc = df["close"].shift()
+    return pd.concat([df["high"] - df["low"], (df["high"] - pc).abs(), (df["low"] - pc).abs()], axis=1).max(axis=1)
+
+
+def early_base(df4, d1):
+    """(points 0-40, facts): 4H Bollinger width near its 20-day low (15), daily range shrinking (10),
+    higher swing lows on 4H and 1D (5 + 5), volume rising quietly (5). Without the first two it cannot
+    reach the group minimum. A daily fact is None when there are under 26 daily candles."""
+    c = df4["close"]
+    width = (c.rolling(20).std() / c.rolling(20).mean()).iloc[-EARLY["bb_bars"]:]
+    bb = float((width < width.iloc[-1]).mean() * 100)
+
+    def rising(df, lb):
+        lows = find_pivots(df["low"].values, lb)[1]
+        v = df["low"].values
+        return len(lows) >= 2 and v[lows[-2]] < v[lows[-1]] < float(df["close"].iloc[-1])
+
+    f = {"bb_pct": round(bb), "hl_4h": bool(rising(df4, 5)), "atr_ratio": None, "hl_1d": None, "vol3_mult": None}
+    if d1 is not None and len(d1) >= 26:
+        tr = (_true_range(d1) / d1["close"]).values
+        vol = (d1["volume"] * d1["close"]).values
+        f.update(atr_ratio=round(float(tr[-5:].mean() / tr[-25:-5].mean()), 2) if tr[-25:-5].mean() > 0 else None,
+                 hl_1d=bool(rising(d1, 2)),
+                 vol3_mult=round(float(vol[-3:].mean() / vol[-20:].mean()), 2) if vol[-20:].mean() > 0 else None)
+    quiet = f["vol3_mult"] if (f["vol3_mult"] or 0) < MOVER_VOL_MULT else None      # a spike is not quiet
+    pts = (_ramp(bb, EARLY["bb_pct"], 15) + _ramp(f["atr_ratio"], EARLY["atr_ratio"], 10) +
+           5 * f["hl_4h"] + 5 * bool(f["hl_1d"]) + _ramp(quiet, EARLY["vol3"], 5))
+    return pts, f
+
+
+def early_oi(hist, df4, base, usd_24h):
+    """(points 0-25, facts) for open interest climbing over 7 days while price stayed flat: the climb (15),
+    and its size against market cap or 24h volume, whichever is larger for its scale (10). facts is None
+    when the history cannot say. Market cap needs Binance's circulating supply; elsewhere it is None."""
+    # Binance / Bybit stamp a midnight UTC snapshot; OKX's points start at 16:00 UTC and the last one is a day
+    # still open, so it is dropped: its value can still change.
+    now = time.time() * 1000
+    pts = sorted((p for p in (hist or []) if p.get("timestamp") and
+                  (p["timestamp"] % 86_400_000 == 0 or p["timestamp"] + 86_400_000 <= now)), key=lambda p: p["timestamp"])
+    chg = oi_change_pct(pts, pts[-1]["timestamp"] - OI_LOOKBACK_D * 86_400_000, pts[-1]["timestamp"]) if pts else None
+    price = float(df4["close"].iloc[-1])
+    usd = oi_point_usd(pts[-1], price) if pts else None
+    if chg is None or not usd:
+        return 0.0, None
+    info = pts[-1].get("info")
+    try:
+        supply = float(info.get("CMCCirculatingSupply")) if isinstance(info, dict) else 0.0
+    except (TypeError, ValueError):
+        supply = 0.0
+    lot = re.match(r"(1000000|10000|1000|1M)(?=[A-Z])", base)      # 1000PEPE is priced per 1000 coins
+    mcap = supply * price / ({"1M": 1e6}.get(lot[1]) or float(lot[1]) if lot else 1) or None
+    rise = usd - usd / (1 + chg / 100)
+    f = {"oi_usd": round(usd), "oi_chg": round(chg, 1),
+         "rise_mcap": round(rise / mcap * 100, 2) if mcap else None,
+         "rise_vol": round(rise / usd_24h * 100, 1) if usd_24h else None}
+    flat = abs(price / float(df4["close"].iloc[-43]) - 1) * 100 <= EARLY["flat_7d"]
+    climb = _ramp(chg, EARLY["oi_chg"], 15) if flat else 0.0
+    if not climb:
+        return 0.0, f
+    return climb + max(_ramp(f["rise_mcap"], EARLY["oi_mcap"], 10), _ramp(f["rise_vol"], EARLY["oi_vol"], 10)), f
+
+
+def early_funding(hist):
+    """(points 0-15, facts) from SETTLED funding only: the last 24h in % per day against the days before.
+    15 when shorts pay heavily (FUND_SQUEEZE_MAX) or funding just flipped negative, 10 when merely negative."""
+    rows = sorted((h["timestamp"], float(h["fundingRate"]) * 100) for h in (hist or [])
+                  if h.get("timestamp") and h.get("fundingRate") is not None)
+    if not rows:
+        return 0.0, None
+    cut = rows[-1][0] - 86_400_000 + 60_000        # settlements are stamped a few ms late
+    now = sum(r for t, r in rows if t >= cut)
+    old = [(t, r) for t, r in rows if t < cut]
+    days = (cut - old[0][0]) / 86_400_000 if old else 0
+    was = sum(r for _, r in old) / max(days, 1) if old else None
+    neg = now <= EARLY["fund_neg"]
+    flip = neg and was is not None and was >= 0
+    return (15.0 if now <= FUND_SQUEEZE_MAX or flip else 10.0 if neg else 0.0), \
+           {"day_pct": round(now, 4), "flipped": flip}
+
+
+def early_setup(sigs, pats):
+    """(points 0-20, names): 15 for a live bullish divergence (its signal bar closed, stop and 1R not reached)
+    or a bullish pattern that has not broken out; 20 for both. An ascending triangle counts as bullish."""
+    div = [f"{TF_CFG[s['tf']]['label']} divergence" for s in sigs
+           if s["side"] == "bullish" and not s.get("forming") and s["status"] in ("active", "extended")]
+    pat = [f"{p['name']} {p['state']} {TF_CFG[p['tf']]['label']}" for p in pats
+           if p["state"] != "broke out" and (p["side"] == "bullish" or p["sub"] == "ASCENDING")]
+    return (20.0 if div and pat else 15.0 if div or pat else 0.0), div + pat
+
+
+def early_score(df4, d1, oi_hist, sigs, pats, base, usd_24h, get_funding):
+    """The Early tab's read of one coin: points per group, facts, and whether it is listed. Completed candles
+    only. get_funding() is called only when open interest is climbing, so most coins cost no extra call.
+    Missing data earns nothing and is named in `unchecked`; the score is never scaled up to make up for it."""
+    b, bf = early_base(df4, d1)
+    s, of = early_oi(oi_hist, df4, base, usd_24h)
+    fund = None
+    if s:
+        fp, fund = early_funding(get_funding())
+        s += fp
+    t, names = early_setup(sigs, pats)
+    groups = {"squeeze": round(s), "base": round(b), "setup": round(t)}
+    hit = [g for g, v in groups.items() if v >= EARLY["group_min"][g]]
+    score = sum(groups.values())
+    unchecked = [n for n, miss in (("daily candles", bf["atr_ratio"] is None), ("open interest", of is None),
+                                   ("market cap", of is not None and of["rise_mcap"] is None),
+                                   ("funding", bool(s) and fund is None)) if miss]
+    c = df4["close"]
+    return {"score": score, "groups": groups, "base_facts": bf, "oi": of, "funding": fund, "setups": names,
+            "unchecked": unchecked, "chg_7d": round((float(c.iloc[-1]) / float(c.iloc[-43]) - 1) * 100, 1),
+            "listed": score >= EARLY["cutoff"] and len(hit) >= EARLY["min_groups"]}
 
 
 # ── Daily movers helpers ───────────────────────────────────────────────────────
@@ -2649,7 +2807,7 @@ def fetch_btc(ex, limiter, bars=TF_CFG["4h"]["bars"]):
 
 
 def pair_context(ex, limiter, sym, live_price, fund_day, wk_vol):
-    """Movers + OI-flow context for a pair that HAS a divergence.
+    """Movers + OI-flow context for a pair with a divergence, a breakout or an Early check.
 
     Returns (mover, flow, error, daily candles, daily OI history). The last two
     are reused to grade the signal. A failure here must never cost the row
@@ -3929,7 +4087,8 @@ def save_state():
         with _lock:
             data = {"results": list(_state["results"]),
                     "ts": _state["ts"].isoformat() if _state["ts"] else None,
-                    "meta": dict(_state["meta"]), "patterns": list(_state["patterns"])}
+                    "meta": dict(_state["meta"]), "patterns": list(_state["patterns"]),
+                    "early": list(_state["early"])}
         with open(STATE_FILE, "w") as f:
             json.dump(data, f)
     except Exception as e:
@@ -3952,6 +4111,7 @@ def load_state():
             _state["ts"] = datetime.datetime.fromisoformat(ts) if ts else None
             _state["meta"] = meta
             _state["patterns"] = data.get("patterns", [])     # a file from before patterns has none
+            _state["early"] = data.get("early", [])           # nor early rows
         print(f"[state] restored {len(_state['results'])} row(s) from last scan")
     except FileNotFoundError:
         pass
@@ -3996,6 +4156,11 @@ def index():
         "__FUND_SPOT__":   format(FUND_SPOT_LED_MAX, "g"),
         "__FUND_CROWD__":  format(FUND_CROWDED_MIN, "g"),
         "__FUND_SQUEEZE__": format(FUND_SQUEEZE_MAX, "g"),
+        "__EARLY_CUT__":   str(EARLY["cutoff"]),
+        "__EARLY_7D__":    format(EARLY["max_7d"], "g"),
+        "__EARLY_FLAT__":  format(EARLY["flat_7d"], "g"),
+        "__EARLY_ATR__":   format(EARLY["max_stretch"], "g"),
+        "__EARLY_OI_M__":  format(EARLY["min_oi"] / 1e6, "g"),
     }
     html = HTML
     for k, v in tmpl.items():
@@ -4087,6 +4252,16 @@ def patterns_route():
     """The last scan's chart patterns, without the geometry their charts are drawn from."""
     with _lock:
         return jsonify({"rows": [{k: v for k, v in r.items() if k != "geom"} for r in _state["patterns"]],
+                        "ts": _state["ts"].isoformat() if _state["ts"] else None})
+
+
+@app.route("/early")
+def early_route():
+    """The last scan's Early list, highest score first; context only, no entry or stop."""
+    with _lock:
+        meta = _state["meta"]
+        return jsonify({"rows": sorted(_state["early"], key=lambda r: -r["score"]),
+                        "meta": {k: meta.get(k) for k in ("scanned", "early_extended", "early_thin", "early_errors", "complete")},
                         "ts": _state["ts"].isoformat() if _state["ts"] else None})
 
 
@@ -4301,7 +4476,8 @@ def scan_route():
 
         q = queue.Queue()
         counter = {"n": 0, "analysed": 0, "vol_reject": 0, "no_data": 0, "errors": 0,
-                   "no_1h": 0, "atr_reject": 0, "short_history": 0, "oi_reject": 0, "old_hidden": 0}
+                   "no_1h": 0, "atr_reject": 0, "short_history": 0, "oi_reject": 0, "old_hidden": 0,
+                   "early_extended": 0, "early_thin": 0, "early_errors": 0}
         clock = threading.Lock()
         hist_min = 80 if only_syms else MIN_HISTORY
 
@@ -4325,6 +4501,28 @@ def scan_route():
                     except Exception:
                         continue
             return ok
+
+        def early_pair(v, sym, df4, d1, oi_d, sigs, pats, wk_vol, live_price):
+            """Queue the coin's Early row if it is listed. Its own guard: a failure here never
+            costs the coin its divergence rows."""
+            base = sym.split("/")[0]
+            try:
+                gone = early_extended(df4, d1)
+                thin = not only_syms and oi_too_thin(oi_d, live_price, EARLY["min_oi"])
+                if gone or thin:
+                    with clock:
+                        counter["early_extended" if gone else "early_thin"] += 1
+                    return
+                r = early_score(df4, d1, oi_d, sigs, pats, base, vol24.get((v, sym)),
+                                lambda: fetch_funding_history(worker_ex(v), V[v]["limiter"], sym))
+                if r.pop("listed"):
+                    last = float(df4["close"].iloc[-1])
+                    q.put(("early", dict(r, pair=sym, base=base, exchange=v, close=px(last), current_price=px(live_price),
+                                         live_pct=round((live_price / last - 1) * 100, 1), weekly_volume=wk_vol)))
+            except Exception as e:
+                with clock:
+                    counter["early_errors"] += 1
+                q.put(("log", {"msg": f"[{base}] early check skipped: {e}"}))
 
         def scan_pair(item):
             v, sym = item
@@ -4391,13 +4589,14 @@ def scan_route():
                     return
                 with clock:
                     counter["analysed"] += 1
-                pats1h = []
+                pats1h, pats = [], []
                 try:        # its own guard: a pattern failure never costs the coin its divergence rows
                     for frame, tf in ((df4, "4h"), (df1, "1h")):
                         if frame is not None and len(frame) >= hist_min:
                             for pat in detect_patterns(frame):
                                 prow = pattern_row(frame, pat, sym, v, tf)
                                 q.put(("pattern", prow))
+                                pats.append(prow)
                                 if tf == "1h":
                                     pats1h.append(prow)
                 except Exception as e:
@@ -4419,11 +4618,20 @@ def scan_route():
                 cand = trend is not None and any(
                     p["state"] == "broke out" and p["side"] == ("bullish" if trend > 0 else "bearish")
                     for p in pats1h)
-                if not sigs and not cand:
+                early = len(df4) >= hist_min
+                if early and early_extended(df4, None):     # already ran on 4H alone: no fetch for it
+                    early = False
+                    with clock:
+                        counter["early_extended"] += 1
+                if not sigs and not cand and not early:
                     return
-                # Everything below is fetched only for pairs worth a row.
                 mover, flow, cerr, d1, oi_d = pair_context(ex, limiter, sym, live_price,
                                                            funding.get(sym), wk_vol)
+                if early:
+                    early_pair(v, sym, df4, d1, oi_d, sigs, pats, wk_vol, live_price)
+                # Everything below is fetched only for pairs worth a row on the Scan tab.
+                if not sigs and not cand:
+                    return
                 if not only_syms and oi_too_thin(oi_d, live_price):
                     with clock:
                         counter["oi_reject"] += 1
@@ -4477,7 +4685,7 @@ def scan_route():
 
         threading.Thread(target=runner, daemon=True).start()
 
-        results, patterns = [], []
+        results, patterns, early_rows = [], [], []
 
         def persist():
             # `scanned` used to be len(pairs) — the number DISPATCHED. Pairs
@@ -4496,11 +4704,14 @@ def scan_route():
                     "venues": list(V), "spread_rejected": spread_reject,
                     "atr_rejected": c["atr_reject"], "short_history": c["short_history"],
                     "oi_rejected": c["oi_reject"], "old_hidden": c["old_hidden"],
+                    "early": len(early_rows), "early_extended": c["early_extended"],
+                    "early_thin": c["early_thin"], "early_errors": c["early_errors"],
                     "complete": done.is_set() and q.empty(),
                     **brief_meta(btc, window, cal_now)}
             with _lock:
                 _state["results"] = results
                 _state["patterns"] = patterns
+                _state["early"] = early_rows
                 _state["ts"] = datetime.datetime.now(datetime.timezone.utc)
                 _state["meta"] = meta
             save_state()
@@ -4517,6 +4728,9 @@ def scan_route():
                     continue
                 if kind == "pattern":       # kept for the Patterns tab, not streamed to the page
                     patterns.append(dict(payload, id=len(patterns)))
+                    continue
+                if kind == "early":         # likewise, for the Early tab
+                    early_rows.append(payload)
                     continue
                 if kind == "result":
                     results.append(payload)
@@ -5106,6 +5320,21 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
   #ptT tr.det td{padding:12px}
 }
 
+#erT{min-width:0}
+#erT td{vertical-align:top}
+#erT tr.row{cursor:default}
+#erT .erg .sub{white-space:normal}
+@media (max-width:640px){
+  #erT,#erT tbody{display:block}
+  #erT thead{display:none}
+  #erT tr.row{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 12px;padding:14px 12px;border-bottom:1px solid var(--line)}
+  #erT tr.row td{display:block;padding:0;border:0}
+  #erT td.pn{flex:1 1 50%}
+  #erT td[data-l]{flex:1 1 26%}
+  #erT td.erg{flex:1 1 100%}
+  #erT td[data-l]::before{content:attr(data-l);display:block;font-family:var(--sans);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--tx3)}
+}
+
 /* ── Calendar ── */
 .cal-next,.cal-strip{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;background:var(--sf);border:1px solid var(--line);border-radius:10px;padding:14px 18px}
 .cal-next.soon,.cal-strip.soon,.cal-day.soon{background:var(--wait-bg)}
@@ -5218,6 +5447,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
   <span class="t-logo">Divergence Screener</span>
   <nav class="nav">
     <button class="nav-btn active" data-pg="scan">Scan</button>
+    <button class="nav-btn" data-pg="early">Early</button>
     <button class="nav-btn" data-pg="movers">Movers</button>
     <button class="nav-btn" data-pg="patterns">Patterns</button>
     <button class="nav-btn" data-pg="calendar">Calendar</button>
@@ -5336,6 +5566,30 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
     </div>
   </section>
   <div class="cal-strip" id="dash-cal" style="display:none"></div>
+</div>
+
+<div id="pg-early" class="page">
+  <div class="sig-hdr">
+    <div><div class="sig-ttl">Early &mdash; coins that may be loading up before a move</div>
+    <div class="sig-sub">Context only, not entry signals. Filled by Run Scan, highest score first. Longs only. A coin needs __EARLY_CUT__ points and clues from at least two groups; coins already up more than __EARLY_7D__% in 7 days are left out.</div></div>
+    <div class="sig-sub" id="erWhen"></div>
+  </div>
+  <div id="er-audit" class="audit"></div>
+  <div class="tw">
+    <table id="erT" style="display:none">
+      <thead><tr>
+        <th title="The price is from scan time; the small figure is the move since the last completed 4H candle, which is what the score was read on.">Coin</th>
+        <th title="0-100: Squeeze (40) + Base (40) + Setup (20). Listed from __EARLY_CUT__ with two groups or more. Not a win rate.">Score</th>
+        <th title="Up to 40. Open interest rising over 7 days while price stayed within __EARLY_FLAT__% (15), how big that rise is against market cap or 24h volume (10), and settled funding negative or just flipped negative (15).">Squeeze</th>
+        <th title="Up to 40. 4H Bollinger Bands near their tightest in 20 days (15), daily range shrinking against the 20 days before (10), higher lows on 4H and 1D (5 each), volume rising quietly (5).">Base</th>
+        <th title="Up to 20. A live bullish divergence, or a bullish pattern that has not broken out yet (15); both (20).">Setup</th>
+        <th title="Last completed 4H close against 7 days earlier.">7d price</th>
+        <th title="Data the exchange did not supply. It earned no points, so the score may be lower than it should be.">Not checked</th>
+      </tr></thead>
+      <tbody id="erB"></tbody>
+    </table>
+    <div class="no-sig" id="erEmpty">Loading&hellip;</div>
+  </div>
 </div>
 
 <div id="pg-movers" class="page">
@@ -5558,6 +5812,17 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
   </div>
 
   <div class="dash-sec">
+    <div class="dash-sec-ttl">Early &mdash; coins that have not run yet</div>
+    <div class="rules">
+      <div class="rule"><div class="rule-n">01</div><div class="rule-b"><b>Three groups of clues, 100 points.</b> Squeeze (40): open interest rising over 7 days while price stays within __EARLY_FLAT__%, sized against market cap and 24h volume, with funding negative or just flipped negative. Base (40): 4H bands and daily range tightening, higher lows, volume rising quietly. Setup (20): a live bullish divergence, or a bullish pattern that has not broken out.</div></div>
+      <div class="rule"><div class="rule-n">02</div><div class="rule-b"><b>__EARLY_CUT__ points and at least two groups.</b> A strong base with a setup can qualify without a squeeze. One group alone never can, however strong.</div></div>
+      <div class="rule"><div class="rule-n">03</div><div class="rule-b"><b>Coins that already ran are left out.</b> Up more than __EARLY_7D__% in 7 days, or more than __EARLY_ATR__ daily ATR above the 20-day average.</div></div>
+      <div class="rule"><div class="rule-n">04</div><div class="rule-b"><b>Completed candles and settled funding only.</b> The clues do not change while a candle is open. The one live check is on a divergence: it stops counting once price hits its stop or 1R.</div></div>
+      <div class="rule"><div class="rule-n">05</div><div class="rule-b"><b>Smaller coins than the Scan tab.</b> Open interest from $__EARLY_OI_M__M here, $5M there. Expect thinner books: size down. Nothing on this tab changes an answer or a grade on the Scan tab.</div></div>
+    </div>
+  </div>
+
+  <div class="dash-sec">
     <div class="dash-sec-ttl">Movers &mdash; what a daily watchlist is actually screening for</div>
     <div class="rules">
       <div class="rule"><div class="rule-n">01</div><div class="rule-b"><b>Three triggers, any one qualifies.</b> A 1-day move of 5%+, <i>or</i> the day's traded value at 2x its own 20-day average, <i>or</i> the day's true range at 1.5x ATR20. A coin only has to be unusual in one way to be worth a look.</div></div>
@@ -5726,10 +5991,13 @@ function auditLine(m){
   return txt;
 }
 
+var curPg = 'scan';
 function showPg(name){
+  curPg = name;
   document.querySelectorAll('.page').forEach(function(p){ p.classList.remove('active'); });
   document.getElementById('pg-' + name).classList.add('active');
   document.querySelectorAll('.nav-btn').forEach(function(b){ b.classList.toggle('active', b.dataset.pg === name); });
+  if(name === 'early') loadEarly();
   if(name === 'movers') loadMovers();
   if(name === 'patterns') loadPatterns();
   if(name === 'calendar') loadCalendar();
@@ -6058,6 +6326,55 @@ function fmtPct(v){
   if(v === null || v === undefined) return '&mdash;';
   return (v >= 0 ? '+' : '') + v + '%';
 }
+/* ── Early (coins that have not run yet; found by the normal scan) ─────────── */
+function erSqueeze(r){
+  var o = r.oi, f = r.funding, b = [];
+  if(!o) return '\u2014';
+  b.push('OI ' + fmtPct(o.oi_chg) + ' in 7d, ' + fmtVol(o.oi_usd));
+  if(o.oi_chg > 0){
+    if(o.rise_mcap != null) b.push('rise is ' + o.rise_mcap + '% of market cap');
+    if(o.rise_vol != null) b.push((o.rise_mcap != null ? '' : 'rise is ') + o.rise_vol + '% of 24h volume');
+  }
+  if(f) b.push('funding ' + fmtPct(f.day_pct) + '/day' + (f.flipped ? ', just flipped negative' : ''));
+  return b.join(' · ');
+}
+function erBase(r){
+  var f = r.base_facts, b = [f.bb_pct <= 50 ? '4H bands tighter than ' + (100 - f.bb_pct) + '% of the last 20 days' : '4H bands not tight'];
+  if(f.atr_ratio != null) b.push('daily range ' + f.atr_ratio + 'x normal');
+  var hl = [f.hl_4h && '4H', f.hl_1d && '1D'].filter(Boolean);
+  if(hl.length) b.push('higher lows on ' + hl.join(' and '));
+  if(f.vol3_mult != null) b.push('3-day volume ' + f.vol3_mult + 'x');
+  return b.join(' · ');
+}
+function erRow(r){
+  var g = function(k, max, txt){ return '<td class="erg" data-l="' + k + '"><b class="num">' + r.groups[k.toLowerCase()] + '</b><span class="lo">/' + max + '</span>' +
+    '<span class="sub">' + calEsc(txt) + '</span></td>'; };
+  return '<tr class="row"><td class="pn"><b>' + calEsc(r.base) + '</b> <span class="lo">' + calEsc(r.exchange.toUpperCase()) + '</span>' +
+    '<span class="sub num">' + fmtPx(r.current_price) + ' (' + fmtPct(r.live_pct) + ')</span></td>' +
+    '<td class="num" data-l="Score"><b>' + r.score + '</b></td>' +
+    g('Squeeze', 40, erSqueeze(r)) + g('Base', 40, erBase(r)) + g('Setup', 20, r.setups.join(' · ') || '\u2014') +
+    '<td class="num" data-l="7d price">' + fmtPct(r.chg_7d) + '</td>' +
+    '<td data-l="Not checked">' + calEsc(r.unchecked.join(', ') || '\u2014') + '</td></tr>';
+}
+function renderEarly(d){
+  var rows = d.rows || [], m = d.meta || {}, e = document.getElementById('erEmpty');
+  document.getElementById('erWhen').textContent = d.ts ? 'Scanned ' + phtWhen(Date.parse(d.ts)) : '';
+  document.getElementById('er-audit').innerHTML = m.early_extended == null ? '' :
+    (m.complete === false ? '<b>&#9888; This scan did not finish, so some coins were never looked at.</b> ' : '') +
+    [rows.length + ' listed of ' + m.scanned + ' analysed', m.early_extended + ' left out: already ran',
+     m.early_thin + ' left out: open interest under $__EARLY_OI_M__M'].concat(m.early_errors ? [m.early_errors + ' could not be checked'] : []).join(' · ');
+  document.getElementById('erT').style.display = rows.length ? 'table' : 'none';
+  e.style.display = rows.length ? 'none' : '';
+  e.textContent = !d.ts ? 'No scan yet. Run a scan on the Scan tab; this list is filled in the same pass.'
+    : m.early_extended == null ? 'The last scan is from before this tab existed. Run a new scan to fill it.'
+    : 'No coin cleared the bar in the last scan.';
+  document.getElementById('erB').innerHTML = rows.map(erRow).join('');
+}
+function loadEarly(){
+  fetch('/early').then(function(r){ return r.json(); }).then(renderEarly)
+    .catch(function(){ document.getElementById('erEmpty').textContent = 'The list could not be loaded. Is the app still running?'; });
+}
+
 /* ── Movers (daily watchlist) ─────────────────────────────────────────────── */
 var _mf = 'all', _mrows = [], mes = null;
 
@@ -6977,7 +7294,7 @@ function loadLast(){
   }).catch(function(){});
 }
 
-function showResults(){ renderAll(pendR); renderBrief(); }
+function showResults(){ renderAll(pendR); renderBrief(); if(curPg === 'early') loadEarly(); }
 /* A scan that ended early: show what it found, or say that it stopped. The log above the table has the detail. */
 function scanStopped(msg){
   setRunBtns('disabled', false);

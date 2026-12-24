@@ -135,7 +135,7 @@ class SavedState(unittest.TestCase):
         m.save_state()
         with open(m.STATE_FILE) as f:
             saved = json.load(f)
-        self.assertEqual(sorted(saved), ["meta", "patterns", "results", "ts"])
+        self.assertEqual(sorted(saved), ["early", "meta", "patterns", "results", "ts"])
         self.assertEqual(saved["meta"]["v"], 7)
         self.assertEqual(m._state["patterns"], [])           # a file from before patterns has none
 
@@ -847,11 +847,11 @@ class Page(unittest.TestCase):
     def setUp(self):
         self.html = m.app.test_client().get("/").get_data(as_text=True)
 
-    def test_six_pages(self):
+    def test_seven_pages(self):
         self.assertEqual(re.findall(r'class="nav-btn[^"]*" data-pg="(\w+)"', self.html),
-                         ["scan", "movers", "patterns", "calendar", "tags", "learn"])
+                         ["scan", "early", "movers", "patterns", "calendar", "tags", "learn"])
         self.assertEqual(sorted(re.findall(r'<div id="pg-(\w+)"', self.html)),
-                         ["calendar", "learn", "movers", "patterns", "scan", "tags"])
+                         ["calendar", "early", "learn", "movers", "patterns", "scan", "tags"])
 
     def test_the_top_bar_floats_and_can_start_a_scan_from_any_page(self):
         bar = re.search(r"\n\.topbar\{([^}]*)\}", self.html).group(1)
@@ -1149,6 +1149,22 @@ class PageLogic(unittest.TestCase):
         self.assertNotIn("|| 70)", page)
         self.assertEqual(self.js_value("(document.getElementById('maxPairs').value = '975', stepPairs(25), stepPairs(25),"
                                        " document.getElementById('maxPairs').value)"), 1000)
+
+    def test_early_rows_and_what_an_empty_list_says(self):
+        row = {"base": "SKY", "exchange": "okx", "current_price": 1.5, "live_pct": 0.4, "score": 60, "chg_7d": 3.7,
+               "groups": {"squeeze": 25, "base": 20, "setup": 15}, "setups": ["Bull flag forming 4H"], "unchecked": ["market cap"],
+               "oi": {"oi_chg": 57.2, "oi_usd": 18e6, "rise_mcap": None, "rise_vol": 47.1}, "funding": {"day_pct": -0.02, "flipped": True},
+               "base_facts": {"bb_pct": 5, "atr_ratio": 0.6, "hl_4h": True, "hl_1d": False, "vol3_mult": 1.2}}
+        meta = {"scanned": 9, "early_extended": 2, "early_thin": 1, "early_errors": 0, "complete": True}
+        show = "(renderEarly(%s), [els.erB.innerHTML, els['er-audit'].innerHTML, els.erEmpty.textContent])"
+        html, audit, _ = self.js_value(show % json.dumps({"rows": [row], "meta": meta, "ts": "2026-12-24T00:00:00+00:00"}))
+        for want in ("OI +57.2% in 7d, $18M", "rise is 47.1% of 24h volume", "just flipped negative", "tighter than 95%",
+                     "higher lows on 4H", "Bull flag forming 4H", "market cap"):
+            self.assertIn(want, html)
+        self.assertIn("1 listed of 9 analysed · 2 left out: already ran · 1 left out: open interest under $2M", audit)
+        for d, want in (({"rows": [], "ts": None}, "No scan yet"), ({"rows": [], "ts": "2026-12-24T00:00:00+00:00"}, "before this tab existed"),
+                        ({"rows": [], "meta": meta, "ts": "2026-12-24T00:00:00+00:00"}, "No coin cleared the bar")):
+            self.assertIn(want, self.js_value(show % json.dumps(d))[2])
 
     def test_both_scan_buttons_follow_the_scan(self):
         got = self.js_value("(function(){ setRunBtns('disabled', true); var a = [els.runBtn.disabled, els.barRun.disabled];"

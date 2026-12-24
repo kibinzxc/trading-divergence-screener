@@ -284,7 +284,14 @@ feed; that feed is the authoritative source for the current week anyway.
 python macd_divergence_screener_v5.py
 ```
 
-On Windows you can double-click `Start Screener.bat` instead. Its window shows a loading line until the app answers, opens the browser, then shows how long the app has been running. Keys: `O` opens the browser again, `L` shows the last log lines, `Q` quits. Closing the window also stops the app.
+On Windows you can double-click `Start Screener.bat` instead. Its window shows a loading line until the app answers, opens the browser, then stays quiet: a card with the addresses, the keys and the running time. Only problems, such as failed requests, add lines. Scans report on the page, not here. Keys: `O` opens the browser again, `L` shows the last log lines, `Q` quits. Closing the window also stops the app.
+
+The console is coloured in a terminal and plain text when redirected or when
+`NO_COLOR` is set. Successful requests are not logged; 4xx and 5xx are.
+
+To open the page from a phone on the same network, add `SCREENER_LAN=1` to
+`.env` and restart. It is off by default: the page has no login, so anyone on
+that network could open it. The startup card shows the address.
 
 Serves on `http://localhost:5099`. Open `/` in a browser for the dashboard,
 which drives the scan below via Server-Sent Events and shows live progress,

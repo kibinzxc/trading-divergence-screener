@@ -259,6 +259,8 @@ serves both the API and a browser dashboard.
   is hidden unless you ask for it. Data from ForexFactory's weekly feed,
   extended beyond the current week by JBlanked (ForexFactory's calendar
   behind a free API key). See [News calendar](#news-calendar).
+- **News tab** (`/daily_brief`): one card a day with the top crypto headline, the main stories with links,
+  BTC / ETH / Fear & Greed, and a short market sentiment read. See [Daily news brief](#daily-news-brief).
 - Multi-threaded scanning (per-thread `ccxt` instance, shared token-bucket
   rate limiter) with `safe` / `normal` / `fast` speed presets per exchange.
 
@@ -401,6 +403,7 @@ without re-scanning.
 | `/pattern_chart` | GET | PNG of one pattern of the last scan, drawn from candles fetched now (`id`, `pair`, `tf`, `kind`, `captured`, all matching the row or a 404; `w=narrow`) |
 | `/pattern_chart_data` | GET | JSON for the interactive chart of one pattern (same parameters as `/pattern_chart`), candles after the capture included |
 | `/calendar` | GET | Upcoming economic events, cached; `refresh=1` forces a re-fetch (at most every 5 min) |
+| `/daily_brief` | GET | Today's news brief (PHT), cached for the day; `refresh=1` writes a new one |
 
 Common query params (all optional, sane defaults apply):
 
@@ -466,6 +469,31 @@ there, which is where the number appears once a print lands.
 **The Scan-page strip** (under the table) repeats the next market mover with a
 countdown and turns amber when it is inside 24 hours. The brief above the
 table names the nearest blocking USD print as of the last scan. `/#calendar` opens the tab directly.
+
+## Daily news brief
+
+The News tab (`/#news`) shows one brief per Philippine day. It is written by fixed rules, not an AI: the public RSS
+feeds of CoinDesk, Cointelegraph, Decrypt and The Block are ranked by recency, how many feeds carry the story, Bitcoin
+relevance and keywords. BTC and ETH come from Binance (OKX if it fails), Fear & Greed from alternative.me. No key is
+needed. *Upcoming volatility* reads the saved calendar for the next 72 hours and never fetches it; it also names the
+monthly options expiry (last Friday, 08:00 UTC). Keyword rules can misread a headline, so treat the sentiment rows as
+context and open the link.
+
+- **Cache**: `daily_brief_state.json`, keyed by PHT date. The first visit of the day builds it; after that only
+  Refresh (`/daily_brief?refresh=1`) does. A feed that is down is named under the card. With no headlines at all the
+  brief is market data and calendar only, and is tried again after 10 minutes.
+- **Custom brief**: another tool can write the file itself, with today's PHT `date` and `"source": "custom"`. It is
+  served as it is until a refresh. An explicit refresh replaces it with the automatic brief and keeps the custom one as
+  `daily_brief_state.json.bak`; if the refresh finds no headlines, the custom brief stays.
+
+```json
+{"date": "2026-12-25", "source": "custom", "updated": "2026-12-25T01:00:00Z", "headline": "...",
+ "bullets": [{"text": "Bitcoin reached **$49,580**.", "url": "https://...", "source": "CoinDesk"}],
+ "market": {"btc": {"price": 49000, "chg_pct": 1.2}, "eth": {"price": 1550, "chg_pct": 2.5}, "fng": {"value": 13, "label": "Extreme Fear"}},
+ "sentiment": {"short_term": "...", "medium_term": "...", "upcoming": "..."}}
+```
+
+Every field but `date` is optional. Text is shown as plain text, except that `**words**` are bold.
 
 ## Reading a row
 

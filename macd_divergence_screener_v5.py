@@ -3269,8 +3269,7 @@ def pattern_span(pat, divs=()):
     """(first bar, one past the last bar) the chart draws: 15 candles before the earliest
     touch (before the pole's start for a flag), or 10 before wave A of a divergence in
     `divs` ((positions, signal) pairs) when that is earlier, ending on the capture candle."""
-    first = pat["pole"][0] if pat["kind"] == "flag" else pat["touches"][0][0]
-    return max(0, min([first - 15] + [d["a_start"] - 10 for d, _ in divs])), pat["captured_bar"] + 1
+    return max(0, min([first_bar(pat) - 15] + [d["a_start"] - 10 for d, _ in divs])), pat["captured_bar"] + 1
 
 
 def apex_bar(lines):
@@ -3464,6 +3463,47 @@ def place_pattern(df, row):
             "pole": (at(pole[0]), pole[1], at(pole[2]), pole[3]) if pole else None,
             "break_level": tuple(lvl) if isinstance(lvl, list) else lvl,     # pattern_figure tests for a tuple
             "stop_ref": None, "captured_bar": at(g["at"])}
+
+
+CHART_CONTEXT = 70      # bars shown before wave A, or before a pattern's first touch, when an interactive chart opens
+
+
+def first_bar(pat):
+    """Where a detection starts: a flag's pole, else the earliest touch."""
+    return pat["pole"][0] if pat["kind"] == "flag" else pat["touches"][0][0]
+
+
+def pattern_data(pat):
+    """A detection as JSON for the interactive chart, positions as bars of the frame. Each line is
+    [from bar, price, solid to, price, dashed to, price] as draw_pattern() draws it, but cut to
+    whole bars: a point between two bars has no time to sit on."""
+    apex = apex_bar(pat["lines"]) if len(pat["lines"]) == 2 else np.inf
+    lines = []
+    for a, p, b, q in pat["lines"]:
+        at = lambda bar: p + (q - p) / (b - a) * (bar - a)
+        solid, dash = (int(min(x, apex)) for x in (b, b + 8))
+        lines.append([a, p, solid, at(solid), dash, at(dash)])
+    return {"title": pattern_title(pat), "lines": lines, "touches": pat["touches"], "pole": pat["pole"]}
+
+
+def pattern_levels(pat):
+    lvl = pat["break_level"]
+    return [["up", "Up", lvl[0]], ["down", "Down", lvl[1]]] if isinstance(lvl, tuple) else [["break", "Break", lvl]]
+
+
+def chart_data(df, forming, end, first, levels, divs, pat=None, leg=None):
+    """What the interactive chart draws, for a divergence and for a pattern: every candle of the frame
+    as [open time in UTC seconds, open, high, low, close, MACD, signal line], and the overlays by bar
+    position. `end` is the signal or capture bar, `first` the bar the setup starts on, `divs` the
+    place_signal() positions to mark, `leg` a [bar, price] the leg-low line starts from."""
+    six = lambda col: [float(f"{v:.6g}") for v in df[col]]
+    ohlc = [df[k].astype(float).tolist() for k in ("open", "high", "low", "close")]
+    return {"bars": [list(b) for b in zip([int(t.timestamp()) for t in df.index], *ohlc, six("macd"), six("signal"))],
+            "step": int((df.index[-1] - df.index[-2]).total_seconds()), "forming": bool(forming),
+            "end": end, "from": max(0, first - CHART_CONTEXT), "levels": levels, "leg": leg,
+            "divs": [{"side": d["side"], "price": [[d["a_p"], d["a_price"]], [d["b_p"], d["b_price"]]],
+                      "macd": [[d["a_m"], d["a_macd"]], [d["b_m"], d["b_macd"]]], "crosses": d["crosses"]} for d in divs],
+            "pattern": pattern_data(pat) if pat else None}
 
 
 def chart_facts(df, d, sig, forming, as_of_ms):
@@ -4224,6 +4264,18 @@ def _row_pattern(df):
         return None
 
 
+@app.route("/chart_data")
+def chart_data_route():
+    """The candles and marks of one row's chart as JSON, for the interactive view; asked for as /chart is."""
+    def make(df, d, sig, forming, as_of):
+        t = sig["targets"]
+        levels = [["entry", "Entry", sig["entry_ref_price"]], ["stop", "Stop", sig["stop_price"]]] + \
+                 [["target", k.upper(), t[k]] for k in ("1r", "2r", "3r")]
+        leg = [d["l0"], sig["hl_ref"]["price"]] if d["l0"] is not None else None
+        return jsonify(chart_data(df, forming, d["signal_bar"], d["a_start"], levels, [d], _row_pattern(df), leg))
+    return _chart_reply(make)
+
+
 @app.route("/chart_facts")
 def chart_facts_route():
     """What price has done since the signal bar, from the same candles as the chart."""
@@ -4281,11 +4333,10 @@ def _pattern_divs(df, row):
     return out
 
 
-@app.route("/pattern_chart")
-def pattern_chart_route():
-    """PNG of one saved pattern, placed by time on freshly fetched candles and ending on
-    its capture candle. Errors as _chart_reply gives them. Ids are list positions, so the
-    row must also match the page's pair, tf, kind and captured: a newer scan renumbers."""
+def _pattern_reply(make):
+    """Find the saved pattern a request names, place it by time on freshly fetched candles and hand
+    (frame, detection, saved row, forming) to `make`. Errors as _chart_reply gives them. Ids are list
+    positions, so the row must also match the page's pair, tf, kind and captured: a newer scan renumbers."""
     i, pair = request.args.get("id", ""), request.args.get("pair", "")
     with _lock:
         pats = _state["patterns"]
@@ -4293,13 +4344,30 @@ def pattern_chart_route():
     if row is None or any(str(row.get(k)) != request.args.get(k) for k in ("pair", "tf", "kind", "captured")):
         return jsonify({"error": "This pattern is not in the last scan any more. Scan again."}), 404
     try:
-        df, _, _ = fresh_frame(row["exchange"], pair, row["tf"])
-        return Response(render_pattern(df, place_pattern(df, row), pair.split("/")[0], row["tf"],
-                                       request.args.get("w") == "narrow", _pattern_divs(df, row)), mimetype="image/png")
+        df, forming, _ = fresh_frame(row["exchange"], pair, row["tf"])
+        return make(df, place_pattern(df, row), row, forming)
     except ChartError as e:
         return jsonify({"error": str(e)}), 502
     except Exception as e:
         return jsonify({"error": f"The chart could not be made: {e}"}), 500
+
+
+@app.route("/pattern_chart")
+def pattern_chart_route():
+    """PNG of one saved pattern, ending on its capture candle."""
+    return _pattern_reply(lambda df, pat, row, forming: Response(
+        render_pattern(df, pat, row["pair"].split("/")[0], row["tf"], request.args.get("w") == "narrow",
+                       _pattern_divs(df, row)), mimetype="image/png"))
+
+
+@app.route("/pattern_chart_data")
+def pattern_chart_data_route():
+    """The candles and marks of one saved pattern as JSON, the bars after its capture included."""
+    def make(df, pat, row, forming):
+        divs = [d for d, _ in _pattern_divs(df, row) if d["signal_bar"] <= pat["captured_bar"]]      # as pattern_figure()
+        return jsonify(chart_data(df, forming, pat["captured_bar"], min([first_bar(pat)] + [d["a_start"] for d in divs]),
+                                  pattern_levels(pat), divs, pat))
+    return _pattern_reply(make)
 
 
 @app.route("/universe")
@@ -5187,10 +5255,26 @@ tr.det td{background:var(--sf);padding:18px 16px}
 .chead .gbtn{padding:5px 14px}
 /* the chart's space is held at the image's own shape while the candles are fetched, so nothing jumps */
 .cbox{position:relative;aspect-ratio:104/54;border-radius:8px;background:var(--sf);overflow:hidden}
-.cbox.narrow{aspect-ratio:39/52}
+.cbox.narrow{aspect-ratio:39/60}
 .cbox.failed{aspect-ratio:auto;background:none;overflow:visible}
 .cbox a{position:absolute;inset:0;display:block}
-img.chart{display:block;width:100%;height:100%;border-radius:8px;cursor:zoom-in}
+img.chart{display:block;width:100%;height:100%;object-fit:contain;border-radius:8px;cursor:zoom-in}
+.lw{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg)}
+.lwbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 0 8px}
+.lwbar .gbtn{padding:5px 12px;font-size:13px}
+.lwbar .gbtn[aria-pressed="true"]{background:var(--sf2);color:var(--tx);border-color:var(--acc)}
+.lwbar .vsw{margin-right:auto}
+.lwread{font-size:12px;color:var(--tx2);min-height:18px;margin-bottom:4px}
+.lwread b{color:var(--tx);font-weight:500}
+.lwread span{display:inline-block;margin-right:10px}
+.lwc{flex:1;min-height:0}
+/* the library lays its panes out in a table; the page's own table rules (rows stack on a phone) must not reach it */
+.lwc table{display:table!important;min-width:0!important}
+.lwc tbody{display:table-row-group!important}
+.lwc tr{display:table-row!important}
+.lwc td{display:table-cell!important;padding:0!important;border:0!important}
+.narrow .lwbar{gap:4px}
+.narrow .lwbar .gbtn,.narrow .lwbar .vsw button{padding:5px 8px;font-size:12px}
 .cload{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;color:var(--tx3);font-size:14px}
 .cfail,p.stale{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;border-radius:8px;padding:10px 14px;font-size:14px}
 .cfail{border:1px dashed var(--line);color:var(--tx2)}
@@ -5660,7 +5744,7 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
     <button class="fold" id="ptFold" aria-expanded="false" style="display:none"></button>
     <div class="no-sig" id="ptEmpty">Loading&hellip;</div>
   </div>
-  <p class="note">Click a row for its chart. The chart ends on the candle the pattern was found on; nothing after it is drawn. Times are Philippine time (PHT).</p>
+  <p class="note">Click a row for its chart. It opens as it stood on the candle the pattern was found on; Now adds what price did after. Drag to pan, scroll or pinch to zoom. Times are Philippine time (PHT).</p>
 </div>
 
 <div id="pg-calendar" class="page">
@@ -6842,7 +6926,7 @@ function nowCell(s, v){
 /* ── The chart: two views, drawn by the app from candles it fetches when asked ──
    "At the signal" ends on the signal bar; "Now" runs to the present, open candle included. The row opens on
    Now. /chart_facts is asked first: it triggers the fetch, says how fresh the candles are and what price has
-   done since the signal; the image that follows is drawn from the same candles (the app keeps them a minute). */
+   done since the signal; the chart that follows is drawn from the same candles (the app keeps them a minute). */
 var openView = 'now', chartSeq = 0;
 function phtWhen(ms){
   return new Date(ms).toLocaleString('en-US', {timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) + ' PHT';
@@ -6868,9 +6952,180 @@ function chartBlock(r, tf){
     '<p class="how"><b>How to read it.</b> Candles are price. <b>A</b> and <b>B</b> are the two ' + (up ? 'lows' : 'highs') +
       ' being compared. The solid line is the entry, the dashed line is the stop, the dotted lines are profit targets. The lower panel is MACD, a measure of how strong the move is; its two ' +
       (up ? 'troughs' : 'peaks') + ' at A and B are what the screener compares.' +
-      (openView === 'now' ? ' The vertical dotted line is the signal bar, the dash-dot line is the price now, and a faded last candle is one that has not closed yet.' : '') +
-      ' Times are Philippine time (PHT).</p>' +
+      (openView === 'now' ? ' The shaded column is the signal bar, the dotted line marked Now is the last price, and a faded last candle is one that has not closed yet.' : '') +
+      ' Drag to pan, scroll or pinch to zoom, and point at a candle (hold it on a phone) to read its numbers. Times are Philippine time (PHT).</p>' +
     levelsStrip(r, s, tf) + '</div>';
+}
+/* ── The interactive chart (TradingView lightweight-charts), for a divergence and for a pattern ──
+   Drawn from /chart_data or /pattern_chart_data. When the library cannot be loaded (offline, CDN blocked)
+   or fails to draw, the app's own PNG takes its place. */
+var LWC = {src: 'https://cdn.jsdelivr.net/npm/lightweight-charts@5.4.0/dist/lightweight-charts.standalone.production.js',
+           sri: 'sha384-oqMcaI4Wk8y8LxBb5ZeIshGgv++WObZxJFlX2Q4YR6G15wDLNptTLuNelkiGmQzX'};
+var PHT_S = 8 * 3600, liveCharts = [], fitTargets = false, lwcLoad = null;
+function loadLwc(){
+  return lwcLoad || (lwcLoad = new Promise(function(ok){
+    var s = document.createElement('script'), fail = function(){ lwcLoad = null; ok(); };      /* asked again next time */
+    s.src = LWC.src; s.integrity = LWC.sri; s.crossOrigin = 'anonymous';
+    s.onload = ok; s.onerror = fail;
+    setTimeout(function(){ if(!globalThis.LightweightCharts) fail(); }, 8000);
+    document.head.appendChild(s);
+  }));
+}
+/* Decimals that show a value of this size to six significant digits */
+function decimals(v){ return v ? Math.max(0, Math.min(12, 5 - Math.floor(Math.log10(Math.abs(v))))) : 5; }
+/* A bar position as chart time. The library only knows UTC, so times are moved to PHT; a bar past the last candle gets the time it will have. */
+function barTime(d, i){
+  var n = d.bars.length;
+  return PHT_S + (i < n ? d.bars[i][0] : d.bars[n - 1][0] + (i - n + 1) * d.step);
+}
+/* png = the image link shown instead when the chart cannot be drawn; views = put the capture | now switch on the chart */
+function liveChart(box, src, png, frozen, views, fail){
+  var my = box._seq = (box._seq || 0) + 1, gone = function(){ return box._seq !== my || !box.isConnected; };      /* the row closed or changed meanwhile */
+  fetch(src).then(function(res){ return res.json().then(function(j){ return {ok: res.ok, j: j}; }); })
+    .then(function(x){
+      if(gone()) return;
+      if(!x.ok) return fail(x.j.error);
+      return loadLwc().then(function(){
+        if(gone()) return;
+        try { drawLive(box, x.j, png, frozen, views); }
+        catch(e){ console.error(e); box.innerHTML = png; }
+      });
+    })
+    .catch(function(){ if(!gone()) fail('The app did not answer. Is it still running?'); });
+}
+function drawLive(box, d, png, frozen, views){
+  var L = LightweightCharts, n = frozen ? d.end + 1 : d.bars.length, bars = d.bars.slice(0, n), narrow = box.classList.contains('narrow');
+  var css = getComputedStyle(document.documentElement), hue = function(k){ return css.getPropertyValue('--' + k).trim(); };
+  var up = hue('yes'), dn = hue('short'), acc = hue('acc'), mut = hue('tx2'), line = hue('line'), ab = hue('wait');
+  var T = function(i){ return barTime(d, i); }, real = function(t){ return (t - PHT_S) * 1000; };
+  liveCharts = liveCharts.filter(function(c){      /* free the charts of closed rows, and this box's last one */
+    if(c.box !== box && c.box.isConnected) return true;
+    c.chart.remove(); return false;
+  });
+  var tpl = document.createElement('template');
+  tpl.innerHTML = png;
+  var a = tpl.content.querySelector('a'), cap = a.dataset.cap;
+  var btn = function(k, label, title, on){ return '<button type="button" class="gbtn" data-do="' + k + '" title="' + title + '"' +
+    (on == null ? '' : ' aria-pressed="' + on + '"') + '>' + label + '</button>'; };
+  var hasTargets = d.levels.some(function(l){ return l[0] === 'target'; });
+  box.innerHTML = '<div class="lw"><div class="lwbar">' +
+      (views ? '<div class="vsw" role="group" aria-label="Candles shown">' + [['frozen', 'At capture', frozen], ['now', 'Now', !frozen]].map(function(v){
+        return '<button type="button" data-do="' + v[0] + '" aria-pressed="' + v[2] + '">' + v[1] + '</button>'; }).join('') + '</div>' : '') +
+      btn('reset', 'Fit / Reset', 'Back to the opening zoom') +
+      (hasTargets ? btn('targets', 'Fit targets', 'Stretch the price axis so every target is in view', fitTargets) : '') +
+      btn('png', 'Image', 'The chart as a picture, to save or share') + '</div>' +
+    '<div class="lwread num"></div><div class="lwc" role="img"></div></div>';
+  var el = box.querySelector('.lwc'), read = box.querySelector('.lwread');
+  el.setAttribute('aria-label', cap + ': interactive price and MACD chart');
+
+  var chart = L.createChart(el, {
+    autoSize: true,
+    layout: {background: {color: hue('bg')}, textColor: mut, fontSize: 12, fontFamily: getComputedStyle(document.body).fontFamily,
+             panes: {separatorColor: line, separatorHoverColor: line}},
+    grid: {vertLines: {color: line + '55'}, horzLines: {color: line + '55'}},
+    crosshair: {mode: L.CrosshairMode.Normal},
+    rightPriceScale: {borderColor: line, scaleMargins: {top: 0.12, bottom: 0.12}},
+    handleScroll: {vertTouchDrag: false},      /* a finger moving up or down scrolls the page, not the chart */
+    localization: {timeFormatter: function(t){ return phtWhen(real(t)); }},
+    timeScale: {borderColor: line, timeVisible: true, minBarSpacing: 0.3, tickMarkFormatter: function(t, type){
+      return type >= 3 ? phtTime(real(t)) : new Date(real(t)).toLocaleDateString('en-US', type === 0
+        ? {timeZone: 'Asia/Manila', year: 'numeric'} : {timeZone: 'Asia/Manila', month: 'short', day: 'numeric'}); }}
+  });
+  liveCharts.push({box: box, chart: chart});
+  var fmt = function(v){ var k = decimals(v); return {type: 'price', precision: k, minMove: Math.pow(10, -k)}; };
+  var pxFmt = fmt(bars[n - 1][4]), mFmt = fmt(100 * Math.max.apply(null, bars.map(function(b){ return Math.abs(b[5]); })));
+  var quiet = {lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false};
+  var off = Object.assign({autoscaleInfoProvider: function(){ return null; }}, quiet);      /* only candles and MACD set the scales */
+  /* a line through [bar, value] points; positions must rise */
+  var draw = function(pane, pts, color, style, width){
+    var s = chart.addSeries(L.LineSeries, Object.assign({color: color, lineStyle: style || 0, lineWidth: width || 2, priceFormat: pane ? mFmt : pxFmt}, off), pane);
+    s.setData(pts.filter(function(p, i){ return !i || p[0] > pts[i - 1][0]; }).map(function(p){ return {time: T(p[0]), value: p[1]}; }));
+    return s;
+  };
+
+  [0, 1].forEach(function(pane){      /* the signal (capture) bar: a full-height column behind both panes */
+    chart.addSeries(L.HistogramSeries, Object.assign({color: acc + '40', priceScaleId: 'mark'}, quiet), pane).setData([{time: T(d.end), value: 1}]);
+    chart.priceScale('mark', pane).applyOptions({scaleMargins: {top: 0, bottom: 0}});
+  });
+  var candles = chart.addSeries(L.CandlestickSeries, {
+    upColor: up, downColor: dn, wickUpColor: up, wickDownColor: dn, borderVisible: false, priceFormat: pxFmt,
+    title: frozen ? '' : 'Now', lastValueVisible: !frozen, priceLineVisible: !frozen, priceLineColor: hue('tx'), priceLineStyle: L.LineStyle.Dotted,
+    autoscaleInfoProvider: function(base){
+      var r = base();
+      if(!r || !r.priceRange || !fitTargets) return r;
+      d.levels.forEach(function(l){ r.priceRange.minValue = Math.min(r.priceRange.minValue, l[2]); r.priceRange.maxValue = Math.max(r.priceRange.maxValue, l[2]); });
+      return r;
+    }
+  });
+  var data = bars.map(function(b, i){
+    var c = {time: T(i), open: b[1], high: b[2], low: b[3], close: b[4]};
+    if(d.forming && i === d.bars.length - 1) c.color = c.wickColor = (b[4] >= b[1] ? up : dn) + '66';      /* still open: faded */
+    return c;
+  });
+  for(var i = n; i < n + 12; i++) data.push({time: T(i)});      /* empty room on the right: labels, and lines drawn ahead */
+  candles.setData(data);
+
+  var hist = chart.addSeries(L.HistogramSeries, Object.assign({priceFormat: mFmt}, quiet), 1);
+  hist.setData(bars.map(function(b, i){ var h = b[5] - b[6]; return {time: T(i), value: h, color: (h >= 0 ? up : dn) + '80'}; }));
+  var macd = [[5, acc], [6, mut]].map(function(k){
+    var s = chart.addSeries(L.LineSeries, Object.assign({color: k[1], lineWidth: k[0] === 5 ? 2 : 1, priceFormat: mFmt}, quiet), 1);
+    s.setData(bars.map(function(b, i){ return {time: T(i), value: b[k[0]]}; }));
+    return s;
+  });
+
+  var style = {entry: [acc, 0], stop: [dn, 2], target: [mut, 1], up: [up, 1], down: [dn, 1], 'break': [acc, 1]};
+  d.levels.forEach(function(l){
+    candles.createPriceLine({price: l[2], title: l[1], color: style[l[0]][0], lineStyle: style[l[0]][1], lineWidth: 1, axisLabelVisible: true});
+  });
+  if(d.leg) draw(0, [d.leg, [n + 7, d.leg[1]]], mut, 2, 1).applyOptions({title: d.divs[0].side === 'bullish' ? 'leg low' : 'leg high', lastValueVisible: true});
+
+  var p = frozen && !views ? null : d.pattern;      /* a divergence's pattern was found after the signal bar */
+  if(p){
+    var col = d.divs.length ? hue('violet') : ab;
+    p.lines.forEach(function(l){
+      draw(0, [[l[0], l[1]], [l[2], l[3]]], col);
+      if(l[4] > l[2]) draw(0, [[l[2], l[3]], [l[4], l[5]]], col, 2);
+    });
+    if(p.pole) draw(0, [[p.pole[0], p.pole[1]], [p.pole[2], p.pole[3]]], col + '55', 0, 4);
+    L.createSeriesMarkers(candles, p.touches.map(function(t){
+      return {time: T(t[0]), position: 'atPriceMiddle', price: t[1], shape: 'circle', size: 0.6, color: col}; }).sort(function(x, y){ return x.time - y.time; }));
+  }
+  d.divs.forEach(function(v){
+    [[0, v.price, pxFmt], [1, v.macd, mFmt]].forEach(function(k){
+      L.createSeriesMarkers(draw(k[0], k[1], ab), k[1].map(function(pt, i){
+        return {time: T(pt[0]), position: v.side === 'bullish' ? 'belowBar' : 'aboveBar', shape: 'circle', size: 0.7, color: ab,
+                text: 'AB'[i] + (narrow ? '' : ' ' + (k[0] ? sig3(pt[1]) : fmtPx(pt[1])))}; }));
+    });
+  });
+  L.createSeriesMarkers(macd[1], [].concat.apply([], d.divs.map(function(v){ return v.crosses; })).filter(function(c){ return c[0] < n; })
+    .sort(function(x, y){ return x[0] - y[0]; })
+    .map(function(c){ return {time: T(c[0]), position: 'inBar', shape: 'circle', size: 0.5, color: c[1] > 0 ? up : dn}; }));
+  L.createSeriesMarkers(candles, [{time: T(d.end), position: d.divs.length && d.divs[0].side === 'bullish' ? 'aboveBar' : 'belowBar',
+    shape: 'square', size: 0.5, color: acc, text: !views ? 'Signal' : narrow ? '' : 'Captured'}]);
+
+  chart.panes()[0].setStretchFactor(3);
+  chart.panes()[1].setStretchFactor(1.3);
+  var auto = function(){ [0, 1].forEach(function(pane){ chart.priceScale('right', pane).applyOptions({autoScale: true}); }); };
+  var room = Math.max(8, (n - d.from) * (narrow ? 0.25 : 0.06));      /* the level names sit on the right edge: keep the last candles clear of them */
+  var reset = function(){ auto(); chart.timeScale().setVisibleLogicalRange({from: d.from - 0.5, to: n + room}); };
+  reset();
+
+  var say = function(i){
+    var b = bars[i], cell = function(k, v){ return '<span>' + k + ' <b>' + v + '</b></span>'; };
+    read.innerHTML = cell('', phtWhen(b[0] * 1000)) + cell('O', fmtPx(b[1])) + cell('H', fmtPx(b[2])) + cell('L', fmtPx(b[3])) + cell('C', fmtPx(b[4])) +
+      cell('MACD', sig3(b[5])) + cell('Signal line', sig3(b[6])) + cell('Hist', sig3(b[5] - b[6]));
+    read.style.minHeight = read.offsetHeight + 'px';      /* only ever grows, so the chart does not jump as the numbers change length */
+  };
+  say(n - 1);
+  chart.subscribeCrosshairMove(function(e){ say(e.logical == null ? n - 1 : Math.max(0, Math.min(n - 1, Math.round(e.logical)))); });
+  box.querySelector('.lwbar').addEventListener('click', function(e){
+    var b = e.target.closest('button'), k = b && b.dataset.do;
+    e.stopPropagation();      /* the table's own view switch must not answer this one */
+    if(k === 'reset') reset();
+    else if(k === 'png') zoomChart(a.getAttribute('href'), cap);
+    else if(k === 'targets'){ fitTargets = !fitTargets; b.setAttribute('aria-pressed', fitTargets); auto(); }
+    else if(k){ drawLive(box, d, png, k === 'frozen', views); box.querySelector('[data-do="' + k + '"]').focus({preventScroll: true}); }
+  });
 }
 /* One sentence on what price has done since the signal, from the facts of /chart_facts. */
 function nowSay(r, s, f){
@@ -6913,10 +7168,11 @@ function showChart(r, tf, f){
   var box = document.getElementById('chBox'), s = r.signals[tf];
   var capn = r.base + ' ' + tfLabel(tf) + ' ' + r.side + ' divergence, ' + (openView === 'now' ? 'now' : 'at the signal');
   /* the enlarged chart is always the wide render of the view that is showing */
-  box.innerHTML = chartLoading(r) + '<a href="' + chartSrc(r, tf, openView, f.as_of_ms, false) + '" data-cap="' + capn +
+  var png = chartLoading(r) + '<a href="' + chartSrc(r, tf, openView, f.as_of_ms, false) + '" data-cap="' + capn +
     '" onclick="return zoomChart(this.href, this.dataset.cap)" title="Enlarge the chart"><img class="chart" alt="' + capn +
     ': chart with entry, stop and targets" src="' + chartSrc(r, tf, openView, f.as_of_ms, box.classList.contains('narrow')) +
     '" onload="var l=this.closest(\'.cbox\').querySelector(\'.cload\');if(l)l.remove()" onerror="chartFailed(\'The chart could not be drawn from the candles.\')"></a>';
+  liveChart(box, chartSrc(r, tf, openView, f.as_of_ms, false).replace('/chart?', '/chart_data?'), png, openView === 'signal', false, chartFailed);
   document.getElementById('chAsOf').textContent = openView === 'now' ? 'candles as of ' + phtTime(f.as_of_ms) + ' PHT' : '';
   document.getElementById('chSay').innerHTML = (tf === primaryTf(r) ? staleHtml(staleSay(r, f)) : '') +
     plain(openView === 'now' ? nowSay(r, s, f) : SIGNAL_VIEW_SAY);
@@ -7091,11 +7347,16 @@ function watchDetail(r){
   var q = r.pattern, p = ptFor(r, q.tf).filter(function(x){ return x.kind === q.kind && x.captured === q.captured && x.side === r.side && x.state === q.state; })[0];
   var capn = calEsc(r.base + ' ' + tfLabel(q.tf) + ' ' + q.name + ', ' + q.state);
   return '<tr class="det"><td colspan="10"><div class="detw">' + verdictStrip(r) + bothSides(r) +
-    (p ? '<div class="chartbig"><div class="cbox' + (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '"><a href="' + ptSrc(p, false) +
-         '" data-cap="' + capn + '" onclick="return zoomChart(this.href, this.dataset.cap)" title="Enlarge the chart"><img class="chart" alt="' + capn +
-         ' chart" onerror="this.closest(\'.cbox\').innerHTML = \'<p class=cload>The chart could not be loaded.</p>\'" src="' + ptSrc(p, matchMedia('(max-width:640px)').matches) + '"></a></div></div>'
+    (p ? '<div class="chartbig"><div class="cbox' + (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '" id="wtBox" data-src="' + calEsc(ptData(p)) +
+         '">' + chartLoading(r) + '<template>' + ptPng(p, capn) + '</template></div></div>'
        : '<p class="cload">Chart unavailable until the patterns load. Open the Patterns tab.</p>') +
     '</div></td></tr>';
+}
+function loadWatchChart(){
+  var box = document.getElementById('wtBox');
+  if(!box || !box.dataset.src) return;
+  liveChart(box, box.dataset.src, box.querySelector('template').innerHTML, true, true, function(msg){
+    box.innerHTML = '<p class="cload" role="alert">' + calEsc(msg || 'The chart could not be loaded.') + '</p>'; });
 }
 function detailRow(r){
   if(isWatch(r)) return watchDetail(r);
@@ -7168,6 +7429,7 @@ function renderAll(results){
   f.textContent = showNo ? 'Hide the ' + no + ' that did not pass' : 'Show ' + no + ' that did not pass, newest first';
   f.setAttribute('aria-expanded', showNo);
   loadChart();                         /* the opened row's chart, if a row is open */
+  loadWatchChart();                    /* ...or a Watch row's */
   loadM15();                           /* ...and its 15m now */
 }
 function rowEl(k){
@@ -7406,7 +7668,7 @@ function renderWelcome(){
 }
 
 /* ── Patterns: the last scan's chart setups, context only ──────────────────── */
-var _pf = 'all', _prows = [], _pts = null, _popen = null, ptSeq = 0, _pall = false, PT_CAP = 40;
+var _pf = 'all', _prows = [], _pts = null, _popen = null, _pall = false, PT_CAP = 40;
 var PT_RANK = {'broke out': 0, 'at the line': 1, 'near the line': 2, 'forming': 3};
 function ptBase(r){ return r.pair.split('/')[0]; }
 /* Where a row sorts inside its state, smaller first: the latest break; the closest to its line; among the forming,
@@ -7490,7 +7752,14 @@ function ptSrc(r, narrow){
   return '/pattern_chart?id=' + r.id + '&pair=' + encodeURIComponent(r.pair) + '&tf=' + encodeURIComponent(r.tf) +
     '&kind=' + encodeURIComponent(r.kind) + '&captured=' + r.captured + (narrow ? '&w=narrow' : '');
 }
-/* The divergence rows' viewer with the image only: a phone gets the narrow render, chosen when the row opens. */
+function ptData(r){ return ptSrc(r, false).replace('/pattern_chart?', '/pattern_chart_data?'); }
+/* The app's own image of the pattern, for when the interactive chart cannot be drawn. `cap` is escaped already. */
+function ptPng(r, cap){
+  return '<a href="' + ptSrc(r, false) + '" data-cap="' + cap + '" onclick="return zoomChart(this.href, this.dataset.cap)" title="Enlarge the chart">' +
+    '<img class="chart" alt="' + cap + ' chart" onerror="this.closest(\'.cbox\').innerHTML = \'<p class=cload>The chart could not be loaded.</p>\'" src="' +
+    ptSrc(r, matchMedia('(max-width:640px)').matches) + '"></a>';
+}
+/* The divergence rows' viewer with the chart only. */
 function ptDetail(r){
   return '<tr class="det"><td colspan="7"><div class="detw"><div class="chartbig"><div class="cbox' +
     (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '" id="ptBox">' + chartLoading(r) + '</div></div></div></td></tr>';
@@ -7510,24 +7779,12 @@ function renderPatterns(){
   document.getElementById('ptB').innerHTML = rows.map(function(r){ return ptRow(r) + (r.id === _popen ? ptDetail(r) : ''); }).join('');
   loadPatChart();
 }
-/* Fetched rather than set as the image's address, so an error's message can be shown. */
 function loadPatChart(){
   var r = _prows.filter(function(x){ return x.id === _popen; })[0], box = document.getElementById('ptBox');
   if(!r || !box) return;
-  var seq = ++ptSeq, cap = calEsc(ptBase(r) + ' ' + tfLabel(r.tf) + ' ' + r.name + ', ' + r.state);
   box.classList.remove('failed');
   box.innerHTML = chartLoading(r);
-  fetch(ptSrc(r, box.classList.contains('narrow')))
-    .then(function(res){ return res.ok ? res.blob().then(function(b){ return {src: URL.createObjectURL(b)}; })
-                                       : res.json().catch(function(){ return {error: 'The chart could not be made.'}; }); })
-    .then(function(x){
-      var now = document.getElementById('ptBox');
-      if(seq !== ptSeq || !now) return;                  /* the row closed or changed meanwhile */
-      if(!x.src) return ptFailed(x.error);
-      now.innerHTML = '<a href="' + ptSrc(r, false) + '" data-cap="' + cap + '" onclick="return zoomChart(this.href, this.dataset.cap)" title="Enlarge the chart">' +
-        '<img class="chart" alt="' + cap + ' chart" src="' + x.src + '"></a>';
-    })
-    .catch(function(){ if(seq === ptSeq) ptFailed('The app did not answer. Is it still running?'); });
+  liveChart(box, ptData(r), ptPng(r, calEsc(ptBase(r) + ' ' + tfLabel(r.tf) + ' ' + r.name + ', ' + r.state)), true, true, ptFailed);
 }
 function ptFailed(msg){
   var box = document.getElementById('ptBox');

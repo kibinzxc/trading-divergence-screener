@@ -1,4 +1,4 @@
-"""The TradingView controls (TV, Copy, Charted) on every coin row and in the chart headers."""
+"""The TradingView controls (TradingView, Copy, Charted) on every coin row and in the chart headers."""
 import json
 import re
 import shutil
@@ -103,7 +103,7 @@ class TradingViewControls(unittest.TestCase):
           return [closed([['BUTTON', ''], g, head], true), closed([['I', ''], ['BUTTON', ''], g, head], true), closed([['TEXTAREA', ''], g, head], true),
                   closed([['BUTTON', ''], head], true), closed([['IMG', '']], false), closed([['DIALOG', '']], false)];
         })()""" % (json.dumps(dialog), json.dumps(group)))
-        self.assertEqual(got, [0, 0, 0, 1, 1, 1])      # TV/Copy/Charted, inside one, the copy textarea; Close, the image, the backdrop
+        self.assertEqual(got, [0, 0, 0, 1, 1, 1])      # TradingView/Copy/Charted, inside one, the copy textarea; Close, the image, the backdrop
 
     def test_each_tab_has_a_count_and_a_reset(self):
         for page, tbody in (("scan", "resB"), ("early", "erB"), ("movers", "mvB"), ("patterns", "ptB")):

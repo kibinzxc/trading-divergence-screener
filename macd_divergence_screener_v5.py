@@ -125,6 +125,7 @@ from concurrent.futures import ThreadPoolExecutor
 import ccxt, pandas as pd, numpy as np, json, time, threading, queue, datetime, os, io
 import re, statistics, urllib.request, urllib.error, math, random
 from matplotlib.figure import Figure   # no pyplot: Figure alone is safe across Flask threads
+from matplotlib.text import Annotation
 from matplotlib.ticker import FuncFormatter
 import daily_brief
 import screener_console
@@ -3028,6 +3029,7 @@ def spread_labels(ys, gap):
 CHART_DPI = 180
 CHART_INK = ("#0C111B", "#DCE3EE", "#9AA8BD", "#222D40")      # background, text, muted, rule: the page's tokens
 CHART_HUES = ("#8FBF9F", "#D99AA0", "#D8BE8A", "#8FB4E8")     # green, red, amber, accent
+TF_AMBER = "#F2B84B"      # the timeframe pill, on the page and on the PNGs
 CHART_PAT = "#B3A6D6"      # violet (the page's --violet): a chart pattern on a chart that also shows a divergence
 
 
@@ -3127,6 +3129,13 @@ def draw_ab(a, ia, ib, ya, yb, lbl, lo, bull, narrow):
                    bbox={"facecolor": bg, "edgecolor": "none", "pad": 1.5, "alpha": 0.8})      # readable over a level line
 
 
+def tf_pill(fig, title, tf):
+    """The timeframe as an amber pill on the empty first line `title` starts with."""
+    fig.add_artist(Annotation(TF_CFG[tf]["label"], (0.5, 1), xycoords=title, xytext=(0, 3), textcoords="offset points", fontsize=13,
+                              fontweight="bold", color=CHART_INK[0], ha="center", va="top",
+                              bbox={"facecolor": TF_AMBER, "edgecolor": "none", "boxstyle": "round,pad=0.2"}))
+
+
 def chart_figure(df, d, sig, narrow=False, view="signal", forming=False, pat=None):
     """The A-to-B leg as a figure: candles with the entry, stop and R lines
     (each labelled with its price) over the MACD panel with its trough and
@@ -3216,11 +3225,12 @@ def chart_figure(df, d, sig, narrow=False, view="signal", forming=False, pat=Non
     for (lvl, col, _, lbl), y in zip(levels, spread_labels([l[0] for l in levels], (y1 - y0) * 0.11)):
         ax.text(1.01, y, lbl if narrow else f"{lbl} {_plain(lvl)}", color=col, fontsize=10, va="center",
                 transform=ax.get_yaxis_transform())      # right of the panel, clear of the candles
-    head = f"{sig['base']} {TF_CFG[sig['tf']]['label']} {d['side']}, grade {sig['grade']} ({sig['score']})"
+    head = f"\n{sig['base']} {TF_CFG[sig['tf']]['label']} {d['side']}, grade {sig['grade']} ({sig['score']})"
     if narrow:
-        fig.suptitle(head, fontsize=11, color=fg)      # the panel's own title carries A and B
+        title = fig.suptitle(head, fontsize=11, color=fg)      # the panel's own title carries A and B
     else:
-        ax.set_title(head, fontsize=11, color=fg)
+        title = ax.set_title(head, fontsize=11, color=fg)
+    tf_pill(fig, title, sig["tf"])
 
     cut = len(v) - 1 if live else len(v)
     for col, name, lw in ((acc, "macd", 1.2), (mut, "signal", 1)):
@@ -3388,12 +3398,13 @@ def pattern_figure(df, pat, base, tf, narrow=False, divs=()):
             pd.Timedelta(hours=DISPLAY_TZ_OFFSET_H)).strftime("%b %d, %I:%M %p")      # the capture candle's close
     sep = "\n" if narrow else " "           # one line does not fit a phone's width
     sides = " and ".join(dict.fromkeys(d["side"] for d, _ in divs))
-    head = (f"{base} {TF_CFG[tf]['label']} {pattern_title(pat)}," + (f"{sep}{sides} divergence A to B," if divs else "") +
+    head = (f"\n{base} {TF_CFG[tf]['label']} {pattern_title(pat)}," + (f"{sep}{sides} divergence A to B," if divs else "") +
             f"{sep}captured {when} PHT")
     if divs and narrow:
-        fig.suptitle(head, fontsize=11, color=fg)      # the price panel's own title carries A and B
+        title = fig.suptitle(head, fontsize=11, color=fg)      # the price panel's own title carries A and B
     else:
-        ax.set_title(head, fontsize=11, color=fg)
+        title = ax.set_title(head, fontsize=11, color=fg)
+    tf_pill(fig, title, tf)
     low = am or ax                           # the axis under the chart
     # on a phone a sub-cent price on the right would squeeze the panel: the prices go under the axis
     notes = ["   ·   ".join(priced)] if narrow else []
@@ -4186,6 +4197,7 @@ def index():
                                            "htf": "1D" if v["htf_minutes"] == 1440 else "4H",
                                            "fresh_h": v["fresh_h"], "macro_h": MACRO_WAIT_H[k]}
                                        for k, v in TF_CFG.items()}),
+        "__TF_AMBER__": TF_AMBER,
         "__DEFAULT_VOL_M__": str(int(DEFAULT_MIN_WEEKLY_VOL / 1e6)),
         "__DEFAULT_MAX_PAIRS__": str(DEFAULT_MAX_PAIRS),
         "__MOVER_CHG__":   format(MOVER_MIN_CHG_PCT, "g"),
@@ -5074,7 +5086,7 @@ HTML = r"""<!DOCTYPE html>
   --tx:#DCE3EE;--tx2:#9AA8BD;--tx3:#6E7D94;
   --acc:#8FB4E8;--acc-ink:#0C111B;
   --yes:#8FBF9F;--yes-bg:#1B2A24;
-  --wait:#D8BE8A;--wait-bg:#2B2619;
+  --wait:#D8BE8A;--wait-bg:#2B2619;--tf:__TF_AMBER__;
   --no:#C9A0A5;--no-bg:#2A2023;
   --short:#D99AA0;--short-bg:#2E1F23;
   --blue:#9DB7DA;--blue-bg:#1C2636;--violet:#B3A6D6;--violet-bg:#252238;--teal:#8CC2C0;--teal-bg:#18292B;
@@ -5270,6 +5282,10 @@ tr.det td{background:var(--sf);padding:18px 16px}
 .chead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
 .asof{font-size:13px;color:var(--tx3);margin-left:auto}
 .chead .gbtn{padding:5px 14px}
+.cname{display:inline-flex;align-items:center;gap:8px;font-size:16px}
+.cname b{font-weight:600}
+.tfb{display:inline-block;flex:none;padding:3px 10px;border-radius:999px;background:var(--tf);color:var(--acc-ink);font:700 15px/1.2 var(--sans);white-space:nowrap}
+.tfb[hidden]{display:none}
 /* the chart's space is held at the image's own shape while the candles are fetched, so nothing jumps */
 .cbox{position:relative;aspect-ratio:104/54;border-radius:8px;background:var(--sf);overflow:hidden}
 .cbox.narrow{aspect-ratio:39/60}
@@ -5284,7 +5300,10 @@ img.chart{display:block;width:100%;height:100%;object-fit:contain;border-radius:
 .lwread{font-size:12px;color:var(--tx2);min-height:18px;margin-bottom:4px}
 .lwread b{color:var(--tx);font-weight:500}
 .lwread span{display:inline-block;margin-right:10px}
-.lwc{flex:1;min-height:0}
+.lwc{flex:1;min-height:0;position:relative}
+/* over the price pane's top left corner; the chart under it keeps every click, drag and hover */
+.lwtag{position:absolute;z-index:3;top:4px;left:4px;padding:2px 8px;border-radius:6px;background:rgba(12,17,27,.78);color:var(--tx);font-size:12px;line-height:20px;white-space:nowrap;pointer-events:none}
+.lwtag .tfb{padding:1px 7px;font-size:12px}
 /* the library lays its panes out in a table; the page's own table rules (rows stack on a phone) must not reach it */
 .lwc table{display:table!important;min-width:0!important}
 .lwc tbody{display:table-row-group!important}
@@ -5453,7 +5472,7 @@ tr.charted>td{opacity:.6}
 .page>.cht{align-self:flex-start}
 .cht[hidden]{display:none}
 .cht .gbtn{padding:3px 10px;font-size:13px}
-@media (max-width:640px){.tvc{gap:6px} .tvc .tvb{height:34px;min-width:40px} .zhead{flex-wrap:wrap} .zhead .zhint{display:none} .zhead #zoomCap{flex:1 1 100%}}
+@media (max-width:640px){.tvc{gap:6px} .tvc .tvb{height:34px;min-width:40px} .zhead{flex-wrap:wrap} .zhead .zhint{display:none} .zhead #zoomCap{flex:1 1 calc(100% - 80px)} .cname .tfb,.zhead .tfb{padding:2px 9px;font-size:14px}}
 
 /* ── Calendar ── */
 .cal-next,.cal-strip{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;background:var(--sf);border:1px solid var(--line);border-radius:10px;padding:14px 18px}
@@ -6122,7 +6141,14 @@ function rowTags(r){      /* [name in TIP, text shown] */
   return t;
 }
 function tagChips(r){ return rowTags(r).map(function(x){ return tag(x[0], x[1]); }); }
-function tfLabel(tf){ return (TFM[tf] && TFM[tf].label) || tf.toUpperCase(); }
+function tfLabel(tf){ return (TFM[tf] && TFM[tf].label) || tf.replace(/[hd]$/, function(c){ return c.toUpperCase(); }); }
+function tfBadge(tf){ return '<span class="tfb">' + calEsc(tfLabel(tf)) + '</span>'; }
+/* A chart header's start: the coin and the chart's timeframe */
+function chartName(r, tf){ return '<span class="cname"><b>' + calEsc(ptBase(r)) + '</b>' + tfBadge(tf) + '</span>'; }
+/* The label on the interactive chart, escaped for the image link's data-tag, which carries it to drawLive() */
+function chartTag(r, tf){
+  return calEsc(calEsc(r.pair.split(':')[0]) + ' &middot; ' + tfBadge(tf) + ' &middot; ' + calEsc(tvSymbol(r.exchange || scanMeta.exchange, r.pair).split(':')[0]));
+}
 
 /* Every coin the scan did not actually analyse gets named here. The point is
    that "3 live setups" must never be readable as "the market is quiet" when
@@ -6496,7 +6522,7 @@ function tvHold(e){ e.stopPropagation(); }
 function tvCtl(r, ex){
   var s = calEsc(tvSymbol(r.exchange || ex, r.pair || r.base));
   return '<span class="tvc" data-tv="' + s + '" onclick="tvHold(event)">' +
-    '<button type="button" class="tvb" onclick="tvOpen(this)" title="Open ' + s + ' on TradingView">TV</button>' +
+    '<button type="button" class="tvb" onclick="tvOpen(this)" title="Open ' + s + ' on TradingView">TradingView</button>' +
     '<button type="button" class="tvb tvcopy" onclick="tvCopy(this)" title="Copy ' + s + '" aria-live="polite">Copy</button>' +
     '<button type="button" class="tvb tvtick" onclick="tvTick(this)" aria-pressed="false" aria-label="Charted today" title="Charted today">&#10003;</button></span>';
 }
@@ -7044,6 +7070,9 @@ function loadM15(){
 function zoomChart(src, cap){
   var d = document.getElementById('zoom'), img = document.getElementById('zoomImg');
   document.getElementById('zoomCap').textContent = cap || 'Chart';
+  var tf = /[?&]tf=(\w+)/.exec(src), pill = document.getElementById('zoomTf');      /* the image's own address says which */
+  pill.textContent = tf ? tfLabel(tf[1]) : '';
+  pill.hidden = !tf;
   img.alt = (cap || 'Chart') + ', enlarged';
   img.src = src;
   var open = document.querySelector('#pg-' + curPg + ' .chartbig .tvc');      /* the open row's, whose chart this is */
@@ -7092,7 +7121,7 @@ function chartLoading(r){ return '<p class="cload" role="status">Fetching candle
 var SIGNAL_VIEW_SAY = 'This is the chart as it stood when the signal bar closed: nothing after it is drawn. Switch to Now to see what price has done since.';
 function chartBlock(r, tf){
   var s = r.signals[tf], up = r.side === 'bullish';
-  return '<div class="chartbig"><div class="chead"><div class="vsw" role="group" aria-label="Chart shown">' +
+  return '<div class="chartbig"><div class="chead">' + chartName(r, tf) + '<div class="vsw" role="group" aria-label="Chart shown">' +
       [['signal', 'At the signal'], ['now', 'Now']].map(function(v){
         return '<button type="button" data-view="' + v[0] + '" aria-pressed="' + (openView === v[0]) + '">' + v[1] + '</button>'; }).join('') + '</div>' +
       tvCtl(r, scanMeta.exchange) +
@@ -7166,7 +7195,7 @@ function drawLive(box, d, png, frozen, views){
       btn('reset', 'Fit / Reset', 'Back to the opening zoom') +
       (hasTargets ? btn('targets', 'Fit targets', 'Stretch the price axis so every target is in view', fitTargets) : '') +
       btn('png', 'Image', 'The chart as a picture, to save or share') + '</div>' +
-    '<div class="lwread num"></div><div class="lwc" role="img"></div></div>';
+    '<div class="lwread num"></div><div class="lwc" role="img"><div class="lwtag">' + a.dataset.tag + '</div></div></div>';
   var el = box.querySelector('.lwc'), read = box.querySelector('.lwread');
   el.setAttribute('aria-label', cap + ': interactive price and MACD chart');
 
@@ -7257,6 +7286,7 @@ function drawLive(box, d, png, frozen, views){
 
   chart.panes()[0].setStretchFactor(3);
   chart.panes()[1].setStretchFactor(1.3);
+  if(narrow) chart.priceScale('right', 0).applyOptions({scaleMargins: {top: 0.28, bottom: 0.12}});      /* a phone's pane is short: keep the candles and a bearish A / B under .lwtag */
   var auto = function(){ [0, 1].forEach(function(pane){ chart.priceScale('right', pane).applyOptions({autoScale: true}); }); };
   var room = Math.max(8, (n - d.from) * (narrow ? 0.25 : 0.06));      /* the level names sit on the right edge: keep the last candles clear of them */
   var reset = function(){ auto(); chart.timeScale().setVisibleLogicalRange({from: d.from - 0.5, to: n + room}); };
@@ -7320,7 +7350,7 @@ function showChart(r, tf, f){
   var box = document.getElementById('chBox'), s = r.signals[tf];
   var capn = r.base + ' ' + tfLabel(tf) + ' ' + r.side + ' divergence, ' + (openView === 'now' ? 'now' : 'at the signal');
   /* the enlarged chart is always the wide render of the view that is showing */
-  var png = chartLoading(r) + '<a href="' + chartSrc(r, tf, openView, f.as_of_ms, false) + '" data-cap="' + capn +
+  var png = chartLoading(r) + '<a href="' + chartSrc(r, tf, openView, f.as_of_ms, false) + '" data-tag="' + chartTag(r, tf) + '" data-cap="' + capn +
     '" onclick="return zoomChart(this.href, this.dataset.cap)" title="Enlarge the chart"><img class="chart" alt="' + capn +
     ': chart with entry, stop and targets" src="' + chartSrc(r, tf, openView, f.as_of_ms, box.classList.contains('narrow')) +
     '" onload="var l=this.closest(\'.cbox\').querySelector(\'.cload\');if(l)l.remove()" onerror="chartFailed(\'The chart could not be drawn from the candles.\')"></a>';
@@ -7499,7 +7529,7 @@ function watchDetail(r){
   var q = r.pattern, p = ptFor(r, q.tf).filter(function(x){ return x.kind === q.kind && x.captured === q.captured && x.side === r.side && x.state === q.state; })[0];
   var capn = calEsc(r.base + ' ' + tfLabel(q.tf) + ' ' + q.name + ', ' + q.state);
   return '<tr class="det"><td colspan="10"><div class="detw">' + verdictStrip(r) + bothSides(r) +
-    (p ? '<div class="chartbig"><div class="chead">' + tvCtl(r, scanMeta.exchange) + '</div><div class="cbox' + (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '" id="wtBox" data-src="' + calEsc(ptData(p)) +
+    (p ? '<div class="chartbig"><div class="chead">' + chartName(r, q.tf) + tvCtl(r, scanMeta.exchange) + '</div><div class="cbox' + (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '" id="wtBox" data-src="' + calEsc(ptData(p)) +
          '">' + chartLoading(r) + '<template>' + ptPng(p, capn) + '</template></div></div>'
        : '<p class="cload">Chart unavailable until the patterns load. Open the Patterns tab.</p>') +
     '</div></td></tr>';
@@ -7908,13 +7938,13 @@ function ptSrc(r, narrow){
 function ptData(r){ return ptSrc(r, false).replace('/pattern_chart?', '/pattern_chart_data?'); }
 /* The app's own image of the pattern, for when the interactive chart cannot be drawn. `cap` is escaped already. */
 function ptPng(r, cap){
-  return '<a href="' + ptSrc(r, false) + '" data-cap="' + cap + '" onclick="return zoomChart(this.href, this.dataset.cap)" title="Enlarge the chart">' +
+  return '<a href="' + ptSrc(r, false) + '" data-tag="' + chartTag(r, r.tf) + '" data-cap="' + cap + '" onclick="return zoomChart(this.href, this.dataset.cap)" title="Enlarge the chart">' +
     '<img class="chart" alt="' + cap + ' chart" onerror="this.closest(\'.cbox\').innerHTML = \'<p class=cload>The chart could not be loaded.</p>\'" src="' +
     ptSrc(r, matchMedia('(max-width:640px)').matches) + '"></a>';
 }
 /* The divergence rows' viewer with the chart only. */
 function ptDetail(r){
-  return '<tr class="det"><td colspan="7"><div class="detw"><div class="chartbig"><div class="chead">' + tvCtl(r) + '</div><div class="cbox' +
+  return '<tr class="det"><td colspan="7"><div class="detw"><div class="chartbig"><div class="chead">' + chartName(r, r.tf) + tvCtl(r) + '</div><div class="cbox' +
     (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '" id="ptBox">' + chartLoading(r) + '</div></div></div></td></tr>';
 }
 function renderPatterns(){
@@ -8244,7 +8274,7 @@ document.addEventListener('DOMContentLoaded', function(){
 });
 </script>
 <dialog id="zoom" class="zoom" aria-labelledby="zoomCap" onclick="if(!event.target.closest('.zhead') || event.target.tagName === 'BUTTON') this.close()">
-  <div class="zhead"><b id="zoomCap"></b><span id="zoomTv"></span><span class="zhint">Esc or a click closes this</span><button type="button">Close</button></div>
+  <div class="zhead"><span id="zoomTf" class="tfb" hidden></span><b id="zoomCap"></b><span id="zoomTv"></span><span class="zhint">Esc or a click closes this</span><button type="button">Close</button></div>
   <div class="zbody"><img id="zoomImg" alt=""></div>
 </dialog>
 </body>

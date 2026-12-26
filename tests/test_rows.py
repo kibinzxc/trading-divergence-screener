@@ -39,10 +39,23 @@ class EntryVerdict(unittest.TestCase):
         self.assertEqual(v["verdict"], "skip")
         self.assertIn("hit the stop", v["reason"])
 
-    def test_ran_is_no(self):
-        v = m.entry_verdict(sig(status="ran", r_reached=2.5))
-        self.assertEqual(v["verdict"], "skip")
-        self.assertIn("2.5x the risk", v["reason"])
+    def test_ran_is_maybe_valid(self):
+        for kw in ({}, {"grade": "B"}, {"tf": "4h"}, {"fresh": False, "bars_ago": 20}, {"trend4h": -1}, {"m15": "against"}):
+            v = m.entry_verdict(sig(status="ran", r_reached=2.5, **kw))
+            self.assertEqual((v["verdict"], v["level"]), ("maybe", None), kw)
+            self.assertTrue(v["reason"].startswith("Maybe valid. Price already moved 2.5x the risk"), kw)
+
+    def test_no_wins_over_ran_and_moved_away(self):
+        rep = {"side": "bearish", "signal_time": "x"}
+        for st in ({"status": "ran", "r_reached": 2.5}, {"status": "extended", "pct_chg": 3.1},
+                   {"status": "extended", "pct_chg": 3.1, "fresh": False, "bars_ago": 20}):
+            for dead, word in (({"grade": "C", "score": 41}, "Grade C"), ({"replaced_by": rep}, "Replaced"),
+                               ({"grade": "C", "score": 41, "replaced_by": rep}, "Replaced")):
+                v = m.entry_verdict(sig(**dict(st, **dead)))
+                self.assertEqual(v["verdict"], "skip", (st, dead))
+                self.assertTrue(v["short"].startswith("No. " + word), v["short"])
+        v = m.entry_verdict(sig(status="invalidated", grade="C", replaced_by=rep, fresh=False, bars_ago=20))
+        self.assertEqual((v["verdict"], v["short"]), ("skip", "No. Stop hit."))        # the stop is still checked first
 
     def test_fresh_windows_are_48h_on_4h_and_12h_on_1h(self):
         self.assertEqual((m.TF_CFG["4h"]["fresh_h"], m.TF_CFG["1h"]["fresh_h"]), (48, 12))
@@ -61,15 +74,18 @@ class EntryVerdict(unittest.TestCase):
         for kw in ({}, {"forming": True, "trigger_first": True}, {"grade": "B"}, {"regime": "COUNTER TREND", "grade": "A"}):
             self.assertEqual(self.verdict(sig(fresh=False, bars_ago=20, **kw)), "wait", kw)
 
-    def test_old_signal_is_no_once_price_has_left_the_entry_or_the_grade_is_c(self):
+    def test_old_signal_is_maybe_valid_once_price_has_left_the_entry_and_no_if_dead(self):
         v = m.entry_verdict(sig(fresh=False, bars_ago=20, status="extended", pct_chg=3.1))
-        self.assertEqual(v["verdict"], "skip")
-        self.assertIn("20 completed 1H bars (20h) have closed after the signal bar", v["reason"])
+        self.assertEqual((v["verdict"], v["level"]), ("maybe", None))
+        self.assertTrue(v["reason"].startswith("Maybe valid. 20 completed 1H bars (20h) have closed after the signal bar"))
         self.assertIn("limit on 1H is 12 bars, 12h", v["reason"])
         self.assertIn("moved away", v["reason"])
+        self.assertEqual(self.verdict(sig(fresh=False, bars_ago=20, grade="B", status="extended", tf="4h")), "maybe")
         self.assertEqual(self.verdict(sig(fresh=False, bars_ago=20, grade="C", score=41)), "skip")
         self.assertEqual(self.verdict(sig(fresh=False, bars_ago=20, status="invalidated")), "skip")
-        self.assertEqual(self.verdict(sig(fresh=False, bars_ago=20, status="ran", r_reached=2.5)), "skip")
+        self.assertEqual(self.verdict(sig(fresh=False, bars_ago=20, status="ran", r_reached=2.5)), "maybe")
+        # inside the fresh window a move of more than 2% is still Not yet: wait for the pullback
+        self.assertEqual(self.verdict(sig(status="extended", pct_chg=3.1)), "wait")
 
     def test_grade_c_is_no(self):
         v = m.entry_verdict(sig(grade="C", score=41))
@@ -157,12 +173,12 @@ class EntryVerdict(unittest.TestCase):
     def test_short_lines_for_every_rule(self):
         sh = lambda s, *a: m.entry_verdict(s, *a)["short"]
         self.assertEqual(sh(sig(status="invalidated")), "No. Stop hit.")
-        self.assertEqual(sh(sig(status="ran", r_reached=2.5)), "No. Already ran 2.5R.")
+        self.assertEqual(sh(sig(status="ran", r_reached=2.5)), "Maybe valid. Already ran 2.5R.")
         self.assertEqual(sh(sig(replaced_by={"side": "bearish", "signal_time": "x"})),
                          "No. Replaced by the newer short on 1H.")
         self.assertEqual(sh(sig(grade="C", score=41)), "No. Grade C (41).")
         self.assertEqual(sh(sig(fresh=False, bars_ago=20, status="extended")),
-                         "No. Too old: 20 of 12 bars, price moved away.")
+                         "Maybe valid. 20 of 12 bars, price moved away.")
         self.assertEqual(sh(sig(fresh=False, bars_ago=20)),
                          "Not yet. Watch only: 20 of 12 bars, past the fresh window.")
         self.assertEqual(sh(sig(tf="4h")), "Not yet. 4H sets the side only: watch.")
@@ -351,6 +367,17 @@ class BuildRows(unittest.TestCase):
         r = m.build_rows([full_sig("4h", "bullish", status="invalidated"),
                           full_sig("1h", "bullish", status="extended")])[0]
         self.assertEqual((r["primary_tf"], r["entry"]["verdict"]), ("1h", "wait"))
+
+    def test_maybe_ranks_below_wait_and_above_skip(self):
+        self.assertEqual(sorted(m._VERDICT_RANK, key=m._VERDICT_RANK.get), ["enter", "wait", "maybe", "watch", "skip"])
+        ran = dict(status="ran", r_reached=1.34)
+        pick = lambda *sigs: (lambda r: (r["primary_tf"], r["entry"]["verdict"]))(m.build_rows(list(sigs))[0])
+        self.assertEqual(pick(full_sig("4h", "bullish"), full_sig("1h", "bullish", **ran)), ("4h", "wait"))
+        self.assertEqual(pick(full_sig("4h", "bullish", **ran), full_sig("1h", "bullish", m15="against")), ("1h", "wait"))
+        self.assertEqual(pick(full_sig("4h", "bullish", **ran), full_sig("1h", "bullish", status="invalidated")), ("4h", "maybe"))
+        self.assertEqual(pick(full_sig("4h", "bullish", status="invalidated"), full_sig("1h", "bullish", **ran)), ("1h", "maybe"))
+        self.assertEqual(pick(full_sig("4h", "bullish", **ran), full_sig("1h", "bullish", **ran)), ("1h", "maybe"))   # tie: 1H
+        self.assertEqual(pick(full_sig("4h", "bullish", **ran), full_sig("1h", "bullish")), ("1h", "enter"))
 
     def test_row_takes_grade_and_regime_from_the_primary_signal(self):
         r = m.build_rows([full_sig("4h", "bullish", status="invalidated", grade="A"),

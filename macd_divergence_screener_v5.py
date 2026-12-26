@@ -168,7 +168,7 @@ TF_CFG = {
 }
 M15_ALMOST_BARS = 3   # 15m MACD "almost": the gap to its signal line closes within this many candles at its current pace
 LTF15_WINDOW_H = 8    # a 4H signal's 15m trigger must close within this many hours of the 4H close
-MAX_SIGNAL_AGE_H = 72  # the live scan hides a signal whose signal bar closed longer ago than this, once its answer is No
+MAX_SIGNAL_AGE_H = 72  # the live scan hides a signal whose signal bar closed longer ago than this, once its answer is No (Maybe valid is kept)
 OI_H_POINTS = 200      # hourly open-interest history per pair: covers wave B of any listed signal (Bybit's cap)
 
 # Minimum divergence size. Strict also wants both troughs below zero
@@ -1544,17 +1544,18 @@ def signal_too_old(sig):
 
 def old_and_dead(sig, graded=True):
     """Live scan only: hide this signal? Only when it is past the age cutoff AND its
-    answer is already No. A setup that is still Yes / Not yet stays listed at any age.
+    answer is already No (stopped out, replaced, grade C). A setup that is still
+    Yes / Not yet / Maybe valid (ran 1R+ or price moved away) stays listed at any age.
 
     Call mark_replaced() first. `graded=False` is the check before any context is
     fetched: the grade is provisional then, so it uses only what the candles alone
-    settle (stop hit, ran, moved away, replaced); a grade C is caught by the graded call.
+    settle (stop hit, replaced); a grade C, ran or not, is caught by the graded call.
     """
     if not signal_too_old(sig):
         return False
     if graded:
         return entry_verdict(sig)["verdict"] == "skip"      # a macro blocker never makes a No
-    return sig["status"] != "active" or bool(sig.get("replaced_by"))
+    return sig["status"] == "invalidated" or bool(sig.get("replaced_by"))
 
 
 # ── Entry verdict ──────────────────────────────────────────────────────────────
@@ -1569,10 +1570,11 @@ def entry_verdict(sig, blocker=None):
     """Is this setup enterable as of the scan? A CHECKLIST, not a prediction.
 
     First matching rule wins (spec "Good to enter?"):
-      skip   stop hit · already ran 1R+ · replaced by a newer opposite signal
-             on the same timeframe (set by build_rows) · grade C · signal bar past the fresh
-             window with price moved away from the signal
-      wait   signal bar past the fresh window but price still at the entry
+      skip   stop hit · replaced by a newer opposite signal on the same timeframe
+             (set by mark_replaced) · grade C. Only these are No; they win over ran / moved away
+      maybe  "Maybe valid": already ran 1R+ · signal bar past the fresh window with price
+             moved away from the signal. Still listed, kept past MAX_SIGNAL_AGE_H
+      wait  signal bar past the fresh window but price still at the entry
              (watch only, never a Yes) · 4H signal (side only) · price against its 4H or daily
              200 EMA · 1H structure broken (B past the low the last 1H leg up started from, or
              no such leg in 6 days; mirror for shorts) · 15m MACD against · price ran >MOVED_PCT from the signal ·
@@ -1595,10 +1597,6 @@ def entry_verdict(sig, blocker=None):
     st = sig["status"]
     if st == "invalidated":
         return out("skip", "No. Price already hit the stop, so this divergence failed.", "No. Stop hit.")
-    if st == "ran":
-        return out("skip", f"No. Price already moved {sig['r_reached']:g}x the risk toward the "
-                           "target. The move has happened; entering now is chasing it.",
-                   f"No. Already ran {sig['r_reached']:g}R.")
     rep = sig.get("replaced_by")
     if rep:
         way = "long" if rep["side"] == "bullish" else "short"
@@ -1609,15 +1607,22 @@ def entry_verdict(sig, blocker=None):
     if sig["grade"] == "C":
         return out("skip", f"No. Weak setup: grade C, score {sig['score']} of 100.",
                    f"No. Grade C ({sig['score']}).")
+    # Dead setups are settled above. What follows is not dead, only no longer a clean entry.
+    if st == "ran":
+        return out("maybe", f"Maybe valid. Price already moved {sig['r_reached']:g}x the risk toward the "
+                            "target with the stop untouched. The first move has happened, so entering now "
+                            "is chasing it; judge the chart yourself.",
+                   f"Maybe valid. Already ran {sig['r_reached']:g}R.")
     if not sig["fresh"]:
         age = (f"{sig['bars_ago']} completed {cfg['label']} bars "
                f"({sig['bars_ago'] * cfg['minutes'] / 60:g}h) have closed after the signal bar")
         n = cfg['fresh_h'] * 60 // cfg['minutes']
         lim = f"{n} bars"
-        if st != "active":       # old AND price has left the entry: nothing left to watch
-            return out("skip", f"No. {age}, too many to act on (the limit on {cfg['label']} is "
-                               f"{lim}, {cfg['fresh_h']}h), and price has moved away from the signal.",
-                       f"No. Too old: {sig['bars_ago']} of {n} bars, price moved away.")
+        if st != "active":       # old AND price has left the entry (extended), stop untouched
+            return out("maybe", f"Maybe valid. {age}, past the fresh window (the limit on {cfg['label']} is "
+                                f"{lim}, {cfg['fresh_h']}h), and price has moved away from the signal. "
+                                "The stop is untouched; judge the chart yourself.",
+                       f"Maybe valid. {sig['bars_ago']} of {n} bars, price moved away.")
         # Past the window but price still sits at the entry with the stop untouched:
         # kept visible as a watch item. It never becomes a Yes at this age.
         return out("wait", f"Not yet. Watch only: {age}, past the {lim} ({cfg['fresh_h']}h) for a "
@@ -2875,7 +2880,7 @@ def dedupe(sigs):
     return sorted(best.values(), key=lambda s: s["bars_ago"])
 
 
-_VERDICT_RANK = {"enter": 0, "wait": 1, "watch": 2, "skip": 3}
+_VERDICT_RANK = {"enter": 0, "wait": 1, "maybe": 2, "watch": 3, "skip": 4}
 
 
 def mark_replaced(sigs):
@@ -2897,7 +2902,7 @@ def build_rows(sigs, mover=None, flow=None, context_error=None, blocker=None, ma
 
     The primary signal — the one whose status, levels and entry verdict the
     table shows — is the one with the best entry verdict (enter, then wait,
-    then skip); on a tie 1H wins (4H never answers Yes).
+    then maybe, then skip); on a tie 1H wins (4H never answers Yes).
     `blocker` / `macro` are the two halves of macro_window(): the first feeds
     the verdict, the second only becomes the row's MACRO tag. A blocker due
     within 24h that does not change the primary's answer (outside its wait
@@ -4719,8 +4724,9 @@ def scan_route():
                                        live_price, sym, wk_vol, f4) +
                         signals_for_tf(df1 if df1 is not None and len(df1) >= hist_min else None,
                                        "1h", rules, live_price, sym, wk_vol, f1))
-                # Signals past the age cutoff whose answer is already No are counted and dropped:
-                # here, before any context is fetched, the ones the candles alone settle (replaced
+                # Signals past the age cutoff whose answer is already No are counted and dropped
+                # (Maybe valid ones, ran 1R+ or moved away, stay and are graded):
+                # here, before any context is fetched, the stopped and replaced ones (replaced
                 # is marked first, while the older opposite side is still in the list), and after
                 # grading the ones that turn out grade C. A still-valid old setup stays.
                 mark_replaced(sigs)
@@ -5114,7 +5120,7 @@ HTML = r"""<!DOCTYPE html>
   --acc:#8FB4E8;--acc-ink:#0C111B;
   --yes:#8FBF9F;--yes-bg:#1B2A24;
   --wait:#D8BE8A;--wait-bg:#2B2619;--tf:__TF_AMBER__;
-  --no:#C9A0A5;--no-bg:#2A2023;
+  --no:#C9A0A5;--no-bg:#2A2023;--maybe:#D9A27E;--maybe-bg:#2E2219;
   --short:#D99AA0;--short-bg:#2E1F23;
   --blue:#9DB7DA;--blue-bg:#1C2636;--violet:#B3A6D6;--violet-bg:#252238;--teal:#8CC2C0;--teal-bg:#18292B;
   --sans:'Inter',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,monospace;
@@ -5182,7 +5188,7 @@ button{cursor:pointer}
 .oi-dn{color:var(--short)}
 .ans{display:inline-block;padding:3px 10px;border-radius:20px;font-size:13px;font-weight:500;white-space:nowrap}
 .ans.enter{background:var(--yes-bg);color:var(--yes)}.ans.wait{background:var(--wait-bg);color:var(--wait)}.ans.skip{background:var(--no-bg);color:var(--no)}
-.ans.watch{background:var(--violet-bg);color:var(--violet)}
+.ans.watch{background:var(--violet-bg);color:var(--violet)}.ans.maybe{background:var(--maybe-bg);color:var(--maybe)}
 /* the 4H trend and 15m MACD marks */
 .mk{white-space:nowrap}.mk.ok{color:var(--yes)}.mk.w{color:var(--wait)}.mk.x{color:var(--short)}.mk.n{color:var(--tx3)}
 table.stale .ans{opacity:.45}
@@ -5724,15 +5730,15 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
         <span class="cht" data-tb="resB" hidden onclick="tvHold(event)">Charted <b class="num"></b> <button type="button" class="gbtn" onclick="tvReset(this)" title="Untick the coins listed here">Reset</button></span>
         <span class="tvx"><button type="button" class="gbtn" id="tvExp" onclick="tvExport(this)" disabled title="Download the coins listed here as a TradingView watchlist (.txt) and copy them. In TradingView: Watchlist, Import list.">Export to TradingView (0)</button><span id="tvExpHint" role="status"></span></span>
         <div class="fbar">
-          <button class="ftab" data-f="live" onclick="setF(this)" title="Everything still worth watching: answer Yes, Not yet or Watch.">Live</button>
+          <button class="ftab" data-f="live" onclick="setF(this)" title="Everything still listed as alive: answer Yes, Not yet, Maybe valid (already ran 1R or price moved away, stop untouched) or Watch.">Live</button>
           <button class="ftab" data-f="enter" onclick="setF(this)" title="Only rows whose answer is Yes.">Enter now</button>
-          <button class="ftab" data-f="bull" onclick="setF(this)" title="The long side: bullish divergences answering Yes or Not yet, and bullish Watch rows.">Bullish</button>
-          <button class="ftab" data-f="bear" onclick="setF(this)" title="The short side: bearish divergences answering Yes or Not yet, and bearish Watch rows.">Bearish</button>
-          <button class="ftab" data-f="both" onclick="setF(this)" title="Rows that diverge on both 4H and 1H (the same side on each), answering Yes or Not yet.">4H+1H</button>
-          <button class="ftab" data-f="h4" onclick="setF(this)" title="Rows that diverge on 4H only, not on 1H, answering Yes or Not yet.">4H only</button>
-          <button class="ftab" data-f="h1" onclick="setF(this)" title="Rows that diverge on 1H only, not on 4H, answering Yes or Not yet.">1H only</button>
+          <button class="ftab" data-f="bull" onclick="setF(this)" title="The long side: bullish divergences answering Yes, Not yet or Maybe valid, and bullish Watch rows.">Bullish</button>
+          <button class="ftab" data-f="bear" onclick="setF(this)" title="The short side: bearish divergences answering Yes, Not yet or Maybe valid, and bearish Watch rows.">Bearish</button>
+          <button class="ftab" data-f="both" onclick="setF(this)" title="Rows that diverge on both 4H and 1H (the same side on each), answering Yes, Not yet or Maybe valid.">4H+1H</button>
+          <button class="ftab" data-f="h4" onclick="setF(this)" title="Rows that diverge on 4H only, not on 1H, answering Yes, Not yet or Maybe valid.">4H only</button>
+          <button class="ftab" data-f="h1" onclick="setF(this)" title="Rows that diverge on 1H only, not on 4H, answering Yes, Not yet or Maybe valid.">1H only</button>
           <button class="ftab" data-f="pat" onclick="setF(this)" title="Only the Watch rows: 1H pattern breakouts that agree with the 4H and daily trend. Context only: no entry, stop or target.">Patterns</button>
-          <button class="ftab active" data-f="all" onclick="setF(this)" title="Every divergence listed, including the No rows: ones that already played out, were stopped, or are too old to act on. A No whose signal bar closed more than __MAX_AGE_H__ hours ago is not listed at all; the audit line under the table counts those. An older setup that is still valid (Yes / Not yet) stays listed. The button under the table folds the No rows away.">All</button>
+          <button class="ftab active" data-f="all" onclick="setF(this)" title="Every divergence listed, including the No rows: stopped out, replaced by a newer opposite signal, or grade C. A No whose signal bar closed more than __MAX_AGE_H__ hours ago is not listed at all; the audit line under the table counts those. An older setup that is still valid (Yes / Not yet) stays listed, and so does a Maybe valid one (already ran 1R or price moved away). The button under the table folds the No rows away.">All</button>
         </div>
       </div>
       <div class="tw">
@@ -5742,7 +5748,7 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
             <th title="long: a regular bullish divergence. Across two MACD troughs, price makes a lower low while the MACD line makes a higher trough. short: a regular bearish divergence, the mirror on two peaks. Then the timeframes that diverge; the brighter one supplies the answer and the levels.">Side and TF</th>
             <th class="sortable" data-sort="age" title="When the signal bar of the timeframe that gives the answer closed: how long before the scan, and the time in PHT. forming: the signal bar is the candle still open. Click to sort, newest first.">Signal</th>
             <th title="Grade and quality score 0-100: A is 70 or more, B is 55-69, C is below 55. Pattern points (up to 70) plus context points (higher timeframe, OI with funding, BTC state: 10 each). Context the data cannot check is left out and the score is rescaled to 100 (tag PARTIAL DATA). It describes the setup; it is not a win rate. Run the backtest to see how each grade has done.">Grade</th>
-            <th class="sortable sorted" data-sort="score" title="A checklist, not a prediction. First matching rule wins. No: the stop was hit, price already ran 1R, a newer completed signal on the other side of the same timeframe replaced it, the grade is C, or more than 12 completed 4H bars (48h) / 12 completed 1H bars (12h) have closed after the signal bar and price has moved away from the signal. Not yet, watch only: past that window with price still at the signal and the stop untouched, any 4H signal (4H sets the side only), or a signal against the 4H or daily trend (the coin's last completed 4H and daily closes against their 200 EMA: above = longs only, below = shorts only), or on 1H a lower low (wave B broke the low the last 1H leg up started from; mirror for shorts) or no 1H leg in 6 days; unknown never blocks. Not yet: price more than 2% past the signal price, a USD CPI / PCE / PPI / jobs / FOMC / Fed Chair print due within 12h (4H) or 4h (1H) or printed in the last hour, a signal bar still forming with no lower-timeframe trigger, or the 15m MACD against the side. Yes (early): a forming bar with the trigger, or the 15m MACD almost crossing your way (gap closed two candles running, crosses within 3 candles at that pace). Otherwise Yes. Under the answer: one short line; hover the answer for the full reason. Watch: a 1H pattern breakout with the 4H and daily trend, context only; the Patterns filter lists only these. Default order: Yes, then Not yet, then Watch, then No; highest score first, No rows newest first. Click to return to it.">Answer</th>
+            <th class="sortable sorted" data-sort="score" title="A checklist, not a prediction. First matching rule wins. No: the stop was hit, a newer completed signal on the other side of the same timeframe replaced it, or the grade is C. Maybe valid: none of those, but price already ran 1R, or more than 12 completed 4H bars (48h) / 12 completed 1H bars (12h) have closed after the signal bar and price has moved away from the signal; it stays listed at any age for you to judge. Not yet, watch only: past that window with price still at the signal and the stop untouched, any 4H signal (4H sets the side only), or a signal against the 4H or daily trend (the coin's last completed 4H and daily closes against their 200 EMA: above = longs only, below = shorts only), or on 1H a lower low (wave B broke the low the last 1H leg up started from; mirror for shorts) or no 1H leg in 6 days; unknown never blocks. Not yet: price more than 2% past the signal price, a USD CPI / PCE / PPI / jobs / FOMC / Fed Chair print due within 12h (4H) or 4h (1H) or printed in the last hour, a signal bar still forming with no lower-timeframe trigger, or the 15m MACD against the side. Yes (early): a forming bar with the trigger, or the 15m MACD almost crossing your way (gap closed two candles running, crosses within 3 candles at that pace). Otherwise Yes. Under the answer: one short line; hover the answer for the full reason. Watch: a 1H pattern breakout with the 4H and daily trend, context only; the Patterns filter lists only these. Default order: Yes, then Not yet, then Maybe valid, then Watch, then No; highest score first, Maybe valid, Watch and No rows newest first. Click to return to it.">Answer</th>
             <th title="The coin's last completed 4H and daily candles against their 200 EMA. ✓ agrees with the row's side, × against it (a divergence against either answers Not yet, watch only), – not checked (too little history: 300 candles).">Trend</th>
             <th title="The 15m MACD line against its signal line on completed 15m candles, at the scan. ✓ On side: crossed your way. … Almost: still against you but closing, within 3 candles at its pace (Yes, early). × Against: Not yet. – not checked, or a 4H row (4H never gives the entry). Open the row to check it again now.">15m MACD</th>
             <th title="The entry reference: the signal price (the close of the MACD cross that ends the second wave), or the lower-timeframe trigger price when that fired first. 1R / 2R / 3R are measured from it; open the row to see them.">Entry</th>
@@ -5990,7 +5996,7 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
       <div class="rule"><div class="rule-n">05</div><div class="rule-b"><b>Minimum size.</b> The price difference must clear both a fixed floor and a fraction of ATR, and the MACD difference must be at least 15% of the leg's MACD range. This is what kills micro-divergences.</div></div>
       <div class="rule"><div class="rule-n">06</div><div class="rule-b"><b>Reported only when wave B is closed.</b> The cross that ends wave B is the signal bar and its close is the signal price. Before that cross there is no signal.</div></div>
       <div class="rule"><div class="rule-n">07</div><div class="rule-b"><b>Liquidity gate.</b> Rolling 7-day traded value must clear the floor you set. Measured from the candles as a ratio against the exchange's own 24h figure, so it does not depend on guessing whether a venue reports volume in coins, contracts or dollars. Thin coins are left out too: a top-of-book spread above 0.1%, a 4H ATR outside 0.6% to 8% of price, or (for a coin with a setup) open interest under $5M. On OKX that open interest is the whole coin's, across all its contracts. A timeframe with fewer than 300 completed bars is not analysed, so the 200 EMA has settled. Unknown spread or OI never excludes a coin, and a symbol override skips all of these. The audit line under the table counts each.</div></div>
-      <div class="rule"><div class="rule-n">09</div><div class="rule-b"><b>Three days, then gone, if it is already a No.</b> A signal whose signal bar closed more than __MAX_AGE_H__ hours ago (counted in completed bars, like freshness: 18 on 4H, 72 on 1H) is hidden by the live scan only when its answer is already No: stopped out, already ran 1R, replaced by a newer opposite signal, grade C, or price moved away. An older setup that is still valid (price still near the signal, stop untouched) stays listed with its age, as Not yet (watch only; past the fresh window it does not become a Yes), until one of those happens or it leaves the fetched candles. A row disappears when none of its timeframes has a signal left. The audit line under the table says how many were hidden. The backtest still replays every signal.</div></div>
+      <div class="rule"><div class="rule-n">09</div><div class="rule-b"><b>Three days, then gone, if it is already a No.</b> A signal whose signal bar closed more than __MAX_AGE_H__ hours ago (counted in completed bars, like freshness: 18 on 4H, 72 on 1H) is hidden by the live scan only when its answer is already No: stopped out, replaced by a newer opposite signal, or grade C. An older setup that is still valid (price still near the signal, stop untouched) stays listed with its age, as Not yet (watch only; past the fresh window it does not become a Yes), and one that already ran 1R or whose price moved away stays listed as Maybe valid, until one of those happens or it leaves the fetched candles. A row disappears when none of its timeframes has a signal left. The audit line under the table says how many were hidden. The backtest still replays every signal.</div></div>
       <div class="rule"><div class="rule-n">08</div><div class="rule-b"><b>One row per coin, Binance first.</b> The All exchange setting reads Binance; a coin Binance does not list is read on whichever of OKX / Bybit trades more of it and tagged NOT ON BINANCE. For each row the same detection then runs on the other venues listing the coin, and the row is tagged ALSO ON with those where the same side fires within one bar. A tag, never points. Picking one exchange scans only that one, with no venue tags.</div></div>
     </div>
   </div>
@@ -5998,12 +6004,12 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
   <div class="dash-sec">
     <div class="dash-sec-ttl">The answer &mdash; a checklist, not a prediction</div>
     <div class="rules">
-      <div class="rule"><div class="rule-n">01</div><div class="rule-b"><b>No comes first.</b> The stop was hit, price already made 1R or more, the grade is C, or more than 12 completed 4H bars (48h) / 12 completed 1H bars (12h) have closed after the signal bar (counted to the last completed bar, not the clock) and price has moved away from the signal.</div></div>
+      <div class="rule"><div class="rule-n">01</div><div class="rule-b"><b>No comes first, then Maybe valid.</b> No: the stop was hit, a newer completed signal on the other side of the same timeframe replaced it, or the grade is C. Maybe valid: none of those, but price already made 1R or more, or more than 12 completed 4H bars (48h) / 12 completed 1H bars (12h) have closed after the signal bar (counted to the last completed bar, not the clock) and price has moved away from the signal. Not a clean entry any more, not dead either: it stays listed, also past __MAX_AGE_H__ hours, for you to judge.</div></div>
       <div class="rule"><div class="rule-n">02</div><div class="rule-b"><b>Not yet names the one thing missing.</b> A setup past its fresh window whose price is still at the signal with the stop untouched (watch only: at that age it never becomes a Yes), any 4H signal (4H sets the side only), a signal against the 4H or daily trend (the coin's last completed 4H and daily closes against their 200 EMA: above = longs only, below = shorts only), on 1H a lower low (wave B broke the low the last 1H leg up started from; mirror for shorts) or no 1H leg in 6 days, unknown never blocks, the 15m MACD against the side, a pullback to the signal price after price ran more than 2%, a high-impact USD print (CPI, Core PCE, PPI, non-farm payrolls, unemployment rate, FOMC rate / statement / press conference, Fed Chair speech or testimony) due within 12 hours for a 4H signal or 4 hours for a 1H signal, or printed in the last hour, or a signal bar that has not closed and has no lower-timeframe trigger. BoJ / ECB / BoE rate decisions and the rest of the market movers never block; one due within 24 hours shows as a MACRO tag, and so does a USD print above that the answer does not name (e.g. CPI in 6 hours on a 1H row).</div></div>
       <div class="rule"><div class="rule-n">03</div><div class="rule-b"><b>Yes (confirmed) and Yes (early).</b> Confirmed means the signal bar has closed and nothing above applies. Early (1H only) means the signal bar is still forming but the lower timeframe (15m) has already crossed its MACD and closed beyond its last swing since B, or the 15m MACD is almost crossing your way. Only a 1H signal can be Yes (early); a 4H signal always answers Not yet (it sets the side only).</div></div>
       <div class="rule"><div class="rule-n">04</div><div class="rule-b"><b>The BTC regime is a tag, never a rule.</b> BTC 4H is BULL (RSI above 55 and close above its 200 EMA), BEAR (RSI below 45 and close below it) or CHOP (anything else). WITH TREND means the BTC state and the coin's own 200 EMA both agree with the signal; anything else, missing BTC data included, is COUNTER TREND. Neither changes the answer. What does: the coin's own 4H and daily trend (rule 02). In the test, 1H divergences with the 4H trend won 56.1% at 1R against 47.6% against it.</div></div>
       <div class="rule"><div class="rule-n">05</div><div class="rule-b"><b>The answer ages.</b> It uses the live price at the moment of the scan. Once the scan is more than an hour old the answers dim and the page asks for a re-run. The brief on top of the Scan page is built from the same rows: BTC's state and the nearest USD print come from the scan, and only the print's countdown keeps running.</div></div>
-      <div class="rule"><div class="rule-n">06</div><div class="rule-b"><b>One row per coin and side.</b> When 4H and 1H diverge the same way the row shows both timeframes and takes its answer, grade and levels from the better one (Yes beats Not yet beats No; on a tie 1H gives the answer, and a 4H signal never answers Yes); the brighter one shows which. Open the row and use its 4H | 1H switch for each timeframe's chart, levels, setup and score; the answer strip on top stays the row's, and the other tab says what that timeframe alone would answer. The chart is not a picture kept from the scan: it is fetched from the exchange when you open the row and has two views. <b>At the signal</b> ends on the signal bar, as the setup stood when it was found. <b>Now</b> runs to the present, with the candle that is still open drawn faded, a line at the current price, and a sentence on what price has done since the signal; if that contradicts a Yes or Not yet from the scan (the stop was hit, or 1R was reached), the row says the answer is out of date. Refresh fetches the candles again. The 4H+1H, 4H only and 1H only filters pick rows by which timeframes diverge. A coin with a long and a short row is tagged BOTH SIDES; when the two are on the same timeframe, the newer completed signal replaces the older one, which answers No (its MACD has crossed back the other way). The Signal column says when each row's signal bar closed; click it to sort newest first.</div></div>
+      <div class="rule"><div class="rule-n">06</div><div class="rule-b"><b>One row per coin and side.</b> When 4H and 1H diverge the same way the row shows both timeframes and takes its answer, grade and levels from the better one (Yes beats Not yet beats Maybe valid beats No; on a tie 1H gives the answer, and a 4H signal never answers Yes); the brighter one shows which. Open the row and use its 4H | 1H switch for each timeframe's chart, levels, setup and score; the answer strip on top stays the row's, and the other tab says what that timeframe alone would answer. The chart is not a picture kept from the scan: it is fetched from the exchange when you open the row and has two views. <b>At the signal</b> ends on the signal bar, as the setup stood when it was found. <b>Now</b> runs to the present, with the candle that is still open drawn faded, a line at the current price, and a sentence on what price has done since the signal; if that contradicts a Yes or Not yet from the scan (the stop was hit, or 1R was reached), the row says the answer is out of date. Refresh fetches the candles again. The 4H+1H, 4H only and 1H only filters pick rows by which timeframes diverge. A coin with a long and a short row is tagged BOTH SIDES; when the two are on the same timeframe, the newer completed signal replaces the older one, which answers No (its MACD has crossed back the other way). The Signal column says when each row's signal bar closed; click it to sort newest first.</div></div>
     </div>
   </div>
 
@@ -6095,8 +6101,9 @@ function b2t(bars, tf){
   return d + (d === 1 ? ' day' : ' days') + ' ago';
 }
 
-var ANS = {enter:'Yes', wait:'Not yet', watch:'Watch', skip:'No'};
-var EV_RANK = {enter:0, wait:1, watch:2, skip:3};
+var ANS = {enter:'Yes', wait:'Not yet', maybe:'Maybe valid', watch:'Watch', skip:'No'};
+var EV_RANK = {enter:0, wait:1, maybe:2, watch:3, skip:4};
+function evRank(r){ var k = EV_RANK[verdict(r)]; return k == null ? EV_RANK.skip : k; }   /* an unknown verdict sorts with No */
 function verdict(r){ return (r.entry && r.entry.verdict) || 'skip'; }
 function primaryTf(r){ return r.primary_tf || r.tfs[0]; }
 /* A Watch row has no signals: its primary() is undefined, so callers read it through (primary(r) || {}). */
@@ -6122,14 +6129,14 @@ function matches(r, f){
 /* The full reason. It can carry a calendar event title from an outside feed. */
 function reasonOf(e){ return calEsc(e.reason) + (e.level != null ? ' ' + fmtPx(e.level) : ''); }
 function reason(r){ return reasonOf(r.entry || {}); }
-/* The one-line answer without the leading Yes / Not yet / No / Watch the pill already says; a row saved
+/* The one-line answer without the leading Yes / Not yet / Maybe valid / No / Watch the pill already says; a row saved
    without it gets the first sentence of the reason. */
 function shortWhy(r){
   var e = r.entry || {};
   if(e.short) return unprefixed(reasonOf({reason: e.short, level: e.level})).replace(/\.$/, '');
   return unprefixed(reason(r)).split('. ')[0].replace(/\.$/, '');
 }
-function unprefixed(t){ return t.replace(/^(No|Not yet|Watch|Yes[^.]*)\.\s*/, ''); }
+function unprefixed(t){ return t.replace(/^(No|Not yet|Maybe valid|Watch|Yes[^.]*)\.\s*/, ''); }
 /* Yes (early): the 15m is about to cross, or the lower timeframe triggered on a signal bar still forming. The full reason on hover. */
 function pillWord(r){ var v = verdict(r); return v === 'enter' && ((r.entry || {}).early || (primary(r) || {}).forming) ? 'Yes (early)' : ANS[v]; }
 function ansPill(r){ return '<span class="ans ' + verdict(r) + '" title="' + reason(r) + '">' + pillWord(r) + '</span>'; }
@@ -6191,7 +6198,7 @@ function auditLine(m){
   if(m.atr_rejected)    bits.push(m.atr_rejected + ' 4H ATR outside 0.6-8% of price');
   if(m.short_history)   bits.push(m.short_history + ' timeframe(s) skipped: under 300 completed bars');
   if(m.oi_rejected)     bits.push(m.oi_rejected + ' with a setup dropped: open interest under $5M');
-  if(m.old_hidden)      bits.push(m.old_hidden + ' signal' + (m.old_hidden === 1 ? '' : 's') + ' older than __MAX_AGE_D__ days and already No hidden');
+  if(m.old_hidden)      bits.push(m.old_hidden + ' signal' + (m.old_hidden === 1 ? '' : 's') + ' older than __MAX_AGE_D__ days and already No hidden (stopped, replaced or grade C; Maybe valid stays)');
   if(m.no_data)      bits.push(m.no_data + ' returned no usable candles');
   if(m.no_1h)        bits.push(m.no_1h + ' analysed on 4H only (no usable 1H candles)');
   if(m.errors)       bits.push(m.errors + ' errored');
@@ -7070,6 +7077,7 @@ function checks(r){
                                       : ['w', 'Signal bar still forming, no lower-timeframe trigger yet'])
        : p.fresh ? ['', 'Fresh: ' + p.bars_ago + ' of ' + lim + ' bars used']
        : p.status === 'active' && p.grade !== 'C' ? ['w', 'Past the fresh window: ' + p.bars_ago + ' ' + tfLabel(tf) + ' bars (limit ' + lim + '), watch only']
+       : p.status !== 'invalidated' && p.grade !== 'C' && !p.replaced_by ? ['w', 'Past the fresh window: ' + p.bars_ago + ' ' + tfLabel(tf) + ' bars (limit ' + lim + ')']
                  : ['x', 'Too old: ' + p.bars_ago + ' ' + tfLabel(tf) + ' bars (limit ' + lim + ')']);
   a.push(p.grade === 'C' ? ['x', 'Grade C, needs B or better'] : ['', 'Grade ' + p.grade]);
   a.push(trendChip(r));
@@ -7077,7 +7085,7 @@ function checks(r){
   if(tf === '1h') a.push(hlChip(r));
   a.push(tf === '1h' ? m15Chip(r) : ['w', '4H signal: sets the side, needs a 1H divergence']);
   a.push(p.status === 'invalidated' ? ['x', 'Stop was hit']
-       : p.status === 'ran' ? ['x', 'Already ran ' + p.r_reached + 'R']
+       : p.status === 'ran' ? ['w', 'Already ran ' + p.r_reached + 'R']
        : p.status === 'extended' ? ['w', 'Price moved ' + Math.abs(p.pct_chg) + '% from the signal']
        : ['', 'Price near the signal']);
   var b = scanMeta.blocker;          /* undefined: a scan saved before the brief existed */
@@ -7378,10 +7386,10 @@ function nowSay(r, s, f){
   if(f.chg_r > 0) return 'Since the signal, price went ' + moved + ' (' + f.chg_r + 'R toward the targets) and has not touched the stop.' + open;
   return 'Since the signal, price went ' + moved + ', against the trade (' + Math.abs(f.chg_r) + 'R toward the stop), but has not touched it.' + open;
 }
-/* The scan said Yes or Not yet, and the fresh candles show the stop hit or the move done: say so. The pill stays the scan's. */
+/* The scan said Yes, Not yet or Maybe valid, and the fresh candles show the stop hit or the move done: say so. The pill stays the scan's. */
 function staleSay(r, f){
   var v = verdict(r), word = pillWord(r);
-  if(v === 'skip' || !(f.stop_touched || f.best_r >= 1)) return '';
+  if(v === 'skip' || !(f.stop_touched || (v !== 'maybe' && f.best_r >= 1))) return '';   /* a Maybe valid already ran: only the stop is news */
   return 'The scan answered ' + word + ', but price has since ' +
     (f.stop_touched ? 'traded through the stop' : 'gone ' + f.best_r + 'R toward the targets: the move has happened') + '. That answer is out of date.';
 }
@@ -7647,8 +7655,8 @@ function renderAll(results){
   rows.sort(function(a, b){
     if(sortKey === 'oi'){ var x = oiVal(a), y = oiVal(b); return (y == null ? -1e9 : y) - (x == null ? -1e9 : x); }
     if(sortKey === 'age') return (ageMin(a) - ageMin(b)) || (b.score - a.score);
-    return (EV_RANK[verdict(a)] - EV_RANK[verdict(b)]) ||
-           (verdict(a) === 'skip' || verdict(a) === 'watch' ? ageMin(a) - ageMin(b) : 0) ||   /* played-out and Watch rows: newest first */
+    return (evRank(a) - evRank(b)) ||
+           (verdict(a) === 'skip' || verdict(a) === 'watch' || verdict(a) === 'maybe' ? ageMin(a) - ageMin(b) : 0) ||   /* played-out and Watch rows: newest first */
            (b.plus_pattern ? 1 : 0) - (a.plus_pattern ? 1 : 0) ||    /* + PATTERN first within its answer */
            (b.score - a.score);
   });
@@ -7730,8 +7738,8 @@ function renderBrief(){
   var R = pendR, byScore = function(a, b){ return b.score - a.score; };
   var yes = R.filter(function(r){ return verdict(r) === 'enter'; }).sort(byScore);
   var wait = R.filter(function(r){ return verdict(r) === 'wait'; }).sort(byScore);
-  var n = {enter: yes.length, wait: wait.length, watch: R.filter(isWatch).length};
-  document.getElementById('briefH').textContent = ['enter', 'wait', 'watch'].filter(function(v){ return n[v]; })
+  var n = {enter: yes.length, wait: wait.length, maybe: R.filter(function(r){ return verdict(r) === 'maybe'; }).length, watch: R.filter(isWatch).length};
+  document.getElementById('briefH').textContent = ['enter', 'wait', 'maybe', 'watch'].filter(function(v){ return n[v]; })
     .map(function(v){ return n[v] + ' ' + ANS[v]; }).join(' \u00b7 ') || 'Nothing passes right now.';
   /* the tab says at a glance whether anything passes */
   document.title = (yes.length ? yes.length + ' Yes · ' : wait.length ? wait.length + ' Not yet · ' : '') + 'Divergence Screener';
@@ -7739,7 +7747,7 @@ function renderBrief(){
   var list = yes.length ? yes.slice(0, 3) : wait.length ? wait.slice(0, 2)
            : R.filter(function(r){ return !isWatch(r); }).sort(function(a, b){ return ageMin(a) - ageMin(b); }).slice(0, 3);   /* never a Watch row */
   document.getElementById('briefLbl').textContent = yes.length ? 'Worth a look' : wait.length ? 'Closest to qualifying'
-    : 'Nothing to act on. The three newest signals, and why each is a No';
+    : 'Nothing to act on. The three newest signals, and why each is a No or only Maybe valid';
   document.getElementById('picks').innerHTML = list.map(function(r){
     var p = primary(r);
     return '<button class="pick" data-k="' + rowKey(r) + '"><span class="head"><span class="coin">' + r.base + '</span><span>' + sideHtml(r) +

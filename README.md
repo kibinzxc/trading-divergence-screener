@@ -69,7 +69,7 @@ serves both the API and a browser dashboard.
   for "the market is quiet" when it was actually a partial/failed scan.
 - **One row per coin and side**: when 4H and 1H diverge the same way they
   share a row, which takes its answer, grade and levels from the better
-  signal (Yes beats Not yet beats No; on a tie 1H gives the answer, and a 4H signal never answers Yes); the brighter timeframe
+  signal (Yes beats Not yet beats Maybe valid beats No; on a tie 1H gives the answer, and a 4H signal never answers Yes); the brighter timeframe
   shows which. The `4H+1H`, `4H only` and `1H only` filters pick rows by
   which timeframes diverge.
 - **Both sides on one coin**: a coin with a long and a short row is tagged
@@ -127,7 +127,7 @@ serves both the API and a browser dashboard.
   nearest USD print and the rule (4H + daily trend picks the side, 1H
   divergence is the setup, B holds above the last 1H leg, 15m MACD says enter now), and up to three cards (the Yes rows, highest score first;
   failing that the two closest Not yet rows; failing that the three newest
-  signals and why each is a No). A card opens its row in the table.
+  signals and why each is a No or only Maybe valid). A card opens its row in the table.
 - **A ten-column table**: Coin (with two tags and +N), Side and TF, Signal
   (how long ago the signal bar closed, and its PHT time; click to sort newest
   first), Grade, Answer (with a one-line answer; hover the pill for the full
@@ -135,18 +135,18 @@ serves both the API and a browser dashboard.
   the table folds them away. The scan controls (exchange, volume floor,
   strictness, max pairs, speed, specific coins) are in the closed
   "Scan settings" panel next to the Run Scan button. The answer pill reads
-  Yes, Yes (early), Not yet, No or Watch. On a screen narrower than 640px each row
+  Yes, Yes (early), Not yet, Maybe valid, No or Watch. On a screen narrower than 640px each row
   stacks (coin and tags, then side / grade / answer, then entry / stop /
   7d OI with their labels) and the two sortable headers become a sort bar.
 - **Three days, then gone, if it is already a No**: the live scan hides a signal
   whose signal bar closed more than 72 hours ago (`MAX_SIGNAL_AGE_H`, counted in
-  completed bars) only when its answer is already No: stopped out, already ran
-  1R, replaced by a newer opposite signal, grade C, or price moved away
-  (`old_and_dead`). An older setup that is still valid (Yes / Not yet: price
-  still near the signal, stop untouched) stays listed with its age; past the
-  fresh window that is always "Not yet. Watch only". There is no second hour
-  cap: it stays until it is stopped, runs, is replaced or leaves the fetched
-  candles (720 4H bars, 500 1H bars). The audit line says how many were hidden.
+  completed bars) only when its answer is already No: stopped out, replaced by
+  a newer opposite signal, or grade C (`old_and_dead`). An older setup that is
+  still valid (Yes / Not yet: price still near the signal, stop untouched)
+  stays listed with its age; past the fresh window that is always "Not yet.
+  Watch only". One that already ran 1R or whose price moved away stays listed
+  too, as **Maybe valid**. There is no second hour cap: it stays until it is
+  stopped, is replaced or leaves the fetched candles (720 4H bars, 500 1H bars). The audit line says how many were hidden.
   The backtest still replays every signal.
 - **Three timeframes**: the 4H and daily trend pick the side (the coin's last
   completed 4H and daily closes against their 200 EMA), the 1H divergence is
@@ -170,8 +170,11 @@ serves both the API and a browser dashboard.
 - **Test numbers** (`docs/superpowers/backtests/2026-12-18-three-timeframes-binance.txt`):
   1H divergences with the 4H trend won 56.1% at 1R vs 47.6% against it (119 Binance coins, about 180 days to 2026-12-15).
   Neither the 15m rule nor the swing stop changed the win rate beyond luck.
-- **Good to enter?** (the Answer column): every row answers Yes, Not yet or No in plain language.
-  First matching rule wins. No: stop hit, already ran 1R, grade C, or more than 12
+- **Good to enter?** (the Answer column): every row answers Yes, Not yet, Maybe valid or No in plain language.
+  First matching rule wins. No (the dead ones, hidden once older than 72h): stop hit,
+  replaced by a newer opposite signal on the same timeframe, or grade C. Maybe valid
+  (not a clean entry any more, not dead either; listed at any age, in every filter
+  except Enter now, and never folded away with the No rows): already ran 1R, or more than 12
   completed 4H bars (48h) / 12 completed 1H bars (12h) after the signal bar
   (counted to the last completed bar's close, not the clock) with price moved
   away from the signal. Not yet: past that window but price still at the signal

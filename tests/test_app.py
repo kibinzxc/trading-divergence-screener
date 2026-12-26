@@ -199,18 +199,30 @@ class OldSignals(unittest.TestCase):
 
     def test_old_signal_that_is_already_no_is_dropped(self):
         rep = {"side": "bullish", "signal_time": "x"}
-        for kw in ({"status": "invalidated"}, {"status": "ran", "r_reached": 1.4}, {"status": "extended"},
-                   {"replaced_by": rep}):
+        ran, ext = {"status": "ran", "r_reached": 1.4}, {"status": "extended"}
+        for kw in ({"status": "invalidated"}, {"replaced_by": rep}, dict(ran, replaced_by=rep), dict(ext, replaced_by=rep)):
             s = self.old(**kw)
             self.assertEqual(m.entry_verdict(s)["verdict"], "skip", kw)
             self.assertTrue(m.old_and_dead(s, graded=False), kw)       # settled before anything is fetched
             self.assertTrue(m.old_and_dead(s), kw)
-        c = self.old(grade="C", score=40)                              # the grade is final only after context
-        self.assertFalse(m.old_and_dead(c, graded=False))
-        self.assertTrue(m.old_and_dead(c))
+        for kw in ({}, ran, ext):                                      # the grade is final only after context
+            c = self.old(grade="C", score=40, **kw)
+            self.assertFalse(m.old_and_dead(c, graded=False), kw)
+            self.assertTrue(m.old_and_dead(c), kw)
+
+    def test_old_maybe_valid_signal_is_kept(self):
+        # the owner's PONS 4H short from Dec 21: 116h old, already ran 1.34R, stop untouched
+        for kw in ({"status": "ran", "r_reached": 1.34}, {"status": "extended", "pct_chg": 4.0}):
+            for tf, bars in (("4h", 29), ("1h", 100), ("4h", 700)):
+                s = self.old(tf=tf, bars_ago=bars, **kw)
+                self.assertTrue(m.signal_too_old(s))
+                self.assertEqual(m.entry_verdict(s)["verdict"], "maybe", (kw, tf))
+                self.assertFalse(m.old_and_dead(s, graded=False), (kw, tf))   # survives to be graded
+                self.assertFalse(m.old_and_dead(s), (kw, tf))
+        self.assertEqual(m.entry_verdict(self.old(status="ran", r_reached=1.34))["short"], "Maybe valid. Already ran 1.34R.")
 
     def test_no_inside_the_cutoff_is_still_listed(self):
-        for kw in ({"status": "invalidated"}, {"status": "ran", "r_reached": 1.4}, {"status": "extended"},
+        for kw in ({"status": "invalidated"},
                    {"grade": "C", "score": 40}, {"replaced_by": {"side": "bullish", "signal_time": "x"}}):
             s = self.old(bars_ago=18, **kw)                            # 72h: not past the cutoff
             self.assertEqual(m.entry_verdict(s)["verdict"], "skip", kw)
@@ -221,19 +233,19 @@ class OldSignals(unittest.TestCase):
         self.assertEqual(row["entry"]["verdict"], "skip")
 
     def test_past_the_cutoff_is_always_past_the_fresh_window(self):
-        # old_and_dead(graded=False) reads "not active" as No, which holds only for a signal that is not fresh
+        # so a signal past the cutoff is never a fresh Yes the cutoff could hide
         for cfg in m.TF_CFG.values():
             self.assertLessEqual(cfg["fresh_h"], m.MAX_SIGNAL_AGE_H)
 
     def test_replacement_is_marked_before_old_signals_are_dropped(self):
         # 4H short 116h old and still at its entry, 4H long 80h old that already ran: the long replaced the
-        # short, so both are No and both go. Dropping the long first would have left the short as Not yet.
+        # short, so the short is No and goes; the long that ran is Maybe valid and stays.
         short, long_ = self.old(), self.old(side="bullish", bars_ago=20, status="ran", r_reached=1.2)
         fresh1h = self.old(tf="1h", bars_ago=3, fresh=True)
         m.mark_replaced([short, long_, fresh1h])
         self.assertEqual(short["replaced_by"]["side"], "bullish")
         self.assertNotIn("replaced_by", long_)
-        self.assertEqual([s for s in (short, long_, fresh1h) if not m.old_and_dead(s, graded=False)], [fresh1h])
+        self.assertEqual([s for s in (short, long_, fresh1h) if not m.old_and_dead(s, graded=False)], [long_, fresh1h])
         # a stopped or still-forming newer cross replaces nothing
         for kw in ({"status": "invalidated"}, {"forming": True, "bars_ago": 0}):
             short = self.old()
@@ -243,13 +255,16 @@ class OldSignals(unittest.TestCase):
     def test_row_loses_only_the_dropped_timeframe(self):
         base = {"pair": "X/USDT:USDT", "base": "X", "current_price": 1.0, "weekly_volume": 1.0,
                 "regime": "WITH TREND"}
-        dead4h = self.old(status="ran", r_reached=1.5, **base)                      # 116h, No
+        dead4h = self.old(status="invalidated", **base)                             # 116h, No
         live1h = self.old(tf="1h", bars_ago=100, **base)                            # 100h, Not yet
         kept = [s for s in (dead4h, live1h) if not m.old_and_dead(s)]
         rows = m.build_rows(kept)
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]["tfs"], rows[0]["primary_tf"], rows[0]["entry"]["verdict"]), (["1h"], "1h", "wait"))
         self.assertEqual(m.build_rows([s for s in (dead4h,) if not m.old_and_dead(s)]), [])
+        ran4h = self.old(status="ran", r_reached=1.5, **base)                       # 116h, Maybe valid: stays, Not yet leads
+        row = m.build_rows([s for s in (ran4h, live1h) if not m.old_and_dead(s)])[0]
+        self.assertEqual((row["tfs"], row["primary_tf"], row["verdicts"]["4h"]["verdict"]), (["4h", "1h"], "1h", "maybe"))
 
 
 class BriefMeta(unittest.TestCase):
@@ -1255,7 +1270,8 @@ class Page(unittest.TestCase):
 
     def test_old_signal_cutoff_is_explained(self):
         for want in ("older than 3 days and already No hidden", "more than 72 hours ago", "m.old_hidden",
-                     "Three days, then gone, if it is already a No.", "still valid (Yes / Not yet) stays listed"):
+                     "Three days, then gone, if it is already a No.", "still valid (Yes / Not yet) stays listed",
+                     "stays listed as Maybe valid", "No comes first, then Maybe valid.", ".ans.maybe{", "--maybe:"):
             self.assertIn(want, self.html, want)
         tip = re.search(r"'PARTIAL DATA':\s*'([^']*)'", self.html).group(1)
         self.assertIn("open interest", tip)
@@ -1304,6 +1320,8 @@ var YES = row('AAA', 'enter', 'Yes (confirmed). The signal bar has closed, the g
 var BEST = row('BBB', 'enter', 'Yes (early). The lower timeframe triggered while the signal bar is still forming. Risk 5% to the stop at', {score: 90, forming: true, trigger_first: true});
 var WAIT = row('CCC', 'wait', 'Not yet. Price has already moved 3% away from the signal. Wait for it to pull back to', {grade: 'B', score: 60, status: 'extended', pct_chg: 3});
 var NO = row('DDD', 'skip', 'No. Weak setup: grade C, score 40 of 100.', {grade: 'C', score: 40});
+var MAYBE = row('MMM', 'maybe', 'Maybe valid. Price already moved 1.34x the risk toward the target with the stop untouched.', {grade: 'B', score: 62, status: 'ran', r_reached: 1.34, fresh: false, bars_ago: 29});
+MAYBE.entry.short = 'Maybe valid. Already ran 1.34R.'; MAYBE.entry.level = null;
 /* the same row answered from a 1H signal */
 function row1h(base, v, reason, extra){ var r = row(base, v, reason, extra); r.tfs = ['1h']; r.primary_tf = '1h'; r.signals = {'1h': r.signals['4h']}; return r; }
 /* a 1H pattern breakout with the 4H trend: context only, as watch_rows builds it */
@@ -1499,6 +1517,31 @@ class PageLogic(unittest.TestCase):
         plus = "(function(){ var p = row1h('PPP', 'enter', 'Yes.', {score: 60}); p.score = 60; p.plus_pattern = true; return [YES, p]; })()"
         self.assertEqual(order(plus), ["PPP", "AAA"])              # + PATTERN first within its answer, over a higher score
 
+    def test_maybe_valid_rows_stay_visible(self):
+        fs = ["all", "live", "enter", "bull", "bear", "both", "h4", "h1", "pat"]
+        self.assertEqual(self.js_value(json.dumps(fs) + ".map(function(f){ return matches(MAYBE, f); })"),
+                         [True, True, False, True, False, False, True, False, False])     # a bullish 4H-only row
+        self.assertEqual(self.js_value("(function(){ var b = row('NNN', 'maybe', 'Maybe valid. x'); b.tfs = ['4h', '1h'];"
+                                       " var s = row1h('OOO', 'maybe', 'Maybe valid. x'); s.side = 'bearish';"
+                                       " return [matches(b, 'both'), matches(s, 'h1'), matches(s, 'bear'), matches(s, 'enter')]; })()"),
+                         [True, True, True, False])
+        pill = self.js_value("[ansPill(MAYBE), shortWhy(MAYBE), unprefixed('Maybe valid. 20 of 12 bars, price moved away.')]")
+        self.assertIn('class="ans maybe"', pill[0])
+        self.assertEqual((re.sub(r"<[^>]+>", "", pill[0]), pill[1], pill[2]),
+                         ("Maybe valid", "Already ran 1.34R", "20 of 12 bars, price moved away."))
+        # Yes, Not yet, Maybe valid, Watch, No; an unknown verdict sorts with No instead of NaN
+        shown = "(els.resB.innerHTML.match(/data-k=\"\\w+/g) || []).map(function(k){ return k.slice(8); })"
+        self.assertEqual(self.js_value("(showNo = true, renderAll([NO, WATCH, MAYBE, WAIT, YES]), " + shown + ")"),
+                         ["AAA", "CCC", "MMM", "EEE", "DDD"])
+        self.assertEqual(self.js_value("(showNo = true, renderAll([row('ZZZ', 'odd', 'x'), MAYBE, YES]), " + shown + ")"),
+                         ["AAA", "MMM", "ZZZ"])
+        # folding the No rows away leaves Maybe valid on the table; the fold counts only the No
+        got = self.js_value("(showNo = false, renderAll([NO, MAYBE, YES]), [" + shown + ", els.fold.textContent])")
+        self.assertEqual(got, [["AAA", "MMM"], "Show 1 that did not pass, newest first"])
+        self.assertEqual(self.js_value("(showNo = false, renderAll([MAYBE]), [" + shown + ", els.fold.style.display])"), [["MMM"], "none"])
+        b = self.js_value("brief([MAYBE, NO], {})")
+        self.assertEqual((b["h"], b["lbl"]), ("1 Maybe valid", "Nothing to act on. The three newest signals, and why each is a No or only Maybe valid"))
+
     def test_watch_row_has_no_levels_and_never_prints_undefined(self):
         row, det = self.js_value("(_prows = [], [buildRow(WATCH), detailRow(WATCH)])")
         for h in (row, det):
@@ -1608,7 +1651,7 @@ class PageLogic(unittest.TestCase):
     def test_audit_line_counts_hidden_old_signals(self):
         got = self.js_value("[auditLine({dispatched: 9, scanned: 7, old_hidden: 5}), auditLine({dispatched: 9, scanned: 7}),"
                             " auditLine({dispatched: 9, scanned: 7, old_hidden: 1})]")
-        self.assertIn("5 signals older than 3 days and already No hidden", got[0])
+        self.assertIn("5 signals older than 3 days and already No hidden (stopped, replaced or grade C; Maybe valid stays)", got[0])
         self.assertNotIn("hidden", got[1])       # a scan saved before the cutoff, or nothing hidden
         self.assertIn("1 signal older than 3 days and already No hidden", got[2])
 
@@ -1625,7 +1668,10 @@ class PageLogic(unittest.TestCase):
         old = self.js_value("[checks(row('EEE', 'wait', 'Not yet. Watch only: old', {fresh: false, bars_ago: 14})),"
                             " checks(row('FFF', 'skip', 'No. old', {fresh: false, bars_ago: 14, status: 'extended'}))]")
         self.assertEqual(old[0][0], ["w", "Past the fresh window: 14 4H bars (limit 12), watch only"])
-        self.assertEqual(old[1][0], ["x", "Too old: 14 4H bars (limit 12)"])
+        self.assertEqual(old[1][0], ["w", "Past the fresh window: 14 4H bars (limit 12)"])     # moved away: Maybe valid, not failed
+        dead = self.js_value("checks(row('FFF', 'skip', 'No. Stop hit.', {fresh: false, bars_ago: 14, status: 'invalidated'}))")
+        self.assertEqual(dead[0], ["x", "Too old: 14 4H bars (limit 12)"])
+        self.assertIn(["w", "Already ran 1.34R"], self.js_value("checks(MAYBE)"))
         one = self.js_value("(scanMeta = {}, [[1, 'on'], [-1, 'almost'], [1, 'against'], [null, null]].map(function(x){"
                             " return checks(row1h('GGG', 'enter', 'Yes.', {trend4h: x[0], m15: x[1]})).map(function(c){ return c.join(' '); }); }))")
         self.assertEqual([[c[2], c[5]] for c in one], [[" 4H: above 200 EMA", " 15m: on side"], ["x 4H: below 200 EMA", " 15m: almost"],
@@ -2132,6 +2178,10 @@ class OpenedRow(PageLogic):
         self.assertRegex(got[0], r"The scan answered Yes, but price has since traded through the stop\. That answer is out of date\.")
         self.assertRegex(got[1], r"The scan answered Not yet, but price has since gone 1\.4R toward the targets")
         self.assertEqual(got[2:5], ["", "", ""])                # nothing contradicts; a No stays a No; 0.99R is not 1R
+        maybe = "vary(ONE, {entry: {verdict: 'maybe', reason: 'Maybe valid.'}})"
+        mb = self.js_value("[staleSay(%s, %s), staleSay(%s, %s)]" % (maybe, self.facts(best_r=1.4), maybe, self.facts(stop_touched=True)))
+        self.assertEqual(mb[0], "")                             # it already ran: 1R is not news
+        self.assertRegex(mb[1], r"The scan answered Maybe valid, but price has since traded through the stop")
         self.assertIn('onclick="startScan()">Scan again</button>', got[5])
         self.assertIn("Out of date", got[5])
         self.assertEqual(got[6], "")

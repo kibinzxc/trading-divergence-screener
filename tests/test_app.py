@@ -173,8 +173,83 @@ class OldSignals(unittest.TestCase):
     def test_backtest_does_not_use_the_cutoff(self):
         import inspect
         for fn in (m.backtest_pair, m.run_backtest, m.signals_for_tf, m.detect_wave_divergence):
-            self.assertNotIn("signal_too_old", inspect.getsource(fn), fn.__name__)
-        self.assertIn("signal_too_old", inspect.getsource(m.scan_route))
+            for name in ("signal_too_old", "old_and_dead"):
+                self.assertNotIn(name, inspect.getsource(fn), (fn.__name__, name))
+        self.assertIn("old_and_dead", inspect.getsource(m.scan_route))
+
+    # a graded signal 116h old on 4H (29 bars), 100h old on 1H: past the cutoff and the fresh window
+    OLD = {"tf": "4h", "side": "bearish", "bars_ago": 29, "fresh": False, "forming": False, "status": "active",
+           "grade": "B", "score": 61, "r_reached": 0.0, "pct_chg": 0.3, "signal_time": "Dec 21 2026, 12:00 PM"}
+
+    def old(self, **kw):
+        return dict(self.OLD, **kw)
+
+    def test_old_signal_that_is_still_valid_is_kept(self):
+        for tf, bars in (("4h", 29), ("1h", 100), ("4h", 700), ("1h", 499)):       # no second hour cap
+            s = self.old(tf=tf, bars_ago=bars)
+            self.assertTrue(m.signal_too_old(s))
+            self.assertEqual(m.entry_verdict(s)["verdict"], "wait", (tf, bars))    # Not yet. Watch only
+            self.assertFalse(m.old_and_dead(s, graded=False), (tf, bars))
+            self.assertFalse(m.old_and_dead(s), (tf, bars))
+        # a Yes is kept at any age too (cannot happen today: past the cutoff is past the fresh window)
+        yes = self.old(tf="1h", bars_ago=100, fresh=True, trigger_first=False, m15="on", trend4h=-1,
+                       trend_d=-1, hl=True, risk_pct=2.0, stop_price=1.0)
+        self.assertEqual(m.entry_verdict(yes)["verdict"], "enter")
+        self.assertFalse(m.old_and_dead(yes))
+
+    def test_old_signal_that_is_already_no_is_dropped(self):
+        rep = {"side": "bullish", "signal_time": "x"}
+        for kw in ({"status": "invalidated"}, {"status": "ran", "r_reached": 1.4}, {"status": "extended"},
+                   {"replaced_by": rep}):
+            s = self.old(**kw)
+            self.assertEqual(m.entry_verdict(s)["verdict"], "skip", kw)
+            self.assertTrue(m.old_and_dead(s, graded=False), kw)       # settled before anything is fetched
+            self.assertTrue(m.old_and_dead(s), kw)
+        c = self.old(grade="C", score=40)                              # the grade is final only after context
+        self.assertFalse(m.old_and_dead(c, graded=False))
+        self.assertTrue(m.old_and_dead(c))
+
+    def test_no_inside_the_cutoff_is_still_listed(self):
+        for kw in ({"status": "invalidated"}, {"status": "ran", "r_reached": 1.4}, {"status": "extended"},
+                   {"grade": "C", "score": 40}, {"replaced_by": {"side": "bullish", "signal_time": "x"}}):
+            s = self.old(bars_ago=18, **kw)                            # 72h: not past the cutoff
+            self.assertEqual(m.entry_verdict(s)["verdict"], "skip", kw)
+            self.assertFalse(m.old_and_dead(s, graded=False), kw)
+            self.assertFalse(m.old_and_dead(s), kw)
+        row = m.build_rows([dict(self.old(bars_ago=18, status="invalidated"), pair="X/USDT:USDT", base="X",
+                                 current_price=1.0, weekly_volume=1.0, regime="WITH TREND")])[0]
+        self.assertEqual(row["entry"]["verdict"], "skip")
+
+    def test_past_the_cutoff_is_always_past_the_fresh_window(self):
+        # old_and_dead(graded=False) reads "not active" as No, which holds only for a signal that is not fresh
+        for cfg in m.TF_CFG.values():
+            self.assertLessEqual(cfg["fresh_h"], m.MAX_SIGNAL_AGE_H)
+
+    def test_replacement_is_marked_before_old_signals_are_dropped(self):
+        # 4H short 116h old and still at its entry, 4H long 80h old that already ran: the long replaced the
+        # short, so both are No and both go. Dropping the long first would have left the short as Not yet.
+        short, long_ = self.old(), self.old(side="bullish", bars_ago=20, status="ran", r_reached=1.2)
+        fresh1h = self.old(tf="1h", bars_ago=3, fresh=True)
+        m.mark_replaced([short, long_, fresh1h])
+        self.assertEqual(short["replaced_by"]["side"], "bullish")
+        self.assertNotIn("replaced_by", long_)
+        self.assertEqual([s for s in (short, long_, fresh1h) if not m.old_and_dead(s, graded=False)], [fresh1h])
+        # a stopped or still-forming newer cross replaces nothing
+        for kw in ({"status": "invalidated"}, {"forming": True, "bars_ago": 0}):
+            short = self.old()
+            m.mark_replaced([short, self.old(**dict({"side": "bullish", "bars_ago": 20}, **kw))])
+            self.assertNotIn("replaced_by", short, kw)
+
+    def test_row_loses_only_the_dropped_timeframe(self):
+        base = {"pair": "X/USDT:USDT", "base": "X", "current_price": 1.0, "weekly_volume": 1.0,
+                "regime": "WITH TREND"}
+        dead4h = self.old(status="ran", r_reached=1.5, **base)                      # 116h, No
+        live1h = self.old(tf="1h", bars_ago=100, **base)                            # 100h, Not yet
+        kept = [s for s in (dead4h, live1h) if not m.old_and_dead(s)]
+        rows = m.build_rows(kept)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["tfs"], rows[0]["primary_tf"], rows[0]["entry"]["verdict"]), (["1h"], "1h", "wait"))
+        self.assertEqual(m.build_rows([s for s in (dead4h,) if not m.old_and_dead(s)]), [])
 
 
 class BriefMeta(unittest.TestCase):
@@ -1179,7 +1254,8 @@ class Page(unittest.TestCase):
             self.assertIn(want, self.html, want)
 
     def test_old_signal_cutoff_is_explained(self):
-        for want in ("older than 3 days hidden", "more than 72 hours ago", "m.old_hidden"):
+        for want in ("older than 3 days and already No hidden", "more than 72 hours ago", "m.old_hidden",
+                     "Three days, then gone, if it is already a No.", "still valid (Yes / Not yet) stays listed"):
             self.assertIn(want, self.html, want)
         tip = re.search(r"'PARTIAL DATA':\s*'([^']*)'", self.html).group(1)
         self.assertIn("open interest", tip)
@@ -1532,9 +1608,9 @@ class PageLogic(unittest.TestCase):
     def test_audit_line_counts_hidden_old_signals(self):
         got = self.js_value("[auditLine({dispatched: 9, scanned: 7, old_hidden: 5}), auditLine({dispatched: 9, scanned: 7}),"
                             " auditLine({dispatched: 9, scanned: 7, old_hidden: 1})]")
-        self.assertIn("5 signals older than 3 days hidden", got[0])
+        self.assertIn("5 signals older than 3 days and already No hidden", got[0])
         self.assertNotIn("hidden", got[1])       # a scan saved before the cutoff, or nothing hidden
-        self.assertIn("1 signal older than 3 days hidden", got[2])
+        self.assertIn("1 signal older than 3 days and already No hidden", got[2])
 
     def test_checks_follow_the_row(self):
         got = self.js_value("(scanMeta = {blocker: {ts_ms: 3 * 3600000, title: 'CPI m/m'}}, scanTs = 1,"

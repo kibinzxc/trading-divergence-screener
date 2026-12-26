@@ -5464,14 +5464,15 @@ dialog.zoom::backdrop{background:rgba(5,8,14,.78);backdrop-filter:blur(3px)}
 .tvc .tvcopy{min-width:58px}      /* room for "Copied" */
 .tvc .tvtick{color:var(--tx3)}
 .tvc .tvtick[aria-pressed="true"]{background:var(--yes-bg);border-color:var(--yes);color:var(--yes)}
-.tvc textarea{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0}
+.tvc textarea,.tvx textarea{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0}
 .chead .tvc,.zhead .tvc{margin:0}
 tr.charted>td{opacity:.6}
-.cht{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--tx2);white-space:nowrap}
+.cht,.tvx{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--tx2);white-space:nowrap}
+.tvx{gap:8px;flex-wrap:wrap;white-space:normal}
 .sig-filters .cht{align-self:center}
 .page>.cht{align-self:flex-start}
 .cht[hidden]{display:none}
-.cht .gbtn{padding:3px 10px;font-size:13px}
+.cht .gbtn,.tvx .gbtn{padding:3px 10px;font-size:13px}
 @media (max-width:640px){.tvc{gap:6px} .tvc .tvb{height:34px;min-width:40px} .zhead{flex-wrap:wrap} .zhead .zhint{display:none} .zhead #zoomCap{flex:1 1 calc(100% - 80px)} .cname .tfb,.zhead .tfb{padding:2px 9px;font-size:14px}}
 
 /* ── Calendar ── */
@@ -5694,6 +5695,7 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
         <span class="spill" id="stBear"><span class="num" id="cBear">0</span> short</span>
         <span class="spill" id="stEnter"><span class="num" id="cEnter">0</span> Yes</span>
         <span class="cht" data-tb="resB" hidden onclick="tvHold(event)">Charted <b class="num"></b> <button type="button" class="gbtn" onclick="tvReset(this)" title="Untick the coins listed here">Reset</button></span>
+        <span class="tvx"><button type="button" class="gbtn" id="tvExp" onclick="tvExport(this)" disabled title="Download the coins listed here as a TradingView watchlist (.txt) and copy them. In TradingView: Watchlist, Import list.">Export to TradingView (0)</button><span id="tvExpHint" role="status"></span></span>
         <div class="fbar">
           <button class="ftab" data-f="live" onclick="setF(this)" title="Everything still worth watching: answer Yes, Not yet or Watch.">Live</button>
           <button class="ftab" data-f="enter" onclick="setF(this)" title="Only rows whose answer is Yes.">Enter now</button>
@@ -6529,7 +6531,10 @@ function tvCtl(r, ex){
 function tvOf(b){ return b.closest('.tvc').dataset.tv; }
 function tvOpen(b){ window.open('https://www.tradingview.com/chart/?symbol=' + encodeURIComponent(tvOf(b)), 'screener_tv'); }
 function tvCopy(b){
-  var sym = tvOf(b), say = function(ok){ b.textContent = ok ? 'Copied' : 'Failed'; setTimeout(function(){ b.textContent = 'Copy'; }, 1200); };
+  return tvClip(tvOf(b), b, function(ok){ b.textContent = ok ? 'Copied' : 'Failed'; setTimeout(function(){ b.textContent = 'Copy'; }, 1200); });
+}
+/* Copy `sym` from button `b`, then say(ok) */
+function tvClip(sym, b, say){
   var old = function(){      /* plain HTTP on the LAN has no navigator.clipboard */
     var t = document.createElement('textarea');
     t.value = sym; t.setAttribute('readonly', '');
@@ -6578,6 +6583,30 @@ function tvPaint(){
     c.hidden = !here.length;
     c.querySelector('b').textContent = here.filter(has).length + '/' + here.length;
   });
+  var x = document.getElementById('tvExp'), n = tvListed('resB').length;      /* only the rows the filter and the fold leave in the table */
+  x.textContent = 'Export to TradingView (' + n + ')';
+  x.disabled = !n;
+}
+/* ── Export the listed scan coins as a TradingView watchlist ──
+   One line of comma-separated EXCHANGE:SYMBOL, each coin once, in table order: the format TradingView itself writes on
+   Export list and reads on Watchlist -> Import list, and the same text pastes straight into a watchlist from the clipboard.
+   No ### sections: the table can be sorted by age or OI, which mixes the answers, and sections would break its order. */
+function tvWatchlist(syms){ return Array.from(new Set(syms)).join(','); }
+function tvFile(){ return 'tradingview-watchlist-' + tvKey().slice(8) + '.txt'; }      /* the Philippine date, as the ticks */
+function tvExport(b){
+  var txt = tvWatchlist(tvListed('resB')), n = txt ? txt.split(',').length : 0, hint = document.getElementById('tvExpHint');
+  if(!n) return;
+  var say = function(ok){
+    hint.textContent = 'Downloaded ' + n + ' symbol' + (n === 1 ? '' : 's') + ' (.txt)' + (ok ? ' and copied' : '') + ' \u2013 in TradingView: Watchlist \u2192 Import list';
+  };
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([txt], {type: 'text/plain'}));
+  a.download = tvFile();
+  a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 1000);
+  say(false);      /* the file is out whatever the clipboard does next */
+  setTimeout(function(){ hint.textContent = ''; }, 8000);
+  try { return tvClip(txt, b, say); } catch(x){}
 }
 setInterval(tvPaint, 60000);      /* a new day starts unticked, on an open page too */
 

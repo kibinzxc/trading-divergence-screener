@@ -138,10 +138,16 @@ serves both the API and a browser dashboard.
   Yes, Yes (early), Not yet, No or Watch. On a screen narrower than 640px each row
   stacks (coin and tags, then side / grade / answer, then entry / stop /
   7d OI with their labels) and the two sortable headers become a sort bar.
-- **Three days, then gone**: the live scan does not list a signal whose signal
-  bar closed more than 72 hours ago (`MAX_SIGNAL_AGE_H`, counted in completed
-  bars). Nothing further is fetched for it, and the audit line says how many
-  were hidden. The backtest still replays every signal.
+- **Three days, then gone, if it is already a No**: the live scan hides a signal
+  whose signal bar closed more than 72 hours ago (`MAX_SIGNAL_AGE_H`, counted in
+  completed bars) only when its answer is already No: stopped out, already ran
+  1R, replaced by a newer opposite signal, grade C, or price moved away
+  (`old_and_dead`). An older setup that is still valid (Yes / Not yet: price
+  still near the signal, stop untouched) stays listed with its age; past the
+  fresh window that is always "Not yet. Watch only". There is no second hour
+  cap: it stays until it is stopped, runs, is replaced or leaves the fetched
+  candles (720 4H bars, 500 1H bars). The audit line says how many were hidden.
+  The backtest still replays every signal.
 - **Three timeframes**: the 4H and daily trend pick the side (the coin's last
   completed 4H and daily closes against their 200 EMA), the 1H divergence is
   the setup, the 15m MACD says enter now. On 1H, wave B must also hold above

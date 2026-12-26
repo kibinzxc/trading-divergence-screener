@@ -168,7 +168,7 @@ TF_CFG = {
 }
 M15_ALMOST_BARS = 3   # 15m MACD "almost": the gap to its signal line closes within this many candles at its current pace
 LTF15_WINDOW_H = 8    # a 4H signal's 15m trigger must close within this many hours of the 4H close
-MAX_SIGNAL_AGE_H = 72  # the live scan does not list a signal whose signal bar closed longer ago than this
+MAX_SIGNAL_AGE_H = 72  # the live scan hides a signal whose signal bar closed longer ago than this, once its answer is No
 OI_H_POINTS = 200      # hourly open-interest history per pair: covers wave B of any listed signal (Bybit's cap)
 
 # Minimum divergence size. Strict also wants both troughs below zero
@@ -1542,6 +1542,21 @@ def signal_too_old(sig):
     return sig["bars_ago"] * TF_CFG[sig["tf"]]["minutes"] / 60 > MAX_SIGNAL_AGE_H
 
 
+def old_and_dead(sig, graded=True):
+    """Live scan only: hide this signal? Only when it is past the age cutoff AND its
+    answer is already No. A setup that is still Yes / Not yet stays listed at any age.
+
+    Call mark_replaced() first. `graded=False` is the check before any context is
+    fetched: the grade is provisional then, so it uses only what the candles alone
+    settle (stop hit, ran, moved away, replaced); a grade C is caught by the graded call.
+    """
+    if not signal_too_old(sig):
+        return False
+    if graded:
+        return entry_verdict(sig)["verdict"] == "skip"      # a macro blocker never makes a No
+    return sig["status"] != "active" or bool(sig.get("replaced_by"))
+
+
 # ── Entry verdict ──────────────────────────────────────────────────────────────
 MACRO_WAIT_H = {"1h": 4, "4h": 12}   # a USD blocker due inside this many hours means wait
 
@@ -2863,6 +2878,20 @@ def dedupe(sigs):
 _VERDICT_RANK = {"enter": 0, "wait": 1, "watch": 2, "skip": 3}
 
 
+def mark_replaced(sigs):
+    """Both sides on one timeframe (ONE pair's signals): the newer cross reversed the older
+    one's momentum, so the older is replaced. Not by a forming cross (it can still undo) or
+    a stopped one (that stop-out is the older side's move resuming)."""
+    by_tf = {}
+    for s in sigs:
+        by_tf.setdefault(s["tf"], {})[s["side"]] = s
+    for sides in by_tf.values():
+        if len(sides) == 2:
+            old, new = sorted(sides.values(), key=lambda s: -s["bars_ago"])
+            if old["bars_ago"] > new["bars_ago"] and not new["forming"] and new["status"] != "invalidated":
+                old["replaced_by"] = {"side": new["side"], "signal_time": new["signal_time"]}
+
+
 def build_rows(sigs, mover=None, flow=None, context_error=None, blocker=None, macro=None):
     """One row per side for ONE pair's signals across timeframes.
 
@@ -2885,15 +2914,7 @@ def build_rows(sigs, mover=None, flow=None, context_error=None, blocker=None, ma
             "mover": mover, "flow": flow, "context_error": context_error})
         r["tfs"].append(s["tf"])
         r["signals"][s["tf"]] = s
-    # Both sides on one timeframe: the newer cross reversed the older one's momentum, so the
-    # older is replaced. Not by a forming cross (it can still undo) or a stopped one (that
-    # stop-out is the older side's move resuming).
-    if len(rows) == 2:
-        for tf in set(rows["bullish"]["signals"]) & set(rows["bearish"]["signals"]):
-            old, new = sorted((rows["bullish"]["signals"][tf], rows["bearish"]["signals"][tf]),
-                              key=lambda s: -s["bars_ago"])
-            if old["bars_ago"] > new["bars_ago"] and not new["forming"] and new["status"] != "invalidated":
-                old["replaced_by"] = {"side": new["side"], "signal_time": new["signal_time"]}
+    mark_replaced(sigs)
     for r in rows.values():
         verdicts = {tf: entry_verdict(r["signals"][tf], blocker)
                     for tf in r["tfs"]}
@@ -4609,6 +4630,13 @@ def scan_route():
                     counter["early_errors"] += 1
                 q.put(("log", {"msg": f"[{base}] early check skipped: {e}"}))
 
+        def drop_old(sigs, graded=True):
+            kept = [s for s in sigs if not old_and_dead(s, graded)]
+            if len(kept) < len(sigs):
+                with clock:
+                    counter["old_hidden"] += len(sigs) - len(kept)
+            return kept
+
         def scan_pair(item):
             v, sym = item
             base = sym.split("/")[0]
@@ -4691,13 +4719,12 @@ def scan_route():
                                        live_price, sym, wk_vol, f4) +
                         signals_for_tf(df1 if df1 is not None and len(df1) >= hist_min else None,
                                        "1h", rules, live_price, sym, wk_vol, f1))
-                # Signals past the age cutoff are counted and dropped here, before any
-                # of the context below is fetched for them.
-                kept = [s for s in sigs if not signal_too_old(s)]
-                if len(kept) < len(sigs):
-                    with clock:
-                        counter["old_hidden"] += len(sigs) - len(kept)
-                sigs = kept
+                # Signals past the age cutoff whose answer is already No are counted and dropped:
+                # here, before any context is fetched, the ones the candles alone settle (replaced
+                # is marked first, while the older opposite side is still in the list), and after
+                # grading the ones that turn out grade C. A still-valid old setup stays.
+                mark_replaced(sigs)
+                sigs = drop_old(sigs, graded=False)
                 now_ms = int(time.time() * 1000)
                 trend = trend4h(df4, now_ms)
                 cand = trend is not None and any(
@@ -4729,7 +4756,7 @@ def scan_route():
                     df15 = drop_forming_candle(
                         fetch_df_deep(ex, limiter, sym, "15m", LTF_BARS_15M), 15)
                     df15 = with_indicators(df15) if df15 is not None and len(df15) >= 80 else None
-                grade_signals(sigs, df4, df1, d1, df15, oi_d, oi_h, funding.get(sym), btc)
+                sigs = drop_old(grade_signals(sigs, df4, df1, d1, df15, oi_d, oi_h, funding.get(sym), btc))
                 for s in sigs:       # the frame and the raw detection stay behind: a chart is drawn later from
                     s.pop("_df")     # candles fetched when it is asked for, placed by the times the signal carries
                     s.pop("_d")
@@ -5705,7 +5732,7 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
           <button class="ftab" data-f="h4" onclick="setF(this)" title="Rows that diverge on 4H only, not on 1H, answering Yes or Not yet.">4H only</button>
           <button class="ftab" data-f="h1" onclick="setF(this)" title="Rows that diverge on 1H only, not on 4H, answering Yes or Not yet.">1H only</button>
           <button class="ftab" data-f="pat" onclick="setF(this)" title="Only the Watch rows: 1H pattern breakouts that agree with the 4H and daily trend. Context only: no entry, stop or target.">Patterns</button>
-          <button class="ftab active" data-f="all" onclick="setF(this)" title="Every divergence listed, including the No rows: ones that already played out, were stopped, or are too old to act on. A signal whose signal bar closed more than __MAX_AGE_H__ hours ago is not listed at all; the audit line under the table counts those. The button under the table folds the No rows away.">All</button>
+          <button class="ftab active" data-f="all" onclick="setF(this)" title="Every divergence listed, including the No rows: ones that already played out, were stopped, or are too old to act on. A No whose signal bar closed more than __MAX_AGE_H__ hours ago is not listed at all; the audit line under the table counts those. An older setup that is still valid (Yes / Not yet) stays listed. The button under the table folds the No rows away.">All</button>
         </div>
       </div>
       <div class="tw">
@@ -5963,7 +5990,7 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
       <div class="rule"><div class="rule-n">05</div><div class="rule-b"><b>Minimum size.</b> The price difference must clear both a fixed floor and a fraction of ATR, and the MACD difference must be at least 15% of the leg's MACD range. This is what kills micro-divergences.</div></div>
       <div class="rule"><div class="rule-n">06</div><div class="rule-b"><b>Reported only when wave B is closed.</b> The cross that ends wave B is the signal bar and its close is the signal price. Before that cross there is no signal.</div></div>
       <div class="rule"><div class="rule-n">07</div><div class="rule-b"><b>Liquidity gate.</b> Rolling 7-day traded value must clear the floor you set. Measured from the candles as a ratio against the exchange's own 24h figure, so it does not depend on guessing whether a venue reports volume in coins, contracts or dollars. Thin coins are left out too: a top-of-book spread above 0.1%, a 4H ATR outside 0.6% to 8% of price, or (for a coin with a setup) open interest under $5M. On OKX that open interest is the whole coin's, across all its contracts. A timeframe with fewer than 300 completed bars is not analysed, so the 200 EMA has settled. Unknown spread or OI never excludes a coin, and a symbol override skips all of these. The audit line under the table counts each.</div></div>
-      <div class="rule"><div class="rule-n">09</div><div class="rule-b"><b>Three days, then gone.</b> A signal whose signal bar closed more than __MAX_AGE_H__ hours ago is not listed by the live scan (counted in completed bars, like freshness: 18 on 4H, 72 on 1H). A row disappears when none of its timeframes has a signal inside that. Nothing else is fetched for a hidden signal, and the audit line under the table says how many there were. The backtest still replays every signal.</div></div>
+      <div class="rule"><div class="rule-n">09</div><div class="rule-b"><b>Three days, then gone, if it is already a No.</b> A signal whose signal bar closed more than __MAX_AGE_H__ hours ago (counted in completed bars, like freshness: 18 on 4H, 72 on 1H) is hidden by the live scan only when its answer is already No: stopped out, already ran 1R, replaced by a newer opposite signal, grade C, or price moved away. An older setup that is still valid (price still near the signal, stop untouched) stays listed with its age, as Not yet (watch only; past the fresh window it does not become a Yes), until one of those happens or it leaves the fetched candles. A row disappears when none of its timeframes has a signal left. The audit line under the table says how many were hidden. The backtest still replays every signal.</div></div>
       <div class="rule"><div class="rule-n">08</div><div class="rule-b"><b>One row per coin, Binance first.</b> The All exchange setting reads Binance; a coin Binance does not list is read on whichever of OKX / Bybit trades more of it and tagged NOT ON BINANCE. For each row the same detection then runs on the other venues listing the coin, and the row is tagged ALSO ON with those where the same side fires within one bar. A tag, never points. Picking one exchange scans only that one, with no venue tags.</div></div>
     </div>
   </div>
@@ -6164,7 +6191,7 @@ function auditLine(m){
   if(m.atr_rejected)    bits.push(m.atr_rejected + ' 4H ATR outside 0.6-8% of price');
   if(m.short_history)   bits.push(m.short_history + ' timeframe(s) skipped: under 300 completed bars');
   if(m.oi_rejected)     bits.push(m.oi_rejected + ' with a setup dropped: open interest under $5M');
-  if(m.old_hidden)      bits.push(m.old_hidden + ' signal' + (m.old_hidden === 1 ? '' : 's') + ' older than __MAX_AGE_D__ days hidden');
+  if(m.old_hidden)      bits.push(m.old_hidden + ' signal' + (m.old_hidden === 1 ? '' : 's') + ' older than __MAX_AGE_D__ days and already No hidden');
   if(m.no_data)      bits.push(m.no_data + ' returned no usable candles');
   if(m.no_1h)        bits.push(m.no_1h + ' analysed on 4H only (no usable 1H candles)');
   if(m.errors)       bits.push(m.errors + ' errored');

@@ -166,6 +166,73 @@ class TradingViewControls(unittest.TestCase):
                   return Promise.resolve(tvCopy(b)).then(function(){ return [log, b.textContent]; }); })()""" % (c, ok))
                 self.assertEqual(got, [["textarea OKX:BTCUSDT.P", "copy", "removed"], word])
 
+    # ── Export to TradingView: the listed scan coins as one watchlist file ──
+
+    # What a click needs: the listed coins, the download link, the Blob it points at, the hint.
+    EXPORT = """(function(){
+      globalThis.dl = []; globalThis.blobs = []; globalThis.log = [];
+      globalThis.Blob = function(parts, o){ this.text = parts.join(''); this.type = o.type; };
+      globalThis.URL = {createObjectURL: function(b){ blobs.push(b); return 'blob:x'; }, revokeObjectURL: function(){}};
+      globalThis.listed = function(syms){ document.querySelectorAll = function(s){
+        return s === '#resB .tvc' ? syms.map(function(t){ return {dataset: {tv: t}}; }) : []; }; };
+      document.createElement = function(t){ return t === 'a' ? {click: function(){ dl.push(this.download); }}
+        : {style: {}, setAttribute: function(){}, select: function(){ log.push(t + ' ' + this.value); }, remove: function(){}}; };
+      document.execCommand = function(){ return true; };
+      globalThis.xbtn = {parentNode: {appendChild: function(){}}, focus: function(){}};
+      globalThis.hint = function(){ return document.getElementById('tvExpHint').textContent; };
+    })(),"""
+
+    def test_the_watchlist_is_comma_separated_once_each_in_display_order(self):
+        got = self.js_value("tvWatchlist([['binance', 'ZEC/USDT:USDT'], ['okx', 'BTC-USDT-SWAP'], ['bybit', '1000PEPEUSDT'], ['all', 'AAA'],"
+                            " ['binance', 'ZECUSDT'], ['okx', 'BTC/USDT:USDT']].map(function(p){ return tvSymbol(p[0], p[1]); }))")
+        self.assertEqual(got, "BINANCE:ZECUSDT.P,OKX:BTCUSDT.P,BYBIT:1000PEPEUSDT.P,BINANCE:AAAUSDT.P")
+        self.assertEqual(self.js_value("tvWatchlist([])"), "")
+
+    def test_the_file_is_named_for_the_philippine_date(self):
+        for tz in ("America/Los_Angeles", "Pacific/Kiritimati"):
+            self.assertEqual(self.run_dom("at('2026-12-25T15:59:00Z'), [tvFile(), (at('2026-12-25T16:00:00Z'), tvFile())]", tz),
+                             ["tradingview-watchlist-2026-12-25.txt", "tradingview-watchlist-2026-12-26.txt"])
+
+    def test_the_export_button_sits_in_the_results_bar_disabled_until_coins_are_listed(self):
+        bar = self.html.split('<div id="resWrap"')[1].split('<div class="tw">')[0]
+        self.assertRegex(bar, r'<button type="button" class="gbtn" id="tvExp" onclick="tvExport\(this\)" disabled [^>]*>Export to TradingView \(0\)</button>'
+                              r'<span id="tvExpHint" role="status"></span>')
+        self.assertEqual(self.html.count('id="tvExp"'), 1)
+
+    def test_the_button_counts_the_listed_coins_once_each(self):
+        got = self.run_dom(self.EXPORT + "[['A', 'A', 'B'], []].map(function(s){ listed(s); tvPaint();"
+                           " var b = document.getElementById('tvExp'); return [b.textContent, b.disabled]; })")
+        self.assertEqual(got, [["Export to TradingView (2)", False], ["Export to TradingView (0)", True]])
+
+    def test_the_count_follows_the_filter_and_the_fold(self):
+        # the table holds only the rows the filter and the fold leave, so the listed coins are the ones on show
+        html = lambda setup: self.js_value("(%s, renderAll([YES, WATCH, Object.assign({}, YES, {pair: 'EEE/USDT:USDT', base: 'EEE'})]),"
+                                           " document.getElementById('resB').innerHTML)" % setup)
+        syms = lambda setup: list(dict.fromkeys(re.findall('data-tv="([^"]+)"', html(setup))))
+        self.assertEqual(sorted(syms("af = 'all'")), ["BINANCE:AAAUSDT.P", "BINANCE:EEEUSDT.P"])      # EEE is on two rows
+        self.assertEqual(syms("af = 'pat'"), ["BINANCE:EEEUSDT.P"])
+
+    def test_export_downloads_copies_and_says_so(self):
+        got = self.run_dom(self.EXPORT + "at('2026-12-25T00:00:00Z'), listed(['OKX:BTCUSDT.P', 'BYBIT:ETHUSDT.P', 'OKX:BTCUSDT.P']),"
+                           " clip({writeText: function(t){ clip.got = t; return Promise.resolve(); }}),"
+                           " Promise.resolve(tvExport(xbtn)).then(function(){ return [dl, blobs[0].text, blobs[0].type, clip.got, hint()]; })")
+        self.assertEqual(got, [["tradingview-watchlist-2026-12-25.txt"], "OKX:BTCUSDT.P,BYBIT:ETHUSDT.P", "text/plain", "OKX:BTCUSDT.P,BYBIT:ETHUSDT.P",
+                               "Downloaded 2 symbols (.txt) and copied \u2013 in TradingView: Watchlist \u2192 Import list"])
+
+    def test_export_still_downloads_when_the_copy_fails(self):
+        plain = "Downloaded 1 symbol (.txt) \u2013 in TradingView: Watchlist \u2192 Import list"
+        for c, cmd in (("undefined", "return false;"), ("undefined", "throw new Error('no');"),
+                       ("{writeText: function(){ return Promise.reject(new Error('denied')); }}", "return false;")):
+            got = self.run_dom(self.EXPORT + "listed(['OKX:BTCUSDT.P']), clip(%s), document.execCommand = function(){ %s },"
+                               " Promise.resolve(tvExport(xbtn)).then(function(){ return [dl.length, hint()]; })" % (c, cmd))
+            self.assertEqual(got, [1, plain])
+        # plain HTTP on the LAN: no navigator.clipboard, the textarea copy works
+        got = self.run_dom(self.EXPORT + "listed(['OKX:BTCUSDT.P']), clip(undefined), tvExport(xbtn), [log, hint()]")
+        self.assertEqual(got, [["textarea OKX:BTCUSDT.P"], plain.replace(" (.txt)", " (.txt) and copied")])
+
+    def test_export_does_nothing_with_no_coins_listed(self):
+        self.assertEqual(self.run_dom(self.EXPORT + "listed([]), tvExport(xbtn), [dl, blobs.length, hint() || '']"), [[], 0, ""])
+
 
 if __name__ == "__main__":
     unittest.main()

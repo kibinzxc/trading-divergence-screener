@@ -70,8 +70,12 @@ serves both the API and a browser dashboard.
 - **One row per coin and side**: when 4H and 1H diverge the same way they
   share a row, which takes its answer, grade and levels from the better
   signal (Yes beats Not yet beats Maybe valid beats No; on a tie 1H gives the answer, and a 4H signal never answers Yes); the brighter timeframe
-  shows which. The `4H+1H`, `4H only` and `1H only` filters pick rows by
-  which timeframes diverge.
+  shows which. The `All 4H` filter lists every row with a 4H divergence, with or
+  without 1H and whatever the answer (Yes, Not yet, Maybe valid or No; the No
+  rows are shown, and the button under the table folds them away). The `4H+1H`,
+  `4H only` and `1H only` filters pick rows by which timeframes diverge and
+  leave the No rows out; none of them is limited to Yes. A 4H divergence alone
+  never answers Yes, so a `4H only` row is never under `Enter now`.
 - **Both sides on one coin**: a coin with a long and a short row is tagged
   `BOTH SIDES`. On the same timeframe the newer completed signal replaces the
   older one, which answers No (its MACD has crossed back the other way); a
@@ -131,7 +135,7 @@ serves both the API and a browser dashboard.
 - **A ten-column table**: Coin (with two tags and +N), Side and TF, Signal
   (how long ago the signal bar closed, and its PHT time; click to sort newest
   first), Grade, Answer (with a one-line answer; hover the pill for the full
-  reason), Trend (4H and daily), 15m MACD, Entry, Stop, 7d OI. No rows are listed by default under the All filter; the button under
+  reason), Trend (4H and daily), 15m MACD, Entry, Stop, 7d OI. No rows are listed by default under the All and All 4H filters; the button under
   the table folds them away. The scan controls (exchange, volume floor,
   strictness, max pairs, speed, specific coins) are in the closed
   "Scan settings" panel next to the Run Scan button. The answer pill reads

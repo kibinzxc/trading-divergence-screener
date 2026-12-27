@@ -1542,6 +1542,71 @@ class PageLogic(unittest.TestCase):
         b = self.js_value("brief([MAYBE, NO], {})")
         self.assertEqual((b["h"], b["lbl"]), ("1 Maybe valid", "Nothing to act on. The three newest signals, and why each is a No or only Maybe valid"))
 
+    # One row per timeframe mix and answer: F* diverge on 4H only, B* on 4H and 1H, H* on 1H only.
+    ALL4H = ("(function(){ var V = ['enter', 'wait', 'maybe', 'skip'], out = [];"
+             " V.forEach(function(v, i){ out.push(row('F' + i, v, 'x'));"
+             " var b = row('B' + i, v, 'x'); b.tfs = ['4h', '1h']; b.signals['1h'] = b.signals['4h']; out.push(b);"
+             " out.push(row1h('H' + i, v, 'x')); }); return out.concat([WATCH]); })()")
+    SHOWN = "(els.resB.innerHTML.match(/data-k=\"\\w+/g) || []).map(function(k){ return k.slice(8); }).sort()"
+
+    def test_all_4h_matches_every_row_with_a_4h_divergence_at_any_answer(self):
+        got = self.js_value(self.ALL4H + ".filter(function(r){ return matches(r, 'any4h'); }).map(function(r){ return r.base; })")
+        self.assertEqual(got, ["F0", "B0", "F1", "B1", "F2", "B2", "F3", "B3"])     # no 1H-only row, no Watch row
+        # a Watch row is left out even if it ever carried 4h, and the row's side does not matter
+        odd = self.js_value("(function(){ var w = Object.assign({}, WATCH, {tfs: ['4h']}), s = row('SSS', 'skip', 'x'); s.side = 'bearish';"
+                            " return [matches(w, 'any4h'), matches(s, 'any4h'), matches(row1h('HHH', 'enter', 'x'), 'any4h')]; })()")
+        self.assertEqual(odd, [False, True, False])
+
+    def test_all_4h_beside_the_other_filters(self):
+        by = self.js_value("(function(){ var R = " + self.ALL4H + ", o = {};"
+                           " ['all', 'live', 'enter', 'bull', 'bear', 'any4h', 'both', 'h4', 'h1', 'pat'].forEach(function(f){"
+                           " o[f] = R.filter(function(r){ return matches(r, f); }).map(function(r){ return r.base; }).sort(); }); return o; })()")
+        live = sorted(p + str(i) for p in "FBH" for i in range(3)) + ["EEE"]
+        self.assertEqual(len(by["all"]), 13)
+        self.assertEqual(sorted(by["live"]), sorted(live))
+        self.assertEqual(by["bull"], by["live"])                                    # every sample row is bullish
+        self.assertEqual((by["enter"], by["bear"], by["pat"]), (["B0", "F0", "H0"], [], ["EEE"]))
+        self.assertEqual((by["both"], by["h4"], by["h1"]), (["B0", "B1", "B2"], ["F0", "F1", "F2"], ["H0", "H1", "H2"]))
+        # All 4H is 4H+1H and 4H only together, plus the No rows those two leave out
+        self.assertEqual(by["any4h"], sorted(by["both"] + by["h4"] + ["B3", "F3"]))
+        self.assertTrue(set(by["any4h"]) <= set(by["all"]))
+
+    def test_all_4h_shows_its_no_rows_until_folded(self):
+        pick = lambda f: "setF({dataset: {f: '%s'}})" % f
+        got = self.js_value("(hasScanned = false, showNo = false, " + pick("any4h") + ", renderAll(" + self.ALL4H + "), ["
+                            + self.SHOWN + ", els.fold.textContent, showNo])")
+        self.assertEqual(got, [["B0", "B1", "B2", "B3", "F0", "F1", "F2", "F3"], "Hide the 2 that did not pass", True])
+        # the fold button hides only the No rows, and counts only this filter's
+        got = self.js_value("(hasScanned = false, " + pick("any4h") + ", showNo = false, renderAll(" + self.ALL4H + "), ["
+                            + self.SHOWN + ", els.fold.textContent])")
+        self.assertEqual(got, [["B0", "B1", "B2", "F0", "F1", "F2"], "Show 2 that did not pass, newest first"])
+        # All shows the No rows too; every other tab starts with them folded away
+        for f, want in (("all", True), ("live", False), ("enter", False), ("both", False), ("h4", False), ("h1", False), ("pat", False)):
+            self.assertEqual(self.js_value("(hasScanned = false, showNo = !%s, %s, showNo)" % (str(want).lower(), pick(f))), want, f)
+        # nothing but No rows: they are on the table, not an empty-filter message
+        got = self.js_value("(hasScanned = false, " + pick("any4h") + ", renderAll([NO]), [" + self.SHOWN + ", els.resB.innerHTML.indexOf('No setup matches')])")
+        self.assertEqual(got, [["DDD"], -1])
+        # ...and once folded the message does not claim nothing matched: the fold button still offers them
+        got = self.js_value("(hasScanned = false, " + pick("any4h") + ", showNo = false, renderAll([NO]), [els.resB.innerHTML.indexOf('No setup passes or is waiting right now.') >= 0,"
+                            " els.resB.innerHTML.indexOf('No setup matches'), els.fold.textContent])")
+        self.assertEqual(got, [True, -1, "Show 1 that did not pass, newest first"])
+        self.assertIn("No setup matches this filter.", self.js_value("(hasScanned = false, " + pick("any4h") + ", renderAll([WATCH, row1h('HHH', 'enter', 'x')]), els.resB.innerHTML)"))
+
+    def test_all_4h_tab_sits_before_4h_1h_and_says_what_each_lists(self):
+        page = m.app.test_client().get("/").get_data(as_text=True)
+        tabs = re.findall(r'<button class="ftab[^"]*" data-f="(\w+)"[^>]*title="([^"]*)">([^<]+)</button>', page.split('<div class="fbar">')[1].split("</div>")[0])
+        self.assertEqual([(f, label) for f, _, label in tabs],
+                         [("live", "Live"), ("enter", "Enter now"), ("bull", "Bullish"), ("bear", "Bearish"), ("any4h", "All 4H"),
+                          ("both", "4H+1H"), ("h4", "4H only"), ("h1", "1H only"), ("pat", "Patterns"), ("all", "All")])
+        tip = {f: t for f, t, _ in tabs}
+        for want in ("Every row with a 4H divergence", "Yes, Not yet, Maybe valid or No", "4H+1H and 4H only together", "folds the No rows away"):
+            self.assertIn(want, tip["any4h"])
+        self.assertIn("not only the ones good to enter now", tip["both"])
+        self.assertIn("never answers Yes", tip["h4"])
+        self.assertNotIn("answering Yes", tip["h4"])              # a 4H-only row cannot answer Yes
+        for f in ("both", "h4"):
+            self.assertIn("under All 4H and All", tip[f])
+
     def test_watch_row_has_no_levels_and_never_prints_undefined(self):
         row, det = self.js_value("(_prows = [], [buildRow(WATCH), detailRow(WATCH)])")
         for h in (row, det):
@@ -1991,6 +2056,11 @@ class OpenedRow(PageLogic):
                                [True, True, True], [True, True, True]])
         no = self.js_value("(function(){ var r = vary(FOUR, {entry: {verdict: 'skip', reason: 'No.'}}); return [matches(r, 'h4'), matches(r, 'all')]; })()")
         self.assertEqual(no, [False, True])       # like the other filters: No rows only under All
+        # rows as build_rows makes them: All 4H takes the 4H+1H and the 4H-only row, not the 1H-only one, at any answer
+        self.assertEqual(self.js_value("REAL.map(function(r){ return [r.tfs, matches(r, 'any4h')]; })"),
+                         [[["4h", "1h"], True], [["1h"], False], [["4h"], True]])
+        dead = self.js_value("[BOTH, FOUR, ONE].map(function(r){ return matches(vary(r, {entry: {verdict: 'skip', reason: 'No.'}}), 'any4h'); })")
+        self.assertEqual(dead, [True, True, False])
 
     def test_tabs_only_when_both_timeframes_diverge_and_open_on_the_answer(self):
         got = self.js_value("(openTf = null, [BOTH.primary_tf, shownTf(BOTH), detailRow(BOTH), detailRow(ONE), detailRow(FOUR)])")

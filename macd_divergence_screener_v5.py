@@ -5734,8 +5734,9 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
           <button class="ftab" data-f="enter" onclick="setF(this)" title="Only rows whose answer is Yes.">Enter now</button>
           <button class="ftab" data-f="bull" onclick="setF(this)" title="The long side: bullish divergences answering Yes, Not yet or Maybe valid, and bullish Watch rows.">Bullish</button>
           <button class="ftab" data-f="bear" onclick="setF(this)" title="The short side: bearish divergences answering Yes, Not yet or Maybe valid, and bearish Watch rows.">Bearish</button>
-          <button class="ftab" data-f="both" onclick="setF(this)" title="Rows that diverge on both 4H and 1H (the same side on each), answering Yes, Not yet or Maybe valid.">4H+1H</button>
-          <button class="ftab" data-f="h4" onclick="setF(this)" title="Rows that diverge on 4H only, not on 1H, answering Yes, Not yet or Maybe valid.">4H only</button>
+          <button class="ftab" data-f="any4h" onclick="setF(this)" title="Every row with a 4H divergence, whether 1H diverges too or not, and whatever the answer: Yes, Not yet, Maybe valid or No. It is 4H+1H and 4H only together, plus their No rows; the button under the table folds the No rows away.">All 4H</button>
+          <button class="ftab" data-f="both" onclick="setF(this)" title="Rows that diverge on both 4H and 1H (the same side on each), answering Yes, Not yet or Maybe valid: not only the ones good to enter now. Their No rows are under All 4H and All.">4H+1H</button>
+          <button class="ftab" data-f="h4" onclick="setF(this)" title="Rows that diverge on 4H only, not on 1H, answering Not yet or Maybe valid: a 4H divergence alone sets the side and never answers Yes, so none of these is under Enter now. Their No rows are under All 4H and All.">4H only</button>
           <button class="ftab" data-f="h1" onclick="setF(this)" title="Rows that diverge on 1H only, not on 4H, answering Yes, Not yet or Maybe valid.">1H only</button>
           <button class="ftab" data-f="pat" onclick="setF(this)" title="Only the Watch rows: 1H pattern breakouts that agree with the 4H and daily trend. Context only: no entry, stop or target.">Patterns</button>
           <button class="ftab active" data-f="all" onclick="setF(this)" title="Every divergence listed, including the No rows: stopped out, replaced by a newer opposite signal, or grade C. A No whose signal bar closed more than __MAX_AGE_H__ hours ago is not listed at all; the audit line under the table counts those. An older setup that is still valid (Yes / Not yet) stays listed, and so does a Maybe valid one (already ran 1R or price moved away). The button under the table folds the No rows away.">All</button>
@@ -6009,7 +6010,7 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
       <div class="rule"><div class="rule-n">03</div><div class="rule-b"><b>Yes (confirmed) and Yes (early).</b> Confirmed means the signal bar has closed and nothing above applies. Early (1H only) means the signal bar is still forming but the lower timeframe (15m) has already crossed its MACD and closed beyond its last swing since B, or the 15m MACD is almost crossing your way. Only a 1H signal can be Yes (early); a 4H signal always answers Not yet (it sets the side only).</div></div>
       <div class="rule"><div class="rule-n">04</div><div class="rule-b"><b>The BTC regime is a tag, never a rule.</b> BTC 4H is BULL (RSI above 55 and close above its 200 EMA), BEAR (RSI below 45 and close below it) or CHOP (anything else). WITH TREND means the BTC state and the coin's own 200 EMA both agree with the signal; anything else, missing BTC data included, is COUNTER TREND. Neither changes the answer. What does: the coin's own 4H and daily trend (rule 02). In the test, 1H divergences with the 4H trend won 56.1% at 1R against 47.6% against it.</div></div>
       <div class="rule"><div class="rule-n">05</div><div class="rule-b"><b>The answer ages.</b> It uses the live price at the moment of the scan. Once the scan is more than an hour old the answers dim and the page asks for a re-run. The brief on top of the Scan page is built from the same rows: BTC's state and the nearest USD print come from the scan, and only the print's countdown keeps running.</div></div>
-      <div class="rule"><div class="rule-n">06</div><div class="rule-b"><b>One row per coin and side.</b> When 4H and 1H diverge the same way the row shows both timeframes and takes its answer, grade and levels from the better one (Yes beats Not yet beats Maybe valid beats No; on a tie 1H gives the answer, and a 4H signal never answers Yes); the brighter one shows which. Open the row and use its 4H | 1H switch for each timeframe's chart, levels, setup and score; the answer strip on top stays the row's, and the other tab says what that timeframe alone would answer. The chart is not a picture kept from the scan: it is fetched from the exchange when you open the row and has two views. <b>At the signal</b> ends on the signal bar, as the setup stood when it was found. <b>Now</b> runs to the present, with the candle that is still open drawn faded, a line at the current price, and a sentence on what price has done since the signal; if that contradicts a Yes or Not yet from the scan (the stop was hit, or 1R was reached), the row says the answer is out of date. Refresh fetches the candles again. The 4H+1H, 4H only and 1H only filters pick rows by which timeframes diverge. A coin with a long and a short row is tagged BOTH SIDES; when the two are on the same timeframe, the newer completed signal replaces the older one, which answers No (its MACD has crossed back the other way). The Signal column says when each row's signal bar closed; click it to sort newest first.</div></div>
+      <div class="rule"><div class="rule-n">06</div><div class="rule-b"><b>One row per coin and side.</b> When 4H and 1H diverge the same way the row shows both timeframes and takes its answer, grade and levels from the better one (Yes beats Not yet beats Maybe valid beats No; on a tie 1H gives the answer, and a 4H signal never answers Yes); the brighter one shows which. Open the row and use its 4H | 1H switch for each timeframe's chart, levels, setup and score; the answer strip on top stays the row's, and the other tab says what that timeframe alone would answer. The chart is not a picture kept from the scan: it is fetched from the exchange when you open the row and has two views. <b>At the signal</b> ends on the signal bar, as the setup stood when it was found. <b>Now</b> runs to the present, with the candle that is still open drawn faded, a line at the current price, and a sentence on what price has done since the signal; if that contradicts a Yes or Not yet from the scan (the stop was hit, or 1R was reached), the row says the answer is out of date. Refresh fetches the candles again. The All 4H filter lists every row with a 4H divergence, with or without 1H and whatever the answer, No included. The 4H+1H, 4H only and 1H only filters pick rows by which timeframes diverge and leave the No rows out. A coin with a long and a short row is tagged BOTH SIDES; when the two are on the same timeframe, the newer completed signal replaces the older one, which answers No (its MACD has crossed back the other way). The Signal column says when each row's signal bar closed; click it to sort newest first.</div></div>
     </div>
   </div>
 
@@ -6121,6 +6122,7 @@ function matches(r, f){
   if(f === 'bull')  return r.side === 'bullish' && v !== 'skip';
   if(f === 'bear')  return r.side === 'bearish' && v !== 'skip';
   if(f === 'pat')   return w;
+  if(f === 'any4h') return !w && r.tfs.indexOf('4h') >= 0;        /* any answer, No included */
   if(f === 'both')  return !w && r.tfs.length > 1 && v !== 'skip';
   if(f === 'h4')    return !w && r.tfs.length === 1 && r.tfs[0] === '4h' && v !== 'skip';
   if(f === 'h1')    return !w && r.tfs.length === 1 && r.tfs[0] === '1h' && v !== 'skip';
@@ -6942,7 +6944,7 @@ function setTab(f){
 }
 function setF(btn){
   setTab(btn.dataset.f);
-  showNo = af === 'all';             // picking All asks for the No rows too
+  showNo = af === 'all' || af === 'any4h';   // picking All or All 4H asks for the No rows too
   if(hasScanned) renderAll(pendR);   // before a scan, leave the welcome alone
 }
 document.querySelectorAll('th.sortable').forEach(function(th){
@@ -7648,7 +7650,7 @@ function ageMin(r){
   return primary(r).bars_ago * ((TFM[primaryTf(r)] && TFM[primaryTf(r)].minutes) || 240);
 }
 
-/* No rows stay folded under the table until asked for: the fold button, or picking All. */
+/* No rows stay folded under the table until asked for: the fold button, or picking All or All 4H. */
 function renderAll(results){
   results = results || [];
   var rows = results.filter(function(d){ return matches(d, af); });
@@ -7667,7 +7669,7 @@ function renderAll(results){
     if(openKey === rowKey(r)) h += detailRow(r);
   });
   if(!h) h = '<tr><td class="none" colspan="10">' + (!results.length ? 'No divergences found.'
-    : af === 'all' ? 'No setup passes or is waiting right now.' : 'No setup matches this filter.') + '</td></tr>';
+    : af === 'all' || no ? 'No setup passes or is waiting right now.' : 'No setup matches this filter.') + '</td></tr>';
   document.getElementById('resB').innerHTML = h;
   tvPaint();
   document.getElementById('resWrap').style.display = '';

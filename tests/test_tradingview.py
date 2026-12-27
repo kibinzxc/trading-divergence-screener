@@ -212,6 +212,14 @@ class TradingViewControls(unittest.TestCase):
         self.assertEqual(sorted(syms("af = 'all'")), ["BINANCE:AAAUSDT.P", "BINANCE:EEEUSDT.P"])      # EEE is on two rows
         self.assertEqual(syms("af = 'pat'"), ["BINANCE:EEEUSDT.P"])
 
+    def test_all_4h_exports_its_no_rows_until_they_are_folded(self):
+        # YES and NO diverge on 4H, WATCH and the 1H row do not: the export lists what All 4H leaves on the table
+        syms = lambda setup: sorted(set(re.findall('data-tv="([^"]+)"', self.js_value(
+            "(hasScanned = false, setF({dataset: {f: 'any4h'}}), %s renderAll([YES, NO, WATCH, row1h('HHH', 'enter', 'x')]),"
+            " document.getElementById('resB').innerHTML)" % setup))))
+        self.assertEqual(syms(""), ["BINANCE:AAAUSDT.P", "BINANCE:DDDUSDT.P"])
+        self.assertEqual(syms("showNo = false,"), ["BINANCE:AAAUSDT.P"])
+
     def test_export_downloads_copies_and_says_so(self):
         got = self.run_dom(self.EXPORT + "at('2026-12-25T00:00:00Z'), listed(['OKX:BTCUSDT.P', 'BYBIT:ETHUSDT.P', 'OKX:BTCUSDT.P']),"
                            " clip({writeText: function(t){ clip.got = t; return Promise.resolve(); }}),"

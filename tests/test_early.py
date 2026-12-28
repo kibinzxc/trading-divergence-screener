@@ -112,7 +112,8 @@ class Score(unittest.TestCase):
         for sigs, pats, want in (([SIG], [PAT], 20), ([SIG], [], 15), ([], [PAT], 15), ([], [], 0),
                                  ([dict(SIG, forming=True)], [], 0), ([dict(SIG, status="ran")], [], 0),
                                  ([dict(SIG, status="invalidated")], [], 0), ([dict(SIG, side="bearish")], [], 0),
-                                 ([], [dict(PAT, state="broke out")], 0), ([], [dict(PAT, side="bearish")], 0),
+                                 ([], [dict(PAT, state="broke out")], 0), ([], [dict(PAT, state="retest")], 0),
+                                 ([], [dict(PAT, side="bearish")], 0),
                                  ([], [dict(PAT, side=None, sub="ASCENDING")], 15), ([], [dict(PAT, side=None, sub="SYMMETRICAL")], 0)):
             self.assertEqual(m.early_setup(sigs, pats)[0], want, (sigs, pats))
 

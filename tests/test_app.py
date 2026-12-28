@@ -1821,6 +1821,13 @@ class PageLogic(unittest.TestCase):
         self.assertEqual(pick("all"), [2, 3, 5, 4, 1, 0])
         self.assertEqual(pick("line"), [2, 3, 5])
 
+    def test_retest_sorts_between_broke_out_and_at_the_line(self):
+        rows = (self.PATS[:-1] + ", {id:6, pair:'GGG/USDT:USDT', tf:'1h', kind:'head_shoulders', side:'bullish',"
+                " state:'retest', name:'Inverse head and shoulders', n_touches:5, captured:9000, now:{break_ms:500}}]")
+        pick = lambda f: self.js_value("ptPick(" + rows + ", '" + f + "').map(function(r){ return r.id; })")
+        self.assertEqual(pick("all"), [2, 6, 3, 4, 1, 0])
+        self.assertEqual(pick("head_shoulders"), [6])
+
     ORDER = ("[{id:0, pair:'B/USDT:USDT', tf:'1h', kind:'flag', state:'forming', captured:9, now:{bars:9}},"
              " {id:1, pair:'A/USDT:USDT', tf:'1h', kind:'flag', state:'forming', captured:9, now:{bars:6}},"
              " {id:2, pair:'C/USDT:USDT', tf:'1h', kind:'triangle', state:'forming', captured:9, now:{progress:0.6}},"

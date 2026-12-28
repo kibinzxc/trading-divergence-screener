@@ -259,8 +259,11 @@ serves both the API and a browser dashboard.
   resistance lines, double tops / bottoms, head and shoulders (and inverse) and
   rising / falling wedges the normal scan finds on 4H and 1H in the same pass, each
   forming, at the line, near the line (a diagonal's last close within 1.5 ATR
-  of it, on its unbroken side) or broke out. Rows are ordered by what happened
-  most recently: the latest break first, then the diagonals closest to their line,
+  of it, on its unbroken side) or broke out; a head and shoulders can also be
+  retest (price back at its broken neckline after running 2 ATR past it). A head
+  and shoulders need not be perfect: a modest head on a flat neckline and choppy
+  shoulders pass. Rows are ordered by what happened
+  most recently: the latest break first, then the retests, the diagonals closest to their line,
   then the forming triangles and wedges furthest along, the forming doubles and
   head and shoulders nearest their neckline, and the youngest flags; a Now column
   says which. The first 40 rows are listed; a button under the table shows the rest.

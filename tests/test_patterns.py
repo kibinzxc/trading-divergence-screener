@@ -537,6 +537,95 @@ class HeadShoulders(Reversal, unittest.TestCase):
         for f in (lambda x: x, mirror):
             self.assertNotIn("head_shoulders", [k for k, _, _ in kinds(zigzag_df(f(pts)))])
 
+    # ── relaxed shapes: it need not be perfect ──
+    def hs(self, df, **rules):
+        return [p for p in m.detect_patterns(df, dict(m.PATTERN, **rules)) if p["kind"] == "head_shoulders"]
+
+    def test_a_modest_head_on_a_flat_neckline_is_one(self):
+        # lows 101.3 / 99.0 / 101.4, neckline 105.2 -> 105.4: the head is 37% of the 6.3 height, the neckline moves 3% of it
+        pts = [(0, 110), (15, 101.5), (25, 105), (35, 99.2), (45, 105.2), (55, 101.6), (65, 103.5)]
+        steep = pts[:4] + [(45, 107)] + pts[5:]         # neckline 105.2 -> 107.2: 28% of the height, head 32%
+        for f, sub, side in self.frames():
+            p, = self.hs(zigzag_df(f(pts)))
+            self.assertEqual((p["sub"], p["side"], p["state"], p["anchors"]), (sub, side, "forming", (15, 25, 35, 45, 55)))
+            self.assertEqual(self.hs(zigzag_df(f(steep))), [], sub)
+
+    CHOPPY = [(0, 110), (12, 101.0), (18, 102.2), (24, 101.6), (32, 105), (42, 98.5), (52, 105.2),      # left: 12, then a small dip at 24
+              (60, 102.0), (66, 103.0), (72, 101.2), (80, 103.5)]                                       # right: a small dip at 60, then 72
+
+    def test_choppy_shoulders_take_the_outer_swing_not_the_small_dip(self):
+        for f, sub, _ in self.frames():
+            df = zigzag_df(f(self.CHOPPY))
+            anchors = lambda i: [p["anchors"] for p in self.hs(df.iloc[:i + 1])]
+            self.assertEqual(anchors(66), [(12, 32, 42, 52, 60)], sub)      # only the early dip is confirmed yet
+            self.assertEqual(anchors(72), [], sub)                          # a close 0.6 ATR past it ends that one
+            self.assertEqual(anchors(80), [(12, 32, 42, 52, 72)], sub)      # the later, deeper swing is the shoulder
+            self.assertEqual(self.hs(df)[0]["state"], "forming")
+
+    def test_a_full_swing_that_failed_is_not_a_choppy_shoulder(self):
+        # as CHOPPY, but the dip at 60 bounces 3.2 ATR (over half its 4.4 to the neckline) before failing: not minor
+        pts = self.CHOPPY[:8] + [(66, 104.8)] + self.CHOPPY[9:]
+        for f in (lambda x: x, mirror):
+            self.assertEqual(self.hs(zigzag_df(f(pts))), [])
+
+    def test_the_head_needs_half_an_atr_in_the_bodies_and_one_in_the_wicks(self):
+        # the head's wick reaches 99.3 (1.5 ATR under the shoulders); its body is 0.7 ATR under theirs, or only 0.3
+        for close, found in ((100.3, True), (100.7, False)):
+            pts = [(0, 110), (15, 101), (25, 103.3), (35, close), (45, 103.5), (55, 101.3), (65, 102.5)]
+            for f, col, wick in ((lambda x: x, "low", 99.3), (mirror, "high", 200 - 99.3)):
+                df = zigzag_df(f(pts))
+                df.loc[df.index[35], col] = wick
+                self.assertEqual(len(self.hs(df)), found, (close, col))
+
+    def test_a_close_half_an_atr_past_the_right_shoulder_is_tolerated_and_the_stop_moves_under_it(self):
+        # right shoulder low 101.1; bar 64 closes 0.3 ATR under it (low 100.6), or 0.7 ATR under it
+        for f, sub, side in self.frames():
+            p, = self.hs(zigzag_df(f(INV_HS[:-1] + [(60, 103), (64, 100.8), (68, 103)])))
+            self.assertEqual((p["state"], p["anchors"]), ("forming", (15, 25, 35, 45, 55)), sub)
+            self.assertAlmostEqual(p["stop_ref"], 100.6 - 0.25 if side == "bullish" else 200 - 100.6 + 0.25)
+            self.assertEqual(self.hs(zigzag_df(f(INV_HS[:-1] + [(60, 103), (64, 100.4), (68, 103)]))), [], sub)
+
+    def test_a_head_under_3_atr_from_its_neckline_is_not_one(self):
+        pts = [(0, 110), (15, 101), (25, 101.8), (35, 99.5), (45, 101.9), (55, 101.3), (65, 101.5)]   # 2.75 ATR high
+        for f in (lambda x: x, mirror):
+            df = zigzag_df(f(pts))
+            self.assertEqual(self.hs(df), [])
+            self.assertEqual(len(self.hs(df, hs_height_atr=2.0)), 1)        # only the height rule rejects it
+
+    # ── neckline retest: broke at 68, ran to 110 (3.8 ATR past the neckline) ──
+    RUN = INV_HS_BREAK + [(72, 110)]
+
+    def test_retest_of_the_broken_neckline(self):
+        for f, sub, side in self.frames():
+            df = zigzag_df(f(self.RUN + [(78, 107.2)]))            # low 107.0, 0.5 ATR over the neckline (106.5)
+            p, = self.hs(df)
+            self.assertEqual((p["sub"], p["side"], p["state"], p["now"]), (sub, side, "retest", {"break_bar": 68}))
+            self.assertEqual(p["anchors"], (15, 25, 35, 45, 55))
+            self.assertAlmostEqual(p["stop_ref"], 101.1 - 0.25 if side == "bullish" else 200 - 101.1 + 0.25)
+            self.assertEqual(m.pattern_title(p), m.pattern_name(p).lower() + ", retest")
+            self.assertEqual([s for k, _, s in kinds(df) if k == "double"], [])     # nothing else learned the state
+            self.assertEqual([p["state"] for p in self.hs(df.iloc[:75])], [], sub)  # still 2 ATR away: not back yet
+
+    def test_no_retest_without_a_run_after_a_failed_one_or_past_its_width(self):
+        cases = {"never ran 2 ATR past the neckline": INV_HS_BREAK + [(78, 107.2)],
+                 "a close 0.6 ATR back through the neckline": self.RUN + [(76, 105.9), (80, 107.2)],
+                 "42 candles after the break, shoulders 40 apart": self.RUN + [(105, 110), (110, 108)]}
+        for why, pts in cases.items():
+            for f in (lambda x: x, mirror):
+                self.assertEqual(self.hs(zigzag_df(f(pts))), [], why)
+        for f in (lambda x: x, mirror):                                     # 40 candles after: the last one listed
+            self.assertEqual([p["state"] for p in self.hs(zigzag_df(f(self.RUN + [(103, 110), (108, 108)])))], ["retest"])
+
+    def test_a_retest_is_replayed_once_and_earns_no_early_points(self):
+        df = zigzag_df(self.RUN + [(78, 107.2), (79, 107.4), (140, 120)])
+        with mock.patch.object(m, "MIN_HISTORY", 60):
+            got = [r for r in m.pattern_replay(df, "4h") if r["state"] == "retest"]
+        self.assertEqual([(r["kind"], r["side"], r["resolved"]) for r in got], [("head_shoulders", "bullish", None)])
+        self.assertEqual(m.pattern_label(got[0]), "inverse head and shoulders, retest")
+        row = {"name": "Inverse head and shoulders", "state": "retest", "tf": "4h", "side": "bullish", "sub": "INVERSE"}
+        self.assertEqual(m.early_setup([], [row]), (0.0, []))
+        self.assertEqual(m.early_setup([], [dict(row, state="forming")])[0], 15.0)
+
 
 class Wedges(Reversal, unittest.TestCase):
     KIND, SUBS, N_LINES, TOUCHES = "wedge", ("FALLING", "RISING"), 2, [10, 20, 30, 40, 50, 60]

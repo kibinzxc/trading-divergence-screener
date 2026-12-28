@@ -335,6 +335,12 @@ PATTERN = {
     "dbl_gap": (10, 100), "dbl_tol_atr": 0.3, "dbl_depth_atr": 2.5, "dbl_recent": 30,   # double top / bottom
     "hs_span": 120, "hs_head_atr": 1.0, "hs_shoulder_atr": 1.5, "hs_symmetry": (0.4, 2.5),
     "hs_head_share": 0.55, "hs_neck_tilt": 0.4,   # head and shoulders: the head stands out; the neckline is nearly flat (shares of head to neckline)
+    "hs_flat_share": 0.30, "hs_flat_tilt": 0.2,   # a head standing out less than hs_head_share passes down to this share, on a neckline this flat
+    "hs_head_body_atr": 0.5,                      # the head in the candle bodies (hs_head_atr is the wicks)
+    "hs_height_atr": 3.0,                         # least head-to-neckline height
+    "hs_rs_tol_atr": 0.5,                         # a close this far past the right shoulder is still tolerated
+    "hs_skip": 2, "hs_minor_share": 0.5,          # minor swings skipped per side; minor = under this share of its shoulder-to-neckline height
+    "hs_retest_run_atr": 2.0, "hs_retest_near_atr": 1.0, "hs_retest_fail_atr": 0.3, "hs_retest_bars": 3,   # neckline retest after a break
 }
 
 
@@ -934,19 +940,40 @@ def _flags(df, fhi, flo, rules):
     return out
 
 
-def _neckline(df, neck, bull, extreme, kind, sub, anchors, touches, rules):
+def _retest(df, neck, bull, j, a, rules):
+    """True while price is back at a neckline broken at candle j: one of the last hs_retest_bars
+    candles came within hs_retest_near_atr x ATR of the line (its low for a break up, a wick through
+    counts), after a candle since the break ran hs_retest_run_atr x ATR past it, and no close since
+    the break is back through the line by more than hs_retest_fail_atr x ATR."""
+    s, bars = (1 if bull else -1), np.arange(j, len(df))
+    line = line_at(neck, bars)
+    if (s * (df["close"].values[j:] - line) < -rules["hs_retest_fail_atr"] * a).any():
+        return False
+    run = s * (df["high" if bull else "low"].values[j:] - line)      # how far each candle got past the line
+    back = s * (df["low" if bull else "high"].values[j:] - line) <= rules["hs_retest_near_atr"] * a
+    ran = np.r_[False, np.maximum.accumulate(run)[:-1] >= rules["hs_retest_run_atr"] * a]    # on an earlier candle
+    return bool((back & ran)[-rules["hs_retest_bars"]:].any())
+
+
+def _neckline(df, neck, bull, extreme, kind, sub, anchors, touches, rules, retest=0):
     """A one-line reversal (double, head and shoulders) on df's last candle, or None. `neck` is
     the neckline, a line dict whose "touches" end on the shape's last swing point, where the
     break search starts; bull: it breaks up. Forming until a close beyond it by touch_atr x ATR;
     broke out while that break is under break_bars candles old and the last close is still
-    beyond the line, then dead. The stop sits stop_atr x ATR beyond `extreme`."""
+    beyond the line, then dead. `retest` (head and shoulders only): for that many candles after
+    the break window the shape comes back as "retest" while _retest() holds.
+    The stop sits stop_atr x ATR beyond `extreme`."""
     last, s = len(df) - 1, (1 if bull else -1)
     close, atr = df["close"].values, df["atr"].values
     a, level = float(atr[last]), float(line_at(neck, last))
     j = _break_bar(close, atr, neck, bull, rules)
     if j is None:
         state, now = "forming", {"gap_pct": float(abs(level - close[last]) / close[last] * 100)}
-    elif j <= last - rules["break_bars"] or s * (close[last] - level) <= 0:
+    elif j <= last - rules["break_bars"]:
+        if last - j > retest or not _retest(df, neck, bull, j, a, rules):
+            return None
+        state, now = "retest", {"break_bar": j}
+    elif s * (close[last] - level) <= 0:
         return None
     else:
         state, now = "broke out", {"break_bar": j}
@@ -1006,17 +1033,25 @@ def _doubles(df, hi, lo, rules):
 
 def _head_shoulders(df, hi, lo, rules):
     """The inverse head and shoulders and the head and shoulders on df's last candle, at most
-    one of each. Inverse: three consecutive swing lows within hs_span candles, the head
+    one of each. Inverse: three swing lows within hs_span candles, the head
     hs_head_atr x ATR under both shoulders, the shoulders within hs_shoulder_atr x ATR of each
     other, the right leg hs_symmetry times the left in candles, nothing under the head from
     the left shoulder on; the neckline runs through the highest high on each side of the head.
-    As a trader draws it: the head also shows in the candle bodies (a lone wick is not a head),
-    each shoulder sits at least hs_head_share of the head-to-neckline height above the head, and
-    the neckline moves at most hs_neck_tilt of that height between its two points; no close since the
-    right shoulder has gone past it, and the break (or the last candle, while forming) comes no more
-    candles after the right shoulder than there are between the shoulders.
-    Forming or just broken up; among several the most recent break, then the latest right
-    shoulder. The other is the mirror on the highs."""
+    A choppy shoulder: up to hs_skip swing lows between the head and a shoulder are skipped when
+    each is minor, that is no lower than the shoulder and standing out from the highs around it by
+    under hs_minor_share of the shoulder-to-neckline height. Per head the outermost shoulders that
+    pass are taken, so an early small dip gives way to the real shoulder behind it, while a full
+    swing that failed is not skipped (no later low revives it).
+    As a trader draws it: the head also shows in the candle bodies by hs_head_body_atr x ATR (a lone
+    wick is not a head), the head-to-neckline height is at least hs_height_atr x ATR, each shoulder
+    sits at least hs_head_share of that height above the head and the neckline moves at most
+    hs_neck_tilt of it between its two points, or the shoulder at least hs_flat_share on a neckline
+    moving at most hs_flat_tilt; no close since the right shoulder is more than hs_rs_tol_atr x ATR
+    past it (the stop goes under the lowest low since), and the break (or the last candle, while
+    forming) comes no more candles after the right shoulder than there are between the shoulders.
+    Forming, just broken up, or back at the broken neckline within that many candles of the break
+    (retest, see _retest); among several the most recent break, then the latest right shoulder.
+    The other is the mirror on the highs."""
     last = len(df) - 1
     a = float(df["atr"].values[last])
     if not (np.isfinite(a) and a > 0):
@@ -1028,27 +1063,51 @@ def _head_shoulders(df, hi, lo, rules):
         s, best, best_key = (1 if bull else -1), None, None
         bx = np.minimum(opn, close) if bull else -np.maximum(opn, close)     # body extremes, in the picture's sign
         body = lambda b: float(bx[max(0, b - 1):b + 2].min())                # the swing candle or a neighbour
-        for ls, h, rs in zip(piv, piv[1:], piv[2:]):
-            if (rs - ls > rules["hs_span"] or x[h] > min(x[ls], x[rs]) - rules["hs_head_atr"] * a
-                    or abs(x[ls] - x[rs]) > rules["hs_shoulder_atr"] * a
-                    or not r0 <= (rs - h) / (h - ls) <= r1 or x[ls:].min() < x[h]
-                    or (s * close[rs + 1:] < x[rs]).any()):    # x is in the picture's sign: a close past the right shoulder ends it
-                continue
-            n1, n2 = ls + 1 + int(np.argmax(y[ls + 1:h])), h + 1 + int(np.argmax(y[h + 1:rs]))
-            depth = y[n1] + (y[n2] - y[n1]) * (h - n1) / (n2 - n1) - x[h]        # head to neckline, under the head
-            if (body(h) > min(body(ls), body(rs)) - rules["hs_head_atr"] * a
-                    or min(x[ls], x[rs]) - x[h] < rules["hs_head_share"] * depth
-                    or abs(y[n2] - y[n1]) > rules["hs_neck_tilt"] * depth):
-                continue
-            neck = {"a": n1, "pa": float(s * y[n1]), "slope": float(s * (y[n2] - y[n1]) / (n2 - n1)), "touches": [rs]}
-            p = _neckline(df, neck, bull, float(s * x[rs]), "head_shoulders", "INVERSE" if bull else None,
-                          (ls, n1, h, n2, rs),
-                          [(b, float(s * (x[b] if b in (ls, h, rs) else y[b]))) for b in (ls, n1, h, n2, rs)], rules)
-            if p and p["now"].get("break_bar", last) - rs > rs - ls:     # broke, or still forming, later than its own width
-                continue
-            key = p and (p["now"].get("break_bar", -1), rs)
-            if p and (best_key is None or key > best_key):
-                best, best_key = p, key
+        top = lambda i, j: float(y[i:j].max()) if j > i else -np.inf
+        px = [float(x[p]) for p in piv]
+        for k in range(1, len(piv) - 1):
+            h, xh = piv[k], px[k]
+            found = None
+            for kr in range(min(len(piv) - 1, k + 1 + rules["hs_skip"]), k, -1):     # outermost right shoulder first
+                rs, xr = piv[kr], px[kr]
+                if xh > xr - rules["hs_head_atr"] * a or min(px[k + 1:kr + 1]) < xr:    # a skipped low is never under its shoulder
+                    continue
+                if (s * close[rs + 1:] < xr - rules["hs_rs_tol_atr"] * a).any():    # x is in the picture's sign: a close well past the right shoulder ends it
+                    continue
+                n2 = h + 1 + int(np.argmax(y[h + 1:rs]))
+                minor = rules["hs_minor_share"] * (y[n2] - xr)
+                if any(min(top(h + 1, q), top(q + 1, rs)) - x[q] >= minor for q in piv[k + 1:kr]):
+                    continue
+                for kl in range(max(0, k - 1 - rules["hs_skip"]), k):                # outermost left shoulder first
+                    ls, xl = piv[kl], px[kl]
+                    if (rs - ls > rules["hs_span"] or xh > xl - rules["hs_head_atr"] * a or min(px[kl:k]) < xl
+                            or abs(xl - xr) > rules["hs_shoulder_atr"] * a
+                            or not r0 <= (rs - h) / (h - ls) <= r1 or x[ls:].min() < xh):
+                        continue
+                    n1 = ls + 1 + int(np.argmax(y[ls + 1:h]))
+                    depth = y[n1] + (y[n2] - y[n1]) * (h - n1) / (n2 - n1) - xh        # head to neckline, under the head
+                    if depth < rules["hs_height_atr"] * a:
+                        continue
+                    share, tilt = (min(xl, xr) - xh) / depth, abs(y[n2] - y[n1]) / depth
+                    if (body(h) > min(body(ls), body(rs)) - rules["hs_head_body_atr"] * a
+                            or not (share >= rules["hs_head_share"] and tilt <= rules["hs_neck_tilt"]
+                                    or share >= rules["hs_flat_share"] and tilt <= rules["hs_flat_tilt"])
+                            or any(min(top(ls + 1, q), top(q + 1, h)) - x[q] >= rules["hs_minor_share"] * (y[n1] - xl)
+                                   for q in piv[kl + 1:k])):
+                        continue
+                    neck = {"a": n1, "pa": float(s * y[n1]), "slope": float(s * (y[n2] - y[n1]) / (n2 - n1)), "touches": [rs]}
+                    p = _neckline(df, neck, bull, float(s * x[rs:].min()), "head_shoulders", "INVERSE" if bull else None,
+                                  (ls, n1, h, n2, rs),
+                                  [(b, float(s * (x[b] if b in (ls, h, rs) else y[b]))) for b in (ls, n1, h, n2, rs)],
+                                  rules, retest=rs - ls)
+                    if p and p["now"].get("break_bar", last) - rs <= rs - ls:    # not broken, or still forming, later than its own width
+                        found = p
+                        break
+                if found:
+                    break
+            key = found and (found["now"].get("break_bar", -1), found["anchors"][-1])
+            if found and (best_key is None or key > best_key):
+                best, best_key = found, key
         if best:
             out.append(best)
     return out
@@ -2120,11 +2179,11 @@ def early_funding(hist):
 
 def early_setup(sigs, pats):
     """(points 0-20, names): 15 for a live bullish divergence (its signal bar closed, stop and 1R not reached)
-    or a bullish pattern that has not broken out; 20 for both. An ascending triangle counts as bullish."""
+    or a bullish pattern that has not broken out (a retest has); 20 for both. An ascending triangle counts as bullish."""
     div = [f"{TF_CFG[s['tf']]['label']} divergence" for s in sigs
            if s["side"] == "bullish" and not s.get("forming") and s["status"] in ("active", "extended")]
     pat = [f"{p['name']} {p['state']} {TF_CFG[p['tf']]['label']}" for p in pats
-           if p["state"] != "broke out" and (p["side"] == "bullish" or p["sub"] == "ASCENDING")]
+           if p["state"] not in ("broke out", "retest") and (p["side"] == "bullish" or p["sub"] == "ASCENDING")]
     return (20.0 if div and pat else 15.0 if div or pat else 0.0), div + pat
 
 
@@ -4143,6 +4202,8 @@ above the upper line by {PATTERN['touch_atr']} ATR, down = below the lower line,
 candles; neither = it did not break out either way in time, or a triangle or wedge reached its tip first.
 Flags, doubles, head and shoulders and wedges show expected (the way the pattern points), the other
 way, or neither; a double or head and shoulders goes the other way on a close beyond its stop.
+A head and shoulders also has a retest row: after the break price ran {PATTERN['hs_retest_run_atr']} ATR past the neckline and
+came back within {PATTERN['hs_retest_near_atr']} ATR of it; entered on that candle's close, stop beyond the right shoulder.
 A forming triangle has no side, so no trade.
 Earlier / later: records split at the date 70% of each timeframe's patterns had appeared; the
 random entry rows are split at that same date, so earlier is compared with earlier and later with later.
@@ -5852,8 +5913,8 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
     <table id="ptT" style="display:none">
       <thead><tr>
         <th>Coin</th><th>TF</th><th>Pattern</th>
-        <th title="broke out: a candle closed beyond a line in the last 3 candles and price is still beyond it. at the line: the last close is within 0.5 ATR of a diagonal. near the line: within 1.5 ATR of it, on its unbroken side. forming: price is still inside the flag, triangle or wedge, or has not yet closed beyond a double's or head and shoulders' neckline.">State</th>
-        <th title="What orders the list. broke out: how many candles ago the break candle closed, and when (PHT). at the line and near the line: how far the last close is from the line, as % of price. forming triangle: how far along it is to the point where its lines meet. forming wedge: how far along it is. forming double or head and shoulders: how far the last close is from the neckline, as % of price. forming flag: how many candles the flag has lasted.">Now</th>
+        <th title="broke out: a candle closed beyond a line in the last 3 candles and price is still beyond it. retest (head and shoulders only): the neckline broke, price ran 2 ATR past it and one of the last 3 candles came back within 1 ATR of it, with no close back through it by more than 0.3 ATR. at the line: the last close is within 0.5 ATR of a diagonal. near the line: within 1.5 ATR of it, on its unbroken side. forming: price is still inside the flag, triangle or wedge, or has not yet closed beyond a double's or head and shoulders' neckline.">State</th>
+        <th title="What orders the list. broke out and retest: how many candles ago the break candle closed, and when (PHT). at the line and near the line: how far the last close is from the line, as % of price. forming triangle: how far along it is to the point where its lines meet. forming wedge: how far along it is. forming double or head and shoulders: how far the last close is from the neckline, as % of price. forming flag: how many candles the flag has lasted.">Now</th>
         <th title="The divergences the same scan found on this coin, this pattern's timeframe first, each with the Scan tab's own answer for it. Click one to open its row on the Scan tab. A dash: none.">Divergence</th>
         <th title="Swing highs and lows on the lines.">Touches</th>
       </tr></thead>
@@ -6271,7 +6332,7 @@ var TIP = {
   'TRIANGLE':        'Two lines closing in, with 5 touches or more between them, shown from halfway to nine tenths of the way to the point where they meet. A flat top makes it ascending, a flat bottom descending, neither symmetrical. On the Patterns tab it is forming (price inside the triangle) or broke out (a close beyond either line in the last 3 candles, and still beyond it).' + PT_ONLY,
   'DIAGONAL RESISTANCE': 'A line through 3 swing highs or more, falling by more than 1 ATR from its first touch to the last candle, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG,
   'DOUBLE TOP / BOTTOM': 'Two swing highs (a top) or lows (a bottom) 10 to 100 candles apart and level with each other (within 0.3 ATR), with a reversal of at least 2.5 ATR between them; the neckline is the opposite extreme between them. It is listed for 30 candles after the second high or low; a break after that does not count. On the Patterns tab it is forming (price has not closed beyond the neckline) or broke out (a close beyond it by more than 0.3 ATR in the last 3 candles, and still beyond it). The mirror image exists: a double top is bearish, a double bottom bullish.' + PT_ONLY,
-  'HEAD AND SHOULDERS': 'Three swing highs (or lows, inverse) across at most 120 candles: a head at least 1 ATR beyond both shoulders, the shoulders within 1.5 ATR of each other, and the right leg 0.4 to 2.5 times the left in candles, joined by a neckline through the two swings between them. As a trader draws it: the head shows in the candle bodies, not only in a wick; each shoulder sits at least 55% of the head-to-neckline height away from the head (the head stands out); and the neckline is nearly flat (it moves at most 40% of that height). It ends if any close after the right shoulder goes past that shoulder, and it must break within its own width (no more candles after the right shoulder than between the shoulders). On the Patterns tab it is forming or broke out (a close beyond the neckline by more than 0.3 ATR in the last 3 candles, and still beyond it). The inverse is the bullish mirror.' + PT_ONLY,
+  'HEAD AND SHOULDERS': 'Three swing highs (or lows, inverse) across at most 120 candles: a head at least 1 ATR beyond both shoulders in the wicks and 0.5 ATR in the candle bodies, the shoulders within 1.5 ATR of each other, and the right leg 0.4 to 2.5 times the left in candles, joined by a neckline through the two swings between them, at least 3 ATR from the head. It need not be perfect. A choppy shoulder is allowed: up to 2 small swings between the head and a shoulder are skipped (each no further out than the shoulder, and under half the shoulder-to-neckline height in size), so the shoulder is the outermost one that fits. The head stands out: each shoulder sits at least 55% of the head-to-neckline height away from the head, on a neckline that moves at most 40% of that height; or at least 30% on a flatter neckline (at most 20%). It ends if a close after the right shoulder goes more than 0.5 ATR past that shoulder, and it must break within its own width (no more candles after the right shoulder than between the shoulders). On the Patterns tab it is forming, broke out (a close beyond the neckline by more than 0.3 ATR in the last 3 candles, and still beyond it) or retest: for as many candles after the break as the pattern is wide, when price ran at least 2 ATR past the neckline and one of the last 3 candles came back within 1 ATR of it (a wick through it counts), unless a close went back through it by more than 0.3 ATR. The inverse is the bullish mirror.' + PT_ONLY,
   'WEDGE':           'Two lines closing in and both sloping the same way by more than 1 ATR, with 5 touches or more, shown from halfway to nine tenths of the way to the point where they meet. A rising wedge is bearish, a falling wedge bullish. On the Patterns tab it is forming or broke out (a close in the last 3 candles beyond the upper line of a falling wedge or the lower line of a rising one, and still beyond it).' + PT_ONLY,
   'DIAGONAL SUPPORT':    'A line through 3 swing lows or more, rising by more than 1 ATR from its first touch to the last candle, at least 30 candles apart end to end, with no close more than 0.3 ATR beyond it between its first and last touch.' + PT_DIAG
 };
@@ -7918,7 +7979,7 @@ function renderWelcome(){
 
 /* ── Patterns: the last scan's chart setups, context only ──────────────────── */
 var _pf = 'all', _prows = [], _pts = null, _popen = null, _pall = false, PT_CAP = 40;
-var PT_RANK = {'broke out': 0, 'at the line': 1, 'near the line': 2, 'forming': 3};
+var PT_RANK = {'broke out': 0, 'retest': 1, 'at the line': 2, 'near the line': 3, 'forming': 4};
 function ptBase(r){ return r.pair.split('/')[0]; }
 /* Where a row sorts inside its state, smaller first: the latest break; the closest to its line; among the forming,
    triangles furthest along, then flags with the fewest candles. A row saved before the fact existed sorts last. */
@@ -7926,7 +7987,7 @@ function ptFresh(r){
   var n = r.now || {}, flag = r.state === 'forming' && r.kind === 'flag' ? 1 : 0;
   return [flag, n.break_ms != null ? -n.break_ms : n.gap_pct != null ? n.gap_pct : n.progress != null ? -n.progress : n.bars != null ? n.bars : Infinity];
 }
-/* Pure: the rows a filter shows: broke out, at the line, near the line, then forming; the freshest first; coin A to Z. */
+/* Pure: the rows a filter shows: broke out, retest, at the line, near the line, then forming; the freshest first; coin A to Z. */
 function ptPick(rows, f){
   var cmp = function(x, y){ return x < y ? -1 : x > y ? 1 : 0; };      /* Infinity - Infinity is NaN */
   return rows.filter(function(r){ return f === 'all' || r.kind === f || (f === 'line' && (r.kind === 'resistance' || r.kind === 'support')); })

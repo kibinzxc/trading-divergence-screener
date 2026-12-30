@@ -5696,10 +5696,129 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
   .learn-panels{grid-template-columns:1fr}
   .cal-out{margin-left:0!important}
 }
+/* ── Phones (640px and narrower): a readability pass and the floating tab bar. <body> always carries .mnav; every rule here sits in a phone media query. ── */
+.mnav-tog,.dtog,.ohead{display:none}
+@media (max-width:640px){
+  /* ── common readability pass ── */
+  .mnav{font-size:16px;line-height:1.6;padding:0 12px calc(112px + env(safe-area-inset-bottom));-webkit-text-size-adjust:100%;--tx3:#8A98AE}   /* bottom: room for the floating tab bar. --tx3: 6.0:1 on cards, 5.5:1 on --sf2 */
+  .mnav .topbar{top:8px;margin:8px 0 18px;padding:8px;gap:8px}
+  .mnav .t-logo{flex:1 1 0;min-width:0;padding-left:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mnav .t-right{flex:none}
+  .mnav .t-right .rbtn{min-height:40px;padding:0 14px;white-space:nowrap}
+  .mnav .page.active{gap:22px}
+  .mnav .brief h1{font-size:22px}
+  html{scroll-padding-top:76px}   /* whatever is scrolled to (a row, the chart's header) lands under the sticky bar, not behind it */
+  .mnav :is(.lbl,.fl,.dash-sec-ttl,.lp-lbl,.cal-next-lbl,.cal-dow,th,.tf,.tag,.bdg,.thin-badge,.cal-imp,.lcard-t,.levels .n,.rngl,.mlv small,.tvc .tvb,.cal-ev,.cal-quiet,.rule-n,.rule-cap,.lwread,.mrank,.llbl,.bgl){font-size:13px}
+  .mnav :is(#resT,#mvT,#ptT,#erT) td[data-l]::before,.mnav #resT thead tr::before{font-size:13px}
+  .mnav :is(.calm,.note,.audit,.hint,.wprog,.sig-sub,.learn-sub,.pick .old,.pick .lv,.side-long,.side-short,.gr,.ans,.pb-lbl,.lcard,.spill,td .sub,.chip,.asof,.levels .p,.sec span,.step .t,.barrow,.part .num,.tagl .m,.mv-thin,.mv-sep td,.mv-note td,.mlv,.cht,.tvx,.cal-next-meta,.cal-strip a,.cal-out,.news-src){font-size:14px}
+  .mnav td.num{font-size:15px}
+  .mnav td .sub{font-family:var(--sans)}
+  .mnav select,.mnav input[type=text],.mnav .nw input[type=number]{font-size:16px}   /* iOS zooms the page on focus under 16px */
+  /* tap targets: 40px and up */
+  .mnav :is(.nav-btn,.ftab,.sig-ftab,.gbtn,.tbtn,.tfsw button,.vsw button,.zhead button,.cfail button,p.stale button,.mv-thin){min-height:40px}
+  .mnav :is(.ftab,.sig-ftab,.gbtn){padding-inline:14px;font-size:14px}
+  .mnav .tvc .tvb{height:40px;min-width:44px;padding:0 10px}
+  .mnav .nb{width:40px;height:40px}
+  .mnav details.set summary{padding:10px 4px}
+  .mnav #resT th.sortable{padding:10px}
+  .mnav .fbar{margin-left:0}
+  .mnav :is(a.news-src,.cal-strip a,.cal-out){position:relative}   /* small links: a 40px touch area, same look */
+  .mnav a.news-src::after,.mnav .cal-strip a::after,.mnav .cal-out::after{content:"";position:absolute;inset:-10px -4px}
+  /* not the tag buttons inside a row: their invisible area lay over the coin's name, and a tap on the name opened the pattern instead of the row (see chipHit) */
+  /* row cards: one grid, the labelled values in even columns under a hairline */
+  .mnav :is(#resT,#erT,#mvT) :is(tr.row,tr.mvr){display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:12px 0;padding:16px 14px;align-items:start}
+  .mnav #ptT tr.row{display:grid;grid-template-columns:auto repeat(2,minmax(0,1fr));gap:12px 0;padding:16px 14px;align-items:start}
+  .mnav :is(#resT,#erT,#mvT,#ptT) td[data-l]{order:2;border-top:1px solid var(--line);padding:10px 10px 0 0;min-width:0;overflow-wrap:anywhere}
+  .mnav :is(#resT,#erT,#mvT,#ptT) td[data-l]::before{margin-bottom:2px}
+  .mnav #resT tr.row :is(td.coin,td.why),.mnav #erT :is(td.pn,td.erg),.mnav #mvT td.mvw,.mnav #ptT :is(td.ptc,td[data-l="Now"],td[data-l="Divergence"]){grid-column:1/-1}
+  .mnav #resT tr.row td.why{order:1}
+  .mnav :is(#erT,#mvT) :is(tr.row,tr.mvr){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mnav #erT td[data-l="Not checked"],.mnav #mvT td[data-l="In 7d range"]{grid-column:1/-1}
+  .mnav #erT td.erg,.mnav #mvT td.mvw{order:3}
+  .mnav #mvT tr.mvr{position:relative}
+  .mnav #mvT tr.mvr td:first-child{position:absolute;top:16px;left:14px}      /* the rank sits left of the coin */
+  .mnav #mvT td.mvc{grid-column:1/-1;padding-left:36px}
+  .mnav #ptT tr.row td:nth-child(2){padding-right:10px}                        /* the timeframe, left of the pattern's name */
+  .mnav #ptT td.pn{grid-column:2/-1}
+  .mnav #ptT td[data-l="State"]{grid-column:1/3}
+  .mnav #ptT td[data-l="Touches"]{order:1}   /* State and Touches share a line; Now and Divergence get the full width */
+  .mnav #ptT td[data-l="State"]{order:1}
+  .mnav #ptT td:is([data-l="Now"],[data-l="Divergence"]){order:2}
+  .mnav :is(#resT,#ptT) tr.det td{padding:12px 8px}
+  /* chart header: name and TradingView buttons / the two switches / as-of and Refresh */
+  .mnav .chead{gap:4px 8px}
+  .mnav .chead .cname{display:contents}
+  .mnav .chead .cname b{font-size:17px}
+  .mnav .chead:has(.vsw)::before,.mnav .chead:has(.vsw)::after{content:"";flex-basis:100%}
+  .mnav .chead::before{order:1}
+  .mnav .chead :is(.tfsw,.vsw){order:2}
+  .mnav .chead::after{order:3}
+  .mnav .chead :is(.asof,.gbtn){order:4}
+  .mnav .chead .asof{margin:0 auto 0 0;font-size:13px}
+  .mnav .chead .gbtn{padding-inline:10px}
+  .mnav .chead .tvc{gap:4px;margin-left:auto}
+  .mnav .chead .tvc .tvb{min-width:40px;padding:0 8px}
+  .mnav .chead .tvc .tvcopy{min-width:56px}
+  .mnav .chead .tfsw button{min-width:40px;padding:0 8px}
+  .mnav .chead .vsw button{padding:0 9px;font-size:13px}
+  .mnav .lwbar .gbtn,.mnav .lwbar .vsw button{padding:0 9px;font-size:13px}
+  .mnav .cbox.narrow:not(.failed){aspect-ratio:auto;height:500px}   /* room for the candles and the level names under the taller controls */
+  /* the chart's name tag gets its own strip above the price pane: on a 320px phone it reached over the level names */
+  .mnav .narrow .lwc{margin-top:26px}
+  .mnav .narrow .lwtag{top:-26px;left:0;padding-left:0;background:none}
+  .mnav .learn-grid{grid-template-columns:minmax(0,1fr)}             /* the 300px card minimum overflowed a 320px phone */
+
+  /* ── declutter: the coin, its numbers and the chart stay; the explanations wait behind one Details button per page and one in the opened row.
+        .dopen is set on the page, or on the table body of an opened row, by the button. A line that carries a warning is never hidden. ── */
+  .mnav .dtog{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;flex:none;min-height:40px;padding:0 14px;background:none;border:1px solid var(--line);border-radius:8px;color:var(--tx2);font-size:14px}
+  .mnav .dtog::after{content:"\25BE";color:var(--tx3)}
+  .mnav .dtog[aria-expanded="true"]{color:var(--tx);border-color:var(--acc)}
+  .mnav .dtog[aria-expanded="true"]::after{content:"\25B4"}
+  .mnav .page:not(.dopen) :is(.sig-hdr > div > .sig-sub,p.note,.brule,.pick .why,#resT td.why .sub,#erT .erg:not([data-l="Setup"]) .sub,.mv-note,#pg-tags .dash-sec > .prose,
+    :is(#scan-audit,#er-audit,#mv-audit,#cal-audit):not(.warn,:has(.warn,b))){display:none}
+  .mnav #pg-early:not(.dopen) #erT td.erg:not([data-l="Setup"]){grid-column:auto}      /* Squeeze and Base: the two scores side by side */
+  .mnav tbody:not(.dopen) .detw :is(.vline,.chips,.plain,.alone,.how,.sec,.four,.three,details.words){display:none}
+  .mnav tbody:not(.dopen) .verdict{padding:0;border:0;background:none}      /* only the 15m line is left in it */
+  /* a Scan row's tags: one line of whole chips; fitTags() folds the ones that do not fit into the "+N" (the opened row's Details lists them all) */
+  .mnav #resT td.coin .sub{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+  .mnav #resT td.coin .sub .tag{flex:none;margin:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+  .mnav #resT td.coin .sub .tcut{display:none}
+
+  /* ── the opened row: one accent-bordered card, and its own header that stays under the top bar until the detail ends ── */
+  .mnav .tw:has(#resT,#ptT){overflow:visible}      /* a scrolling wrapper would hold the sticky header; these two tables are stacked cards, never wider than the page */
+  .mnav :is(#resT,#ptT) tr.row[aria-expanded="true"]{border:2px solid var(--acc);border-bottom:0;border-radius:12px 12px 0 0;background:rgba(143,180,232,.08)}
+  .mnav :is(#resT,#ptT) tr.det{border:2px solid var(--acc);border-top:0;border-radius:0 0 12px 12px;box-shadow:0 14px 30px -8px rgba(143,180,232,.35)}
+  .mnav :is(#resT,#ptT) tr.det td{border-radius:0 0 10px 10px}
+  .mnav .ohead{display:flex;align-items:center;gap:8px;position:sticky;top:66px;z-index:5;margin:-12px -8px 0;padding:6px 8px;background:#1B2A44;border-block:1px solid var(--acc);box-shadow:0 8px 14px rgba(0,0,0,.4)}
+  .mnav .oname{flex:1 1 0;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-height:40px;padding:0;background:none;border:0;color:var(--tx);font-size:14px;text-align:left}
+  .mnav .oname b{font-size:17px;font-weight:600}
+  .mnav .oname .tf{margin-left:0}
+  .mnav .oname .ans{padding:2px 8px}
+  .mnav .ohead .dtog{padding:0 8px;gap:4px}
+  .mnav .detw > .ohead{order:-2}
+  .mnav .detw > .chartbig{order:-1}      /* the chart and its levels come straight after the header; the 15m line and the explanations follow */
+
+  /* ── floating glass tab bar. Four pages and More; More opens the other four as a sheet above the tabs. ── */
+  .mnav .topbar{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--sf)}   /* a backdrop-filter would make the bar the containing block of the fixed nav */
+  .mnav .nav{position:fixed;z-index:30;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;padding:5px;overflow:visible;
+    background:rgba(28,38,58,.55);-webkit-backdrop-filter:blur(22px) saturate(170%);backdrop-filter:blur(22px) saturate(170%);
+    border:1px solid rgba(255,255,255,.14);border-radius:29px;box-shadow:0 12px 32px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.16)}
+  .mnav .nav-btn,.mnav .mnav-tog{display:block;min-height:46px;padding:0;border:0;border-radius:23px;background:none;color:var(--tx);font-size:13px;white-space:nowrap}
+  .mnav .nav-btn.active,.mnav .mnav-tog.active{background:rgba(143,180,232,.22);color:#fff;font-weight:600;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+  .mnav .mnav-tog::before{content:"More"}
+  .mnav .nav-btn:nth-child(n+5){display:none;order:-1;grid-column:1/-1;padding:0 18px;text-align:left;font-size:16px}
+  .mnav-open .nav-btn:nth-child(n+5){display:block}
+  .mnav-open .nav-btn:nth-child(8){margin-bottom:5px}
+}
+/* the smallest phones: the bar's full name fits beside the Scan button */
+@media (max-width:340px){
+  .mnav .t-logo{font-size:14px;letter-spacing:0;padding-left:4px}
+  .mnav .t-right .rbtn{padding:0 10px}
+}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
-<body>
+<body class="mnav">
 <div class="shell">
 
 <header class="topbar">
@@ -5713,6 +5832,7 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
     <button class="nav-btn" data-pg="news">News</button>
     <button class="nav-btn" data-pg="tags">Tags</button>
     <button class="nav-btn" data-pg="learn">Method</button>
+    <button class="mnav-tog" id="mnavTog" type="button" aria-label="More pages" aria-expanded="false"></button>
   </nav>
   <div class="t-right">
     <div class="sdot" id="sdot"></div>
@@ -5725,6 +5845,7 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
   <section class="brief">
     <h1 id="briefH"></h1>
     <div class="state" id="briefState"></div>
+    <button class="dtog" type="button" aria-expanded="false">Details</button>
     <div class="picks" id="briefPicks" style="display:none">
       <span class="lbl" id="briefLbl"></span>
       <div class="picks" id="picks"></div>
@@ -5834,7 +5955,8 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
 <div id="pg-early" class="page">
   <div class="sig-hdr">
     <div><div class="sig-ttl">Early &mdash; coins that may be loading up before a move</div>
-    <div class="sig-sub">Context only, not entry signals. Filled by Run Scan, highest score first. Longs only. A coin needs __EARLY_CUT__ points and clues from at least two groups; coins already up more than __EARLY_7D__% in 7 days are left out.</div></div>
+    <div class="sig-sub">Context only, not entry signals. Filled by Run Scan, highest score first. Longs only. A coin needs __EARLY_CUT__ points and clues from at least two groups; coins already up more than __EARLY_7D__% in 7 days are left out.</div>
+    <button class="dtog" type="button" aria-expanded="false">Details</button></div>
     <div class="sig-sub" id="erWhen"></div>
   </div>
   <div id="er-audit" class="audit"></div>
@@ -5859,7 +5981,8 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
 <div id="pg-movers" class="page">
   <div class="sig-hdr">
     <div><div class="sig-ttl">Movers &mdash; daily watchlist</div>
-    <div class="sig-sub" id="mv-sub">Unusual volume, unusual range, or a big day &mdash; measured on completed daily bars. Crypto perps only. Uses the volume floor, speed and max pairs from Scan settings on the Scan page.</div></div>
+    <div class="sig-sub" id="mv-sub">Unusual volume, unusual range, or a big day &mdash; measured on completed daily bars. Crypto perps only. Uses the volume floor, speed and max pairs from Scan settings on the Scan page.</div>
+    <button class="dtog" type="button" aria-expanded="false">Details</button></div>
   </div>
   <div class="wbar">
     <select id="mvExchange"><option value="okx">OKX</option><option value="binance">Binance</option><option value="bybit">Bybit</option></select>
@@ -5899,7 +6022,8 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
 <div id="pg-patterns" class="page">
   <div class="sig-hdr">
     <div><div class="sig-ttl">Patterns &mdash; chart setups in the last scan</div>
-    <div class="sig-sub">Context only, not entry signals. Ordered by what happened most recently. In the backtest the short setups beat random shorts on 1H but not on 4H, on about 60 days of 1H history: a lead, not a rule. See Tags for what each pattern looks like.</div></div>
+    <div class="sig-sub">Context only, not entry signals. Ordered by what happened most recently. In the backtest the short setups beat random shorts on 1H but not on 4H, on about 60 days of 1H history: a lead, not a rule. See Tags for what each pattern looks like.</div>
+    <button class="dtog" type="button" aria-expanded="false">Details</button></div>
     <div class="sig-sub" id="ptWhen"></div>
   </div>
   <div class="sig-filters">
@@ -5932,7 +6056,8 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
 <div id="pg-calendar" class="page">
   <div class="sig-hdr">
     <div><div class="sig-ttl">Calendar &mdash; scheduled market movers</div>
-    <div class="sig-sub">US inflation, jobs, Fed and growth prints, plus the BoJ, ECB and BoE rate decisions. Everything else on the schedule is hidden unless you switch to All high-impact. Times are Philippine time (PHT); hover a chip for UTC.</div></div>
+    <div class="sig-sub">US inflation, jobs, Fed and growth prints, plus the BoJ, ECB and BoE rate decisions. Everything else on the schedule is hidden unless you switch to All high-impact. Times are Philippine time (PHT); hover a chip for UTC.</div>
+    <button class="dtog" type="button" aria-expanded="false">Details</button></div>
   </div>
   <div class="cal-next" id="cal-next"><span class="cal-next-meta">Loading calendar...</span></div>
   <div class="wbar">
@@ -5979,6 +6104,7 @@ a.news-src:hover{color:var(--acc);text-decoration:underline}
 <div id="pg-tags" class="page">
   <div class="dash-sec">
     <div class="dash-sec-ttl">What every tag means</div>
+    <button class="dtog" type="button" aria-expanded="false">Details</button>
     <div class="prose">
       Each tag as it appears on the Scan page, with the same wording as its hover text. A row shows
       two of its tags and +N; open the row for all of them, each with the first sentence of its meaning, and for
@@ -6277,12 +6403,75 @@ function auditLine(m){
   return txt;
 }
 
+/* phones: More opens the last four pages as a sheet above the tab bar; any other click (a page, outside) or Esc closes it */
+function mnavOpen(on){
+  document.body.classList.toggle('mnav-open', on);
+  document.getElementById('mnavTog').setAttribute('aria-expanded', on);
+}
+document.addEventListener('click', function(e){
+  mnavOpen(!!e.target.closest('#mnavTog') && !document.body.classList.contains('mnav-open'));
+}, true);      /* capture: some controls stop their clicks from bubbling */
+document.addEventListener('keydown', function(e){ if(e.key === 'Escape') mnavOpen(false); });
+/* phones: a Details button shows the explanations of its page, or of the opened Scan row when it sits in one. The row is redrawn, so its state is kept here. */
+var rowDxOn = false;
+function rowDx(on){ rowDxOn = on; document.getElementById('resB').classList.toggle('dopen', on); }
+document.addEventListener('click', function(e){
+  var b = e.target.closest('.dtog'); if(!b) return;
+  if(b.closest('tbody')) rowDx(!rowDxOn);
+  b.setAttribute('aria-expanded', b.closest('tbody') ? rowDxOn : b.closest('.page').classList.toggle('dopen'));
+});
+/* phones: the opened row's own header, the first thing in its detail. Tapping the name closes the row; `dx` adds the Details button. */
+function openHead(name, dx){
+  return '<div class="ohead"><button type="button" class="oname" aria-expanded="true" title="Close">' + name + '</button>' +
+    (dx ? '<button class="dtog" type="button" aria-expanded="' + rowDxOn + '">Details</button>' : '') + '</div>';
+}
+/* The row a click in a table body toggles: the row itself, or the one whose opened header was tapped. */
+function tapRow(e){ var o = e.target.closest('.oname'); return o ? o.closest('tr').previousElementSibling : e.target.closest('tr.row'); }
+/* phones: the browser hands a touch that lands near a button to that button, so a tap on a coin's name opened the pattern chip under it.
+   The tag button under a click, only when the finger itself was on it (4px of slack); a mouse or keyboard click always counts. */
+var tapAt = null;
+document.addEventListener('touchend', function(e){ var t = e.changedTouches[0]; tapAt = [t.clientX, t.clientY, e.timeStamp]; }, true);
+function chipHit(e, sel){
+  var c = e.target.closest(sel); if(!c || !tapAt || e.timeStamp - tapAt[2] > 500) return c;
+  var b = c.getBoundingClientRect(), x = tapAt[0], y = tapAt[1];
+  return x > b.left - 4 && x < b.right + 4 && y > b.top - 4 && y < b.bottom + 4 ? c : null;
+}
+/* phones: the opened row's header lands just under the top bar with the chart below it; a row closed from further down comes back into view.
+   Says whether it did the scrolling. */
+function showOpen(row){
+  if(!row || !matchMedia('(max-width:640px)').matches) return false;
+  var open = row.getAttribute('aria-expanded') === 'true' && row.nextElementSibling;
+  (open || row).scrollIntoView({block: open ? 'start' : 'nearest'});
+  return true;
+}
+
+/* phones: a Scan row shows the tags that fit on one line, whole; the rest are counted into its "+N".
+   shortcut: fitted when the table is drawn or the page shown, not on rotate or resize; the next redraw refits. */
+function fitTags(){
+  if(!matchMedia('(max-width:640px)').matches) return;
+  document.querySelectorAll('#resB td.coin .sub').forEach(function(s){
+    var c = s.querySelectorAll('.tag:not(.tcut)'), m = s.lastElementChild, i = c.length;
+    if(!m || !c[0].offsetParent) return;      /* no tags, or the page is not shown: nothing to measure */
+    if(/^\+\d+$/.test(m.textContent)) i--; else m = null;
+    while(i > 1 && s.lastElementChild.offsetTop > c[0].offsetTop){
+      if(!m){ m = document.createElement('span'); m.className = 'tag'; s.appendChild(m); }
+      c[--i].classList.add('tcut');
+      m.textContent = '+' + ((parseInt(m.textContent, 10) || 0) + (/^\+\d+$/.test(c[i].textContent) ? parseInt(c[i].textContent, 10) : 1));      /* a folded "+2 patterns" counts as 2 */
+    }
+  });
+}
+if(document.fonts && document.fonts.ready) document.fonts.ready.then(fitTags);      /* the web font is wider than the fallback */
+
 var curPg = 'scan';
 function showPg(name){
   curPg = name;
   document.querySelectorAll('.page').forEach(function(p){ p.classList.remove('active'); });
   document.getElementById('pg-' + name).classList.add('active');
-  document.querySelectorAll('.nav-btn').forEach(function(b){ b.classList.toggle('active', b.dataset.pg === name); });
+  document.querySelectorAll('.nav-btn').forEach(function(b, i){
+    b.classList.toggle('active', b.dataset.pg === name);
+    if(b.dataset.pg === name) document.getElementById('mnavTog').classList.toggle('active', i > 3);      /* phones: More is lit for the pages in its sheet */
+  });
+  if(name === 'scan') fitTags();
   if(name === 'early') loadEarly();
   if(name === 'movers') loadMovers();
   if(name === 'patterns') loadPatterns();
@@ -7388,8 +7577,8 @@ function drawLive(box, d, png, frozen, views){
   });
 
   var style = {entry: [acc, 0], stop: [dn, 2], target: [mut, 1], up: [up, 1], down: [dn, 1], 'break': [acc, 1]};
-  d.levels.forEach(function(l){
-    candles.createPriceLine({price: l[2], title: l[1], color: style[l[0]][0], lineStyle: style[l[0]][1], lineWidth: 1, axisLabelVisible: true});
+  var lines = d.levels.map(function(l){
+    return candles.createPriceLine({price: l[2], title: l[1], color: style[l[0]][0], lineStyle: style[l[0]][1], lineWidth: 1, axisLabelVisible: true});
   });
   if(d.leg) draw(0, [d.leg, [n + 7, d.leg[1]]], mut, 2, 1).applyOptions({title: d.divs[0].side === 'bullish' ? 'leg low' : 'leg high', lastValueVisible: true});
 
@@ -7415,7 +7604,7 @@ function drawLive(box, d, png, frozen, views){
     .sort(function(x, y){ return x[0] - y[0]; })
     .map(function(c){ return {time: T(c[0]), position: 'inBar', shape: 'circle', size: 0.5, color: c[1] > 0 ? up : dn}; }));
   L.createSeriesMarkers(candles, [{time: T(d.end), position: d.divs.length && d.divs[0].side === 'bullish' ? 'aboveBar' : 'belowBar',
-    shape: 'square', size: 0.5, color: acc, text: !views ? 'Signal' : narrow ? '' : 'Captured'}]);
+    shape: 'square', size: 0.5, color: acc, text: narrow ? '' : views ? 'Captured' : 'Signal'}]);      /* on a phone the word sat under the level names */
 
   chart.panes()[0].setStretchFactor(3);
   chart.panes()[1].setStretchFactor(1.3);
@@ -7424,6 +7613,23 @@ function drawLive(box, d, png, frozen, views){
   var room = Math.max(8, (n - d.from) * (narrow ? 0.25 : 0.06));      /* the level names sit on the right edge: keep the last candles clear of them */
   var reset = function(){ auto(); chart.timeScale().setVisibleLogicalRange({from: d.from - 0.5, to: n + room}); };
   reset();
+  if(narrow){
+    /* a phone's pane is short and price can be far from the levels: one at the pane's edge had its name cut in half, so there it is not drawn at all.
+       shortcut: checked on zoom, scroll, resize and the buttons, not while the price axis itself is dragged; Fit / Reset puts it right. */
+    var clip = function(){
+      if(!box.isConnected || !el.isConnected) return;
+      var h = chart.panes()[0].getHeight();
+      lines.forEach(function(pl){
+        var y = candles.priceToCoordinate(pl.options().price), on = y != null && y > 12 && y < h - 12;
+        if(pl.options().lineVisible !== on) pl.applyOptions({lineVisible: on, axisLabelVisible: on});
+      });
+    };
+    var clipSoon = function(){ setTimeout(clip, 60); };      /* after the library has drawn the new scale */
+    chart.timeScale().subscribeVisibleLogicalRangeChange(clipSoon);
+    chart.timeScale().subscribeSizeChange(clipSoon);
+    box.querySelector('.lwbar').addEventListener('click', clipSoon);
+    clipSoon();
+  }
 
   var say = function(i){
     var b = bars[i], cell = function(k, v){ return '<span>' + k + ' <b>' + v + '</b></span>'; };
@@ -7661,7 +7867,7 @@ function ansWord(own, s){ return own.verdict === 'enter' && (own.early || s.form
 function watchDetail(r){
   var q = r.pattern, p = ptFor(r, q.tf).filter(function(x){ return x.kind === q.kind && x.captured === q.captured && x.side === r.side && x.state === q.state; })[0];
   var capn = calEsc(r.base + ' ' + tfLabel(q.tf) + ' ' + q.name + ', ' + q.state);
-  return '<tr class="det"><td colspan="10"><div class="detw">' + verdictStrip(r) + bothSides(r) +
+  return '<tr class="det"><td colspan="10"><div class="detw">' + openHead('<b>' + r.base + '</b>' + sideHtml(r) + ansPill(r), true) + verdictStrip(r) + bothSides(r) +
     (p ? '<div class="chartbig"><div class="chead">' + chartName(r, q.tf) + tvCtl(r, scanMeta.exchange) + '</div><div class="cbox' + (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '" id="wtBox" data-src="' + calEsc(ptData(p)) +
          '">' + chartLoading(r) + '<template>' + ptPng(p, capn) + '</template></div></div>'
        : '<p class="cload">Chart unavailable until the patterns load. Open the Patterns tab.</p>') +
@@ -7676,7 +7882,7 @@ function loadWatchChart(){
 function detailRow(r){
   if(isWatch(r)) return watchDetail(r);
   var tf = shownTf(r), s = r.signals[tf], ptf = primaryTf(r), own = (r.verdicts || {})[tf];
-  return '<tr class="det"><td colspan="10"><div class="detw">' + verdictStrip(r) +
+  return '<tr class="det"><td colspan="10"><div class="detw">' + openHead('<b>' + r.base + '</b>' + sideHtml(r) + ansPill(r), true) + verdictStrip(r) +
     (r.tfs.length > 1 ? plain('Both ' + r.tfs.map(tfLabel).join(' and ') + ' show the same ' + r.side + ' divergence. The answer above comes from ' +
                               tfLabel(ptf) + ', the better of the two; the ' + r.tfs.map(tfLabel).join(' | ') + ' switch on the chart shows each one\'s chart, levels and score.') : '') +
     bothSides(r) +
@@ -7737,6 +7943,7 @@ function renderAll(results){
   if(!h) h = '<tr><td class="none" colspan="10">' + (!results.length ? 'No divergences found.'
     : af === 'all' || no ? 'No setup passes or is waiting right now.' : 'No setup matches this filter.') + '</td></tr>';
   document.getElementById('resB').innerHTML = h;
+  fitTags();
   tvPaint();
   document.getElementById('resWrap').style.display = '';
   var f = document.getElementById('fold');
@@ -7755,11 +7962,12 @@ function toggleRow(t){
   openKey = openKey === k ? null : k;
   openTf = null;                       /* a row opens on the timeframe that supplies its answer */
   openView = 'now';                    /* ...and on the chart as it is now */
+  rowDx(false);                        /* ...with its explanations folded (phones) */
   renderAll(pendR);
-  if(rowEl(k)) rowEl(k).focus({preventScroll:true});
+  if(rowEl(k)){ rowEl(k).focus({preventScroll:true}); showOpen(rowEl(k)); }
 }
 document.getElementById('resB').addEventListener('click', function(e){
-  var chip = e.target.closest('.pchip');
+  var chip = chipHit(e, '.pchip');
   if(chip){ openPattern(+chip.dataset.pid); return; }      /* the row itself stays as it is */
   var view = e.target.closest('.vsw button');
   if(view){                            /* At the signal | Now */
@@ -7777,7 +7985,8 @@ document.getElementById('resB').addEventListener('click', function(e){
     if(again) again.focus({preventScroll:true});
     return;
   }
-  var t = e.target.closest('tr.row'); if(t) toggleRow(t);
+  if(e.target.closest('.dtog')) return;      /* the page's own listener folds the explanations */
+  var t = tapRow(e); if(t) toggleRow(t);
 });
 document.getElementById('resB').addEventListener('keydown', function(e){
   if(e.target.matches('tr.row') && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); toggleRow(e.target); }
@@ -7799,7 +8008,7 @@ function briefState(){
       : '<span>Next USD print ' + em(t + (h > 0 ? ' in ' + calUntil(h * 3600000) : ' printed ' + calUntil(-h * 3600000) + ' ago')) + '</span>');
   } else if(m.blocker === null) a.push('<span>Next USD print ' + em('none on the calendar') + '</span>');
   if(m.macro && m.macro.ts_ms > now) a.push('<span title="Context only, it never blocks an entry.">Also due ' + em(calEsc(m.macro.title) + ' in ' + calUntil(m.macro.ts_ms - now)) + '</span>');
-  a.push('<span>Rule: ' + em('4H + daily trend') + ' picks the side \u00b7 ' + em('1H divergence') + ' is the setup \u00b7 B holds above the last 1H leg \u00b7 ' + em('15m MACD') + ' says enter now</span>');
+  a.push('<span class="brule">Rule: ' + em('4H + daily trend') + ' picks the side \u00b7 ' + em('1H divergence') + ' is the setup \u00b7 B holds above the last 1H leg \u00b7 ' + em('15m MACD') + ' says enter now</span>');
   document.getElementById('briefState').innerHTML = '<p class="bline">' + a.join('') + '</p>';
 }
 function renderBrief(){
@@ -7837,10 +8046,11 @@ function openScanRow(k){
   var r = pendR.filter(function(x){ return rowKey(x) === k; })[0]; if(!r) return;
   showPg('scan');
   openKey = k; openTf = null; openView = 'now';
+  rowDx(false);
   if(!matches(r, af)) setTab('all');
   if(verdict(r) === 'skip') showNo = true;
   renderAll(pendR);
-  var el = rowEl(k); if(el) el.scrollIntoView({block:'start'});
+  var el = rowEl(k); if(el && !showOpen(el)) el.scrollIntoView({block:'start'});
 }
 
 /* The verdict is only as fresh as the scan. Past one closed 1H bar it is dimmed. */
@@ -8050,7 +8260,7 @@ function openPattern(id){
   document.querySelectorAll('.sig-ftab[data-pf]').forEach(function(b){ b.classList.toggle('active', b.dataset.pf === 'all'); });
   renderPatterns();
   var el = document.querySelector('#ptB tr.row[data-id="' + id + '"]');
-  if(el && el.scrollIntoView) el.scrollIntoView({block:'start'});
+  if(el && el.scrollIntoView && !showOpen(el)) el.scrollIntoView({block:'start'});
 }
 /* Only the name carries colour: up for bullish, down for bearish, none for a triangle that has not broken. */
 function ptRow(r){
@@ -8076,7 +8286,9 @@ function ptPng(r, cap){
 }
 /* The divergence rows' viewer with the chart only. */
 function ptDetail(r){
-  return '<tr class="det"><td colspan="7"><div class="detw"><div class="chartbig"><div class="chead">' + chartName(r, r.tf) + tvCtl(r) + '</div><div class="cbox' +
+  var c = r.side === 'bullish' ? 'up' : r.side === 'bearish' ? 'dn' : 'lo';
+  return '<tr class="det"><td colspan="7"><div class="detw">' + openHead('<b>' + calEsc(ptBase(r)) + '</b><span class="tf on">' + calEsc(tfLabel(r.tf)) +
+    '</span><span class="' + c + '">' + calEsc(r.name) + '</span><span class="lo">' + calEsc(r.state) + '</span>') + '<div class="chartbig"><div class="chead">' + chartName(r, r.tf) + tvCtl(r) + '</div><div class="cbox' +
     (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '" id="ptBox">' + chartLoading(r) + '</div></div></div></td></tr>';
 }
 function renderPatterns(){
@@ -8130,12 +8342,12 @@ function ptToggle(t){
   _popen = _popen === id ? null : id;
   renderPatterns();
   var el = document.querySelector('#ptB tr.row[data-id="' + id + '"]');
-  if(el) el.focus({preventScroll:true});
+  if(el){ el.focus({preventScroll:true}); showOpen(el); }
 }
 document.getElementById('ptB').addEventListener('click', function(e){
-  var d = e.target.closest('.pdiv');
+  var d = chipHit(e, '.pdiv');
   if(d){ openScanRow(d.dataset.k); return; }           /* the pattern's own row stays as it is */
-  var t = e.target.closest('tr.row'); if(t) ptToggle(t);
+  var t = tapRow(e); if(t) ptToggle(t);
 });
 document.getElementById('ptB').addEventListener('keydown', function(e){
   if(e.target.matches('tr.row') && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); ptToggle(e.target); }

@@ -1905,6 +1905,14 @@ class PageLogic(unittest.TestCase):
              "            name:'Bull flag', n_touches:4, captured:9000, now:{bars:6}}];"
              " return %s; })()")
 
+    def test_a_touch_near_a_tag_button_is_not_a_tap_on_it(self):
+        # the browser hands a touch on the coin's name to the pattern chip under it; only a finger on the chip itself counts
+        h = self.js_value("(function(){ var chip = {getBoundingClientRect: function(){ return {left: 27, top: 309, right: 198, bottom: 334}; }};"
+                          " function hit(x, y, late){ tapAt = [x, y, 1000]; return chipHit({target: {closest: function(){ return chip; }}, timeStamp: late || 1010}, '.pchip') === chip; }"
+                          " var r = [hit(50, 292), hit(50, 301), hit(50, 320), hit(50, 306), hit(50, 292, 5000)]; tapAt = null;"
+                          " r.push(chipHit({target: {closest: function(){ return chip; }}, timeStamp: 1}, '.pchip') === chip); return r; })()")
+        self.assertEqual(h, [False, False, True, True, True, True])   # name, name's foot, chip, 3px above it, a later mouse click, no touch at all
+
     def test_scan_row_shows_its_coins_first_pattern_and_the_count(self):
         h = self.js_value(self.LINKS % "[patChips(pendR[0]), patChips(pendR[1]), patChips({pair:'ZZZ/USDT:USDT', exchange:'binance'})]")
         for chip in h[:2]:                                   # both sides of the coin carry it

@@ -5355,7 +5355,10 @@ tr.det td{background:var(--sf);padding:18px 16px}
 .tfsw button,.vsw button{background:none;border:0;border-radius:6px;padding:5px 14px;color:var(--tx2);font-size:14px}
 .tfsw button[aria-pressed="true"]{background:var(--sf2);color:var(--tx);font-weight:600}
 .vsw button[aria-pressed="true"]{background:var(--sf2);color:var(--tx);font-weight:600}
-.tfsw .mark{font-size:12px;font-weight:400;color:var(--tx3);margin-left:8px}
+/* the 4H | 1H switch stands where the chart header's timeframe badge would; the pressed tab wears the badge's colours */
+.chead .tfsw{align-self:center;background:var(--sf)}
+.chead .tfsw button{min-width:44px;padding:5px 12px}
+.chead .tfsw button[aria-pressed="true"]{background:var(--tf);color:var(--acc-ink);font-weight:700}
 /* the answer strip is a neutral card: only the pill carries colour */
 .verdict{display:flex;flex-direction:column;gap:10px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
 .vline{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px}
@@ -7246,14 +7249,17 @@ function chartSrc(r, tf, view, v, narrow){
 }
 function chartLoading(r){ return '<p class="cload" role="status">Fetching candles from ' + calEsc((r.exchange || 'the exchange').toUpperCase()) + '&hellip;</p>'; }
 var SIGNAL_VIEW_SAY = 'This is the chart as it stood when the signal bar closed: nothing after it is drawn. Switch to Now to see what price has done since.';
-function chartBlock(r, tf){
+function chartBlock(r, tf, note){
   var s = r.signals[tf], up = r.side === 'bullish';
-  return '<div class="chartbig"><div class="chead">' + chartName(r, tf) + '<div class="vsw" role="group" aria-label="Chart shown">' +
+  /* a row with two timeframes gets the switch in place of the badge: it is in view whenever the chart is */
+  return '<div class="chartbig"><div class="chead">' + (r.tfs.length > 1 ? '<span class="cname"><b>' + calEsc(ptBase(r)) + '</b>' + tfSwitch(r, tf) + '</span>' : chartName(r, tf)) +
+      '<div class="vsw" role="group" aria-label="Chart shown">' +
       [['signal', 'At the signal'], ['now', 'Now']].map(function(v){
         return '<button type="button" data-view="' + v[0] + '" aria-pressed="' + (openView === v[0]) + '">' + v[1] + '</button>'; }).join('') + '</div>' +
       tvCtl(r, scanMeta.exchange) +
       '<span class="asof" id="chAsOf" role="status"></span>' +
       (openView === 'now' ? '<button type="button" class="gbtn" onclick="loadChart(true)">Refresh</button>' : '') + '</div>' +
+    (note || '') +       /* under the header, so the switch does not move from under the finger when the note comes and goes */
     /* A phone gets the narrow render, readable at its width; chosen when the row opens */
     '<div class="cbox' + (matchMedia('(max-width:640px)').matches ? ' narrow' : '') + '" id="chBox" data-chart-tf="' + tf + '">' + chartLoading(r) + '</div>' +
     '<div id="chSay">' + (openView === 'signal' ? plain(SIGNAL_VIEW_SAY) : '') + '</div>' +
@@ -7647,7 +7653,7 @@ function tfSwitch(r, tf){
   if(r.tfs.length < 2) return '';
   return '<div class="tfsw" role="group" aria-label="Timeframe shown">' + r.tfs.map(function(t){
     return '<button type="button" data-tf="' + t + '" aria-pressed="' + (t === tf) + '">' + tfLabel(t) +
-      (t === primaryTf(r) ? '<span class="mark">gives the answer</span>' : '') + '</button>'; }).join('') + '</div>';
+      (t === primaryTf(r) ? '<span class="sr">, gives the answer</span>' : '') + '</button>'; }).join('') + '</div>';
 }
 /* One timeframe's own answer in the Scan tab's words. */
 function ansWord(own, s){ return own.verdict === 'enter' && (own.early || s.forming) ? 'Yes (early)' : ANS[own.verdict]; }
@@ -7670,13 +7676,12 @@ function loadWatchChart(){
 function detailRow(r){
   if(isWatch(r)) return watchDetail(r);
   var tf = shownTf(r), s = r.signals[tf], ptf = primaryTf(r), own = (r.verdicts || {})[tf];
-  return '<tr class="det"><td colspan="10"><div class="detw">' + tfSwitch(r, tf) + verdictStrip(r) +
+  return '<tr class="det"><td colspan="10"><div class="detw">' + verdictStrip(r) +
     (r.tfs.length > 1 ? plain('Both ' + r.tfs.map(tfLabel).join(' and ') + ' show the same ' + r.side + ' divergence. The answer above comes from ' +
-                              tfLabel(ptf) + ', the better of the two; the switch shows each one\'s chart, levels and score.') : '') +
+                              tfLabel(ptf) + ', the better of the two; the ' + r.tfs.map(tfLabel).join(' | ') + ' switch on the chart shows each one\'s chart, levels and score.') : '') +
     bothSides(r) +
-    (tf !== ptf && own ? '<p class="alone">On ' + tfLabel(tf) + ' alone this would be: <b>' + ansWord(own, s) +
-                         '</b>. ' + unprefixed(reasonOf(own)) + '</p>' : '') +
-    chartBlock(r, tf) + contextCards(r, tf) +
+    chartBlock(r, tf, tf !== ptf && own ? '<p class="alone">On ' + tfLabel(tf) + ' alone this would be: <b>' + ansWord(own, s) +
+                                          '</b>. ' + unprefixed(reasonOf(own)) + '</p>' : '') + contextCards(r, tf) +
     '<div class="sec"><b>The pattern</b><span>what the screener found on ' + tfLabel(tf) + ' and how it scored it</span></div>' +
     '<div class="three">' + setupCard(r, s, tf) + scoreCard(s, tf) + tagsCard(r) + '</div>' + words(r.side === 'bullish') +
     '</div></td></tr>';

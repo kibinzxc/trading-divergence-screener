@@ -2073,7 +2073,8 @@ class OpenedRow(PageLogic):
         got = self.js_value("(openTf = null, [BOTH.primary_tf, shownTf(BOTH), detailRow(BOTH), detailRow(ONE), detailRow(FOUR)])")
         self.assertEqual(got[:2], ["1h", "1h"])
         self.assertEqual(re.findall(r'data-tf="(\w+)" aria-pressed="(\w+)"', got[2]), [("4h", "false"), ("1h", "true")])
-        self.assertRegex(got[2], r'data-tf="1h" aria-pressed="true">1H<span class="mark">gives the answer')
+        self.assertRegex(got[2], r'data-tf="1h" aria-pressed="true">1H<span class="sr">, gives the answer')
+        self.assertIn("the 4H | 1H switch on the chart", re.sub(r"<[^>]+>", "", got[2]))
         self.assertIn('data-chart-tf="1h"', got[2])
         self.assertNotIn("alone this would be", got[2])
         self.assertIn("Both 4H and 1H show the same bullish divergence", re.sub(r"<[^>]+>", "", got[2]))
@@ -2090,6 +2091,27 @@ class OpenedRow(PageLogic):
         self.assertRegex(re.sub(r"<[^>]+>", "", b), r"On 4H alone this would be: No\. Price already hit the stop")
         self.assertEqual(re.findall(r'data-tf="(\w+)" aria-pressed="true"', b), ["4h"])
         self.assertEqual(self.js_value("(openTf = '4h', shownTf(ONE))"), "1h")     # a tab the row does not have
+
+    def test_the_timeframe_switch_sits_in_the_chart_header(self):
+        head = lambda h: re.search(r'<div class="chead">(.*?)<div class="cbox[^>]*>', h, re.S)
+        a, b, one, four, watch, src = self.js_value(
+            "(function(){ openTf = null; var a = detailRow(BOTH); openTf = '4h'; var b = detailRow(BOTH), s = chartSrc(BOTH, shownTf(BOTH), 'now', 1, false);"
+            " openTf = null; return [a, b, detailRow(ONE), detailRow(FOUR), detailRow(WATCH), s]; })()")
+        for h, tf, other in ((a, "1h", "4h"), (b, "4h", "1h")):
+            self.assertEqual(h.count('class="tfsw"'), 1)                 # one switch, and it is the chart's
+            self.assertRegex(head(h).group(1), r'<span class="cname"><b>\w+</b><div class="tfsw" role="group" aria-label="Timeframe shown">')
+            self.assertNotIn('class="tfb"', head(h).group(1))            # the pressed tab is the badge
+            self.assertEqual(re.findall(r'data-tf="(\w+)" aria-pressed="(\w+)"', head(h).group(1)),
+                             [("4h", str(tf == "4h").lower()), ("1h", str(tf == "1h").lower())])
+            self.assertIn('data-chart-tf="%s"' % tf, head(h).group(0))
+            self.assertNotIn('data-chart-tf="%s"' % other, h)
+        self.assertIn("&tf=4h&", src)                                    # the other tab asks for its own candles and markup
+        self.assertLess(b.index('class="tfsw"'), b.index('class="alone"'))   # the note opens under the switch, not above it
+        for h, tf in ((one, "1H"), (four, "4H")):                        # one timeframe: the badge, as before
+            self.assertNotIn('class="tfsw"', h)
+            self.assertIn('<span class="tfb">%s</span>' % tf, head(h).group(1))
+        self.assertNotIn('class="tfsw"', watch)
+        self.assertNotIn('class="alone"', a)
 
     def test_score_card_is_drawn_from_the_backend_parts(self):
         full = [dict(p, checked=True) for p in m.score_parts(dict(side="bullish", price_atr=2.0, macd_frac=0.5,
